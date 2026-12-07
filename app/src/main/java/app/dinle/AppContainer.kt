@@ -1,0 +1,29 @@
+package app.dinle
+
+import android.content.Context
+import androidx.room.Room
+import app.dinle.data.BookRepository
+import app.dinle.data.ModelRepository
+import app.dinle.data.PositionRepository
+import app.dinle.data.SettingsRepository
+import app.dinle.data.db.DinleDatabase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+
+/** Manual DI (PLAN A3): every app-wide singleton is created lazily here, and every edge is explicit. */
+class AppContainer(context: Context) {
+    private val appContext: Context = context.applicationContext
+
+    /** Outlives screens, so debounced writes (positions) are not lost on navigation. */
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    val database: DinleDatabase by lazy {
+        Room.databaseBuilder(appContext, DinleDatabase::class.java, DinleDatabase.NAME).build()
+    }
+
+    val bookRepository: BookRepository by lazy { BookRepository(database.bookDao()) }
+    val positionRepository: PositionRepository by lazy { PositionRepository(database.positionDao(), appScope) }
+    val settingsRepository: SettingsRepository by lazy { SettingsRepository(appContext) }
+    val modelRepository: ModelRepository by lazy { ModelRepository(database.modelDao()) }
+}

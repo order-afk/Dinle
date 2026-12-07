@@ -1,0 +1,95 @@
+package app.dinle.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import app.dinle.core.model.BookLanguage
+import app.dinle.core.tts.EngineKind
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+data class Settings(
+    val engine: EngineKind = EngineKind.QUALITY,
+    val qualityModelIds: Map<BookLanguage, String> = emptyMap(),
+    val ecoModelIds: Map<BookLanguage, String> = emptyMap(),
+    val qualityVoiceIds: Map<BookLanguage, Int> = emptyMap(),
+    val ecoVoiceIds: Map<BookLanguage, Int> = emptyMap(),
+    val speed: Float = 1.0f,
+    val pauseScale: Float = 1.0f,
+    val fontScale: Float = 1.0f,
+    val lineHeight: Float = 1.5f,
+    val followAudio: Boolean = true,
+    val autoEco: Boolean = true,
+)
+
+private val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+
+class SettingsRepository(context: Context) {
+    private val store: DataStore<Preferences> = context.settingsStore
+
+    val settings: Flow<Settings> = store.data.map { it.toSettings() }
+
+    suspend fun update(transform: (Settings) -> Settings) {
+        store.edit { prefs -> prefs.write(transform(prefs.toSettings())) }
+    }
+}
+
+// Keys are per language so EN and TR books can each keep their own model and voice.
+private object Keys {
+    val engine = stringPreferencesKey("engine")
+    val speed = floatPreferencesKey("speed")
+    val pauseScale = floatPreferencesKey("pause_scale")
+    val fontScale = floatPreferencesKey("font_scale")
+    val lineHeight = floatPreferencesKey("line_height")
+    val followAudio = booleanPreferencesKey("follow_audio")
+    val autoEco = booleanPreferencesKey("auto_eco")
+    fun qualityModel(l: BookLanguage) = stringPreferencesKey("quality_model_${l.tag}")
+    fun ecoModel(l: BookLanguage) = stringPreferencesKey("eco_model_${l.tag}")
+    fun qualityVoice(l: BookLanguage) = intPreferencesKey("quality_voice_${l.tag}")
+    fun ecoVoice(l: BookLanguage) = intPreferencesKey("eco_voice_${l.tag}")
+}
+
+private fun <T> Preferences.perLanguage(key: (BookLanguage) -> Preferences.Key<T>): Map<BookLanguage, T> =
+    BookLanguage.entries.mapNotNull { l -> this[key(l)]?.let { l to it } }.toMap()
+
+private fun <T> MutablePreferences.writePerLanguage(key: (BookLanguage) -> Preferences.Key<T>, values: Map<BookLanguage, T>) {
+    BookLanguage.entries.forEach { l -> values[l]?.let { this[key(l)] = it } ?: remove(key(l)) }
+}
+
+private fun Preferences.toSettings(): Settings {
+    val d = Settings()
+    return Settings(
+        engine = EngineKind.entries.firstOrNull { it.name == this[Keys.engine] } ?: d.engine,
+        qualityModelIds = perLanguage(Keys::qualityModel),
+        ecoModelIds = perLanguage(Keys::ecoModel),
+        qualityVoiceIds = perLanguage(Keys::qualityVoice),
+        ecoVoiceIds = perLanguage(Keys::ecoVoice),
+        speed = this[Keys.speed] ?: d.speed,
+        pauseScale = this[Keys.pauseScale] ?: d.pauseScale,
+        fontScale = this[Keys.fontScale] ?: d.fontScale,
+        lineHeight = this[Keys.lineHeight] ?: d.lineHeight,
+        followAudio = this[Keys.followAudio] ?: d.followAudio,
+        autoEco = this[Keys.autoEco] ?: d.autoEco,
+    )
+}
+
+private fun MutablePreferences.write(s: Settings) {
+    this[Keys.engine] = s.engine.name
+    writePerLanguage(Keys::qualityModel, s.qualityModelIds)
+    writePerLanguage(Keys::ecoModel, s.ecoModelIds)
+    writePerLanguage(Keys::qualityVoice, s.qualityVoiceIds)
+    writePerLanguage(Keys::ecoVoice, s.ecoVoiceIds)
+    this[Keys.speed] = s.speed
+    this[Keys.pauseScale] = s.pauseScale
+    this[Keys.fontScale] = s.fontScale
+    this[Keys.lineHeight] = s.lineHeight
+    this[Keys.followAudio] = s.followAudio
+    this[Keys.autoEco] = s.autoEco
+}

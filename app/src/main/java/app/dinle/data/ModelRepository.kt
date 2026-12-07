@@ -1,0 +1,50 @@
+package app.dinle.data
+
+import app.dinle.core.model.BookLanguage
+import app.dinle.core.tts.EngineKind
+import app.dinle.data.db.InstalledModelEntity
+import app.dinle.data.db.ModelDao
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.io.File
+
+data class InstalledModel(
+    val id: String,
+    val kind: EngineKind,
+    val displayName: String,
+    val dirPath: String,
+    val languages: Set<BookLanguage>,
+    val sizeBytes: Long,
+    val sampleRate: Int,
+    val voiceCount: Int,
+    val licenseName: String,
+    val installedAt: Long,
+)
+
+/** List + delete only; importing models is Phase 3. */
+class ModelRepository(private val dao: ModelDao) {
+    fun observeModels(): Flow<List<InstalledModel>> = dao.observeAll().map { rows -> rows.mapNotNull { it.toModel() } }
+
+    suspend fun delete(model: InstalledModel) {
+        dao.delete(model.id)
+        withContext(Dispatchers.IO) { File(model.dirPath).deleteRecursively() }
+    }
+}
+
+private fun InstalledModelEntity.toModel(): InstalledModel? {
+    val engineKind = EngineKind.entries.firstOrNull { it.name == kind } ?: return null
+    return InstalledModel(
+        id = id,
+        kind = engineKind,
+        displayName = displayName,
+        dirPath = dirPath,
+        languages = languagesCsv.split(',').mapNotNull { BookLanguage.fromTag(it) }.toSet(),
+        sizeBytes = sizeBytes,
+        sampleRate = sampleRate,
+        voiceCount = voiceCount,
+        licenseName = licenseName,
+        installedAt = installedAt,
+    )
+}
