@@ -1,6 +1,5 @@
 package app.dinle.playback
 
-import android.net.Uri
 import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -22,7 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import java.io.File
+import kotlinx.coroutines.withContext
 
 /**
  * The MediaSession's view of [PlaybackController] (§3.3): mirrors its state, forwards commands to it, and holds
@@ -37,14 +36,21 @@ class TtsPlayer(
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var book: Book? = null
+    private var artwork: ByteArray? = null
+    private var plainPlaylist: List<MediaItemData> = emptyList()
     private var playlist: List<MediaItemData> = emptyList()
+    private var artworkIndex = -1
 
     init {
         scope.launch {
             controller.state.collect { s ->
                 if (s.bookId != book?.id) {
                     book = s.bookId?.let { findBook(it) }
-                    playlist = book?.let(::playlistOf).orEmpty()
+                    // Read and downscaled once per book, off the main thread.
+                    artwork = withContext(Dispatchers.IO) { CoverArtwork.load(book?.coverPath) }
+                    plainPlaylist = book?.let { b -> b.chapters.indices.map { itemOf(b, it, null) } }.orEmpty()
+                    playlist = plainPlaylist
+                    artworkIndex = -1
                 }
                 invalidateState()
             }
@@ -58,9 +64,11 @@ class TtsPlayer(
             .setAvailableCommands(COMMANDS)
             .setPlaybackState(playbackState)
             .setPlayWhenReady(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
-            .setPlaylist(playlist)
         if (playlist.isNotEmpty()) {
-            builder.setCurrentMediaItemIndex((s.current?.chapterIndex ?: 0).coerceIn(0, playlist.lastIndex))
+            val index = (s.current?.chapterIndex ?: 0).coerceIn(0, playlist.lastIndex)
+            withArtworkOn(index)
+            builder.setPlaylist(playlist)
+            builder.setCurrentMediaItemIndex(index)
             builder.setContentPositionMs(0)
         }
         if (s.status == PlaybackStatus.ERROR) {
@@ -105,14 +113,27 @@ class TtsPlayer(
         override fun seekToPrevious() = controller.skip(-1)
     }
 
-    private fun playlistOf(book: Book): List<MediaItemData> = book.chapters.map { chapter ->
+    /**
+     * Only the current chapter's item carries the cover bytes: the notification shows just that one, and bytes on
+     * every item would multiply across the whole timeline sent to each controller.
+     */
+    private fun withArtworkOn(index: Int) {
+        val b = book ?: return
+        if (index == artworkIndex || artwork == null) return
+        playlist = plainPlaylist.toMutableList().also { it[index] = itemOf(b, index, artwork) }
+        artworkIndex = index
+    }
+
+    private fun itemOf(book: Book, listIndex: Int, artwork: ByteArray?): MediaItemData {
+        val chapter = book.chapters[listIndex]
         val metadata = MediaMetadata.Builder()
             .setTitle(chapter.title)
             .setAlbumTitle(book.title)
             .setArtist(book.author)
-            .setArtworkUri(book.coverPath?.let { Uri.fromFile(File(it)) })
+            // Bytes, not a file:// URI: SystemUI has no read access to our files dir (EACCES).
+            .setArtworkData(artwork, artwork?.let { MediaMetadata.PICTURE_TYPE_FRONT_COVER })
             .build()
-        MediaItemData.Builder(chapter.index)
+        return MediaItemData.Builder(chapter.index)
             .setMediaItem(MediaItem.Builder().setMediaId("${book.id.value}/${chapter.index}").setMediaMetadata(metadata).build())
             .setDurationUs(C.TIME_UNSET)
             .setIsSeekable(false)

@@ -17,7 +17,9 @@ import kotlin.concurrent.withLock
  * All mutable state is guarded by [lock]; listener calls happen outside it.
  */
 class AudioTrackSink : AudioSink {
-    private class Queued(val chunk: PcmChunk, val frames: Int)
+    private class Queued(val chunk: PcmChunk, val gapFrames: Int) {
+        val frames: Int get() = chunk.pcm.size + gapFrames
+    }
 
     private val lock = ReentrantLock()
     private val wake = lock.newCondition()
@@ -41,8 +43,10 @@ class AudioTrackSink : AudioSink {
     private var audioEndFrame = 0L     // end of the last real chunk; silence padding comes after it
     private var queuedFrames = 0L
     private var playedFrames = 0L
-    private var writing: ShortArray? = null
-    private var writingPos = 0
+    private val feeder = PcmFeeder()
+    private val output = PcmFeeder.Output { buf, offset, size ->
+        track!!.write(buf, offset, size, AudioTrack.WRITE_NON_BLOCKING)
+    }
     private var tailPadded = true
     private var drainedReported = true
     private var lastPollNanos = 0L
@@ -62,9 +66,9 @@ class AudioTrackSink : AudioSink {
 
     override fun enqueue(chunk: PcmChunk) = lock.withLock {
         if (chunk.epoch != acceptedEpoch || sampleRate == 0) return@withLock // stale run: dropped (§3.3 epoch fencing)
-        val frames = chunk.pcm.size + GapPolicy.gapFrames(chunk, pauseScale, sampleRate)
-        queue.addLast(Queued(chunk, frames))
-        queuedFrames += frames
+        val queued = Queued(chunk, GapPolicy.gapFrames(chunk, pauseScale, sampleRate).coerceAtLeast(0))
+        queue.addLast(queued)
+        queuedFrames += queued.frames
         drainedReported = false
         wake.signal()
     }
@@ -99,7 +103,7 @@ class AudioTrackSink : AudioSink {
     override val bufferedMs: Long
         get() = lock.withLock {
             if (sampleRate == 0) return 0
-            val inTrack = (writtenFrames + (writing?.let { it.size - writingPos } ?: 0) - playedFrames).coerceAtLeast(0)
+            val inTrack = (writtenFrames + feeder.pendingFrames - playedFrames).coerceAtLeast(0)
             (queuedFrames + inTrack) * 1000 / sampleRate
         }
 
@@ -119,8 +123,7 @@ class AudioTrackSink : AudioSink {
         writtenFrames = 0
         audioEndFrame = 0
         playedFrames = 0
-        writing = null
-        writingPos = 0
+        feeder.clear()
         tailPadded = true
         drainedReported = true
         baseFrame = track?.headFrames() ?: 0
@@ -139,7 +142,7 @@ class AudioTrackSink : AudioSink {
                 if (released) return
                 target = listener
                 epoch = acceptedEpoch
-                if (!wantPlaying || sampleRate == 0 || (drainedReported && queue.isEmpty() && writing == null)) {
+                if (!wantPlaying || sampleRate == 0 || (drainedReported && queue.isEmpty() && feeder.isIdle)) {
                     wake.await() // paused or idle: no polling, no wakeups
                     return@withLock
                 }
@@ -150,7 +153,7 @@ class AudioTrackSink : AudioSink {
                         lastPollNanos = now
                         playedFrames = estimatePlayed(now)
                         audible = boundaries.reached(playedFrames)
-                        if (!drainedReported && queue.isEmpty() && writing == null && playedFrames >= audioEndFrame) {
+                        if (!drainedReported && queue.isEmpty() && feeder.isIdle && playedFrames >= audioEndFrame) {
                             drainedReported = true
                             drainedEpoch = epoch
                         }
@@ -169,34 +172,29 @@ class AudioTrackSink : AudioSink {
 
     /** Writes what fits without blocking. Returns true if any frames went into the track. */
     private fun writeSome(): Boolean {
-        val t = track ?: createTrack().also { track = it; baseFrame = it.headFrames(); it.play() }
-        if (writing == null) takeNext()
-        val buf = writing
-        if (buf == null) {
-            // MODE_STREAM may hold back a final partial buffer until its start threshold: pad the tail once.
-            if (!tailPadded && writtenFrames > 0) {
+        if (track == null) track = createTrack().also { baseFrame = it.headFrames(); it.play() }
+        if (feeder.isIdle) {
+            if (queue.isNotEmpty()) {
+                takeNext()
+            } else if (!tailPadded && writtenFrames > 0) {
+                // MODE_STREAM may hold back a final partial buffer until its start threshold: pad the tail once.
+                // This is the path a chapter break takes while the next chapter is segmented (the old -2 crash).
                 tailPadded = true
-                writing = ShortArray(trackBufferFrames)
-                return writeSome()
+                feeder.padTail(trackBufferFrames)
             }
-            return false
         }
-        val n = t.write(buf, writingPos, buf.size - writingPos, AudioTrack.WRITE_NON_BLOCKING)
-        if (n < 0) throw IllegalStateException("AudioTrack.write failed: $n")
-        writingPos += n
+        val n = feeder.feed(output)
         writtenFrames += n
-        if (writingPos == buf.size) writing = null
         return n > 0
     }
 
     private fun takeNext() {
-        val next = queue.removeFirstOrNull() ?: return
+        val next = queue.removeFirst()
         queuedFrames -= next.frames
         val chunk = next.chunk
         boundaries.add(BoundaryTracker.Boundary(writtenFrames, chunk.epoch, chunk.ref, chunk.charStart))
-        // PCM followed by the gap's silence, as one buffer.
-        writing = chunk.pcm.copyOf(next.frames)
-        writingPos = 0
+        // PCM then the gap: the feeder writes the silence from its zero buffer, so nothing is copied here.
+        feeder.start(chunk.pcm, next.gapFrames)
         audioEndFrame = writtenFrames + next.frames
         tailPadded = false
     }
@@ -238,6 +236,13 @@ class AudioTrackSink : AudioSink {
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setBufferSizeInBytes(bufferBytes)
             .build()
+            .also {
+                // A track the system could not set up answers every write with an error: fail clearly instead.
+                if (it.state != AudioTrack.STATE_INITIALIZED) {
+                    it.release()
+                    error("AudioTrack not initialized at $sampleRate Hz")
+                }
+            }
     }
 
     private fun releaseTrack() {
