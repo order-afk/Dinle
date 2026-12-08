@@ -60,6 +60,9 @@ interface ModelDao {
     @Query("SELECT * FROM installed_models ORDER BY displayName")
     fun observeAll(): Flow<List<InstalledModelEntity>>
 
+    @Query("SELECT * FROM installed_models WHERE id = :id")
+    suspend fun get(id: String): InstalledModelEntity?
+
     @Upsert
     suspend fun upsert(model: InstalledModelEntity)
 

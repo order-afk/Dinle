@@ -1,5 +1,6 @@
 package app.dinle
 
+import android.app.ActivityManager
 import android.content.Context
 import androidx.room.Room
 import app.dinle.data.BookRepository
@@ -9,6 +10,9 @@ import app.dinle.data.PositionRepository
 import app.dinle.data.SettingsRepository
 import app.dinle.data.db.DinleDatabase
 import app.dinle.importer.EpubImporter
+import app.dinle.importer.ModelImporter
+import app.dinle.tts.EngineManager
+import app.dinle.tts.EspeakPhonemizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,6 +42,20 @@ class AppContainer(context: Context) {
             books = bookRepository,
             positions = positionRepository,
             cache = chapterTextCache,
+        )
+    }
+
+    /** Native models live as plain files here (PLAN §3.4): sherpa needs real paths, not SAF URIs. */
+    val modelsDir: File get() = File(appContext.filesDir, "models")
+
+    val modelImporter: ModelImporter by lazy { ModelImporter(appContext.contentResolver, modelsDir, modelRepository) }
+
+    val engineManager: EngineManager by lazy {
+        EngineManager(
+            findModel = modelRepository::get,
+            activityManager = appContext.getSystemService(ActivityManager::class.java),
+            // Outside models/, so it survives deleting the voice it was copied from.
+            phonemizer = EspeakPhonemizer(File(appContext.filesDir, "espeak-ng-data")),
         )
     }
 }

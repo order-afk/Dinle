@@ -1,0 +1,103 @@
+package app.dinle.importer
+
+import app.dinle.core.model.BookLanguage
+import app.dinle.core.tts.EngineKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class ModelManifestTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private fun File.file(name: String, bytes: Int = 4): File =
+        File(this, name).apply { parentFile.mkdirs(); writeBytes(ByteArray(bytes) { 1 }) }
+
+    private fun supertonic(root: File = tmp.newFolder("sherpa-onnx-supertonic-3-tts-int8-2026-05-11")): File = root.apply {
+        listOf(
+            "duration_predictor.int8.onnx", "text_encoder.int8.onnx", "vector_estimator.int8.onnx",
+            "vocoder.int8.onnx", "tts.json", "unicode_indexer.bin", "voice.bin",
+        ).forEach { file(it) }
+    }
+
+    private fun piper(dirName: String, onnx: String): File = tmp.newFolder(dirName).apply {
+        file(onnx)
+        file("tokens.txt")
+        file("espeak-ng-data/tr_dict")
+    }
+
+    @Test fun validQuality() {
+        val m = (ModelManifest.detect(supertonic()) as ManifestResult.Valid).manifest as ModelManifest.Quality
+        assertEquals(EngineKind.QUALITY, m.kind)
+        assertEquals(setOf(BookLanguage.EN, BookLanguage.TR), m.languages)
+        assertEquals("vocoder.int8.onnx", m.vocoder.name)
+        assertEquals(7, m.requiredFiles.size)
+    }
+
+    @Test fun validEcoTurkish() {
+        val m = (ModelManifest.detect(piper("vits-piper-tr_TR-fettah-medium", "tr_TR-fettah-medium.onnx")) as ManifestResult.Valid)
+            .manifest as ModelManifest.Eco
+        assertEquals(EngineKind.ECO, m.kind)
+        assertEquals(BookLanguage.TR, m.language)
+        assertEquals("tr_TR-fettah-medium.onnx", m.model.name)
+        assertEquals("espeak-ng-data", m.espeakData.name)
+    }
+
+    @Test fun validEcoEnglishFromDirectoryName() {
+        val m = (ModelManifest.detect(piper("vits-piper-en_US-amy-low", "model.onnx")) as ManifestResult.Valid).manifest
+        assertEquals(setOf(BookLanguage.EN), m.languages)
+    }
+
+    @Test fun singleWrapperDirectoryIsDescended() {
+        val outer = tmp.newFolder(".staging-1")
+        supertonic(File(outer, "sherpa-onnx-supertonic-3-tts-int8-2026-05-11").apply { mkdirs() })
+        val m = (ModelManifest.detect(outer) as ManifestResult.Valid).manifest
+        assertEquals("sherpa-onnx-supertonic-3-tts-int8-2026-05-11", m.dir.name)
+    }
+
+    @Test fun qualityMissingFileIsRejected() {
+        val dir = supertonic().also { File(it, "voice.bin").delete() }
+        val r = ModelManifest.detect(dir) as ManifestResult.Rejected
+        assertEquals(Rejection.MissingFiles(listOf("voice.bin")), r.reason)
+    }
+
+    @Test fun emptyFileIsRejected() {
+        val dir = supertonic().also { File(it, "tts.json").writeBytes(ByteArray(0)) }
+        val r = ModelManifest.detect(dir) as ManifestResult.Rejected
+        assertEquals(Rejection.EmptyFiles(listOf("tts.json")), r.reason)
+    }
+
+    @Test fun ecoMissingTokensIsRejected() {
+        val dir = piper("vits-piper-tr_TR-fettah-medium", "tr_TR-fettah-medium.onnx").also { File(it, "tokens.txt").delete() }
+        assertEquals(Rejection.MissingFiles(listOf("tokens.txt")), (ModelManifest.detect(dir) as ManifestResult.Rejected).reason)
+    }
+
+    @Test fun ecoTwoOnnxFilesIsRejected() {
+        val dir = piper("vits-piper-tr_TR-fettah-medium", "tr_TR-fettah-medium.onnx").also { it.file("other.onnx") }
+        val r = ModelManifest.detect(dir) as ManifestResult.Rejected
+        assertTrue(r.reason is Rejection.MultipleOnnx)
+    }
+
+    @Test fun ecoUnsupportedLanguageIsRejected() {
+        val dir = piper("vits-piper-de_DE-thorsten-medium", "de_DE-thorsten-medium.onnx")
+        assertEquals(Rejection.UnknownLanguage, (ModelManifest.detect(dir) as ManifestResult.Rejected).reason)
+    }
+
+    @Test fun ecoEmptyEspeakDataIsRejected() {
+        val dir = piper("vits-piper-tr_TR-fettah-medium", "tr_TR-fettah-medium.onnx")
+        File(dir, "espeak-ng-data").deleteRecursively()
+        File(dir, "espeak-ng-data").mkdirs()
+        assertEquals(Rejection.MissingFiles(listOf("espeak-ng-data/")), (ModelManifest.detect(dir) as ManifestResult.Rejected).reason)
+    }
+
+    @Test fun unrelatedDirectoryIsRejected() {
+        val dir = tmp.newFolder("photos").apply { file("cat.jpg"); file("README.md") }
+        assertEquals(Rejection.Unrecognized, (ModelManifest.detect(dir) as ManifestResult.Rejected).reason)
+    }
+
+    @Test fun emptyDirectoryIsRejected() {
+        assertEquals(Rejection.Unrecognized, (ModelManifest.detect(tmp.newFolder("empty")) as ManifestResult.Rejected).reason)
+    }
+}

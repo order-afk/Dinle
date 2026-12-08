@@ -40,7 +40,22 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true // VoiceTestPanel is debug-only
+    }
+
+    packaging {
+        jniLibs {
+            // sherpa's C/C++ API wrappers; the Kotlin API only loads libsherpa-onnx-jni.so (+ onnxruntime).
+            excludes += listOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
+        }
+    }
+
+    androidResources {
+        // piper-phonemize bundles espeak-ng-data as assets; we use the copy from the imported Piper package instead.
+        ignoreAssetsPatterns += "<dir>espeak-ng-data"
+    }
 
     lint {
         // Turkish-I safety: an implicit-locale case conversion is a bug, not a style issue.
@@ -68,7 +83,14 @@ dependencies {
     implementation(libs.datastore.preferences)
     implementation(libs.kotlinx.coroutines.android)
 
+    // PLAN Phase 3. Vendored: neither is on Maven Central. sherpa-onnx ≥ 2.0 dropped espeak-ng, so Piper text
+    // is phonemized by piper-phonemize (GPL-3.0, bundles espeak-ng) and passed to sherpa as phoneme codepoints.
+    implementation(files("libs/sherpa-onnx-2.0.3.aar"))
+    implementation(files("libs/piper-phonemize-v1.6.1.aar"))
+    implementation(libs.commons.compress)
+
     testImplementation(libs.junit)
+    testImplementation(libs.commons.compress)
 
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)
