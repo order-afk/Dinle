@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.dinle.core.model.Book
 import app.dinle.core.model.BookId
+import app.dinle.core.model.BookLanguage
 import app.dinle.core.model.ChapterText
 import app.dinle.core.model.PositionSource
 import app.dinle.core.model.ReadingPosition
@@ -15,6 +16,7 @@ import app.dinle.core.tts.PlaybackState
 import app.dinle.core.tts.PlaybackStatus
 import app.dinle.core.tts.SleepTimer
 import app.dinle.data.BookRepository
+import app.dinle.data.InstalledModel
 import app.dinle.data.ChapterTextCache
 import app.dinle.data.PositionRepository
 import app.dinle.data.Settings
@@ -22,6 +24,7 @@ import app.dinle.data.SettingsRepository
 import app.dinle.importer.EpubImporter
 import app.dinle.playback.PlaybackEngine
 import app.dinle.playback.PlaybackEvent
+import app.dinle.playback.ProfileResolver
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -42,6 +45,9 @@ data class ReaderUiState(
     val follow: Boolean = true,         // §3.1 follow mode; a drag during playback turns it off
     val error: String? = null,
 )
+
+/** The speaker choice for the book's language on the active engine: [current] of Voice 0..[count]-1. */
+data class VoiceChoice(val kind: EngineKind, val language: BookLanguage, val count: Int, val current: Int)
 
 /** What the screen reports about the list (when scrolling settles, and when Play is pressed). */
 data class Viewport(val firstBlock: Int, val scrollOffsetInBlock: Int, val layout: TextLayoutResult?, val visibleBlocks: IntRange)
@@ -71,6 +77,9 @@ class ReaderViewModel(
     /** Auto-Eco notices (PlaybackEngine.events), shown as a snackbar. */
     val events: Flow<PlaybackEvent>,
     private val sleepTimer: StateFlow<SleepTimer?>,
+    models: Flow<List<InstalledModel>>,
+    /** PlaybackEngine.voiceChanged: re-reads the voice and restarts the current sentence with it. */
+    private val onVoiceChanged: () -> Unit,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReaderUiState())
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
@@ -80,6 +89,14 @@ class ReaderViewModel(
 
     val listen: StateFlow<ListenState> = combine(controller.state, sleepTimer, ::listenState)
         .stateIn(viewModelScope, SharingStarted.Eagerly, listenState(controller.state.value, sleepTimer.value))
+
+    /** The voice chip/sheet: shown only when the model for the active engine and this book's language has several. */
+    val voice: StateFlow<VoiceChoice?> = combine(_state, settings, models, listen) { st, s, installed, l ->
+        val language = st.book?.language ?: return@combine null
+        val kind = l.engine ?: s.engine
+        val count = ProfileResolver.model(kind, language, s, installed)?.voiceCount ?: 0
+        if (count > 1) VoiceChoice(kind, language, count, s.voiceFor(kind, language).coerceIn(0, count - 1)) else null
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** Last persisted position: a saved TTS one is "last spoken" when nothing has played in this session. */
     private var saved: ReadingPosition? = null
@@ -181,6 +198,15 @@ class ReaderViewModel(
     fun setSpeed(speed: Float) {
         controller.setSpeed(speed)
         updateSettings { it.copy(speed = speed) }
+    }
+
+    /** Voice sheet: saved for this engine and the book's language only, and applied at the current sentence. */
+    fun setVoice(voiceId: Int) {
+        val choice = voice.value ?: return
+        viewModelScope.launch {
+            settingsRepository.update { it.withVoice(choice.kind, choice.language, voiceId.coerceIn(0, choice.count - 1)) }
+            onVoiceChanged()
+        }
     }
 
     fun setSleepTimer(timer: SleepTimer?) = controller.setSleepTimer(timer)

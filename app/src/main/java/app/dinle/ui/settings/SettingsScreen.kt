@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -37,6 +38,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.dinle.AppContainer
 import app.dinle.core.tts.EngineKind
+import app.dinle.ui.reader.VoiceList
+import app.dinle.ui.reader.voiceLabel
 import java.util.Locale
 
 /**
@@ -47,11 +50,12 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLicenses: () -> Unit) {
     val vm: SettingsViewModel = viewModel(
-        factory = viewModelFactory { initializer { SettingsViewModel(container.settingsRepository, container.modelRepository) } },
+        factory = viewModelFactory { initializer { SettingsViewModel(container.settingsRepository, container.modelRepository, container.playbackEngine::voiceChanged) } },
     )
     val state by vm.state.collectAsStateWithLifecycle()
     val s = state.settings
     var picking by remember { mutableStateOf<VoiceSlot?>(null) }
+    var pickingVoice by remember { mutableStateOf<VoiceSlot?>(null) }
     var showBatteryHelp by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -87,12 +91,19 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLicenses: () -
                 ListItem(
                     headlineContent = { Text("${if (slot.kind == EngineKind.QUALITY) "Quality" else "Eco"} · ${slot.language.name}") },
                     supportingContent = {
-                        Text(slot.model?.displayName ?: "No voice installed for this language")
+                        val model = slot.model
+                        Text(
+                            when {
+                                model == null -> "No voice installed for this language"
+                                // Import cannot read the speaker count; the first load records it.
+                                model.voiceCount == 0 -> "${model.displayName} · play once to list its voices"
+                                else -> model.displayName
+                            },
+                        )
                     },
                     trailingContent = {
-                        val count = slot.model?.voiceCount ?: 0
-                        if (count > 1) {
-                            Stepper("Voice ${slot.voiceId + 1}/$count", { vm.setVoice(slot, slot.voiceId - 1) }, { vm.setVoice(slot, slot.voiceId + 1) })
+                        if ((slot.model?.voiceCount ?: 0) > 1) {
+                            AssistChip(onClick = { pickingVoice = slot }, label = { Text(voiceLabel(slot.voiceId)) })
                         }
                     },
                     modifier = Modifier.clickable(enabled = slot.candidates.size > 1) { picking = slot },
@@ -145,6 +156,17 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLicenses: () -
                         }
                     }
                 }
+            },
+        )
+    }
+
+    pickingVoice?.let { slot ->
+        AlertDialog(
+            onDismissRequest = { pickingVoice = null },
+            confirmButton = { TextButton(onClick = { pickingVoice = null }) { Text("Close") } },
+            title = { Text("${if (slot.kind == EngineKind.QUALITY) "Quality" else "Eco"} speaker for ${slot.language.name}") },
+            text = {
+                VoiceList(slot.model?.voiceCount ?: 0, slot.voiceId) { vm.setVoice(slot, it); pickingVoice = null }
             },
         )
     }

@@ -8,6 +8,7 @@ import app.dinle.data.InstalledModel
 import app.dinle.data.ModelRepository
 import app.dinle.data.Settings
 import app.dinle.data.SettingsRepository
+import app.dinle.playback.ProfileResolver
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -29,6 +30,7 @@ data class SettingsUiState(val settings: Settings = Settings(), val slots: List<
 class SettingsViewModel(
     private val repository: SettingsRepository,
     models: ModelRepository,
+    private val onVoiceChanged: () -> Unit = {},
 ) : ViewModel() {
     val state: StateFlow<SettingsUiState> = combine(repository.settings, models.observeModels()) { s, installed ->
         SettingsUiState(s, slots(s, installed))
@@ -53,11 +55,10 @@ class SettingsViewModel(
     fun setVoice(slot: VoiceSlot, voiceId: Int) {
         val count = slot.model?.voiceCount ?: return
         val voice = voiceId.coerceIn(0, (count - 1).coerceAtLeast(0))
-        update {
-            when (slot.kind) {
-                EngineKind.QUALITY -> it.copy(qualityVoiceIds = it.qualityVoiceIds + (slot.language to voice))
-                EngineKind.ECO -> it.copy(ecoVoiceIds = it.ecoVoiceIds + (slot.language to voice))
-            }
+        viewModelScope.launch {
+            repository.update { it.withVoice(slot.kind, slot.language, voice) }
+            // After the write: a book playing in this engine and language switches at the current sentence.
+            onVoiceChanged()
         }
     }
 
@@ -78,12 +79,9 @@ class SettingsViewModel(
     private fun slots(s: Settings, installed: List<InstalledModel>): List<VoiceSlot> =
         EngineKind.entries.flatMap { kind ->
             BookLanguage.entries.map { language ->
-                val candidates = installed.filter { it.kind == kind && language in it.languages }
-                val chosen = if (kind == EngineKind.QUALITY) s.qualityModelIds[language] else s.ecoModelIds[language]
-                // Same fallback as ProfileResolver: the chosen model if still installed, else the newest match.
-                val model = candidates.firstOrNull { it.id == chosen } ?: candidates.maxByOrNull { it.installedAt }
-                val voice = (if (kind == EngineKind.QUALITY) s.qualityVoiceIds[language] else s.ecoVoiceIds[language]) ?: 0
-                VoiceSlot(kind, language, candidates, model, voice)
+                // ProfileResolver's rule, so Settings shows exactly what playback will use.
+                val model = ProfileResolver.model(kind, language, s, installed)
+                VoiceSlot(kind, language, ProfileResolver.candidates(kind, language, installed), model, s.voiceFor(kind, language))
             }
         }
 }

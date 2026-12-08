@@ -63,6 +63,7 @@ class AppContainer(context: Context) {
             activityManager = appContext.getSystemService(ActivityManager::class.java),
             // Outside models/, so it survives deleting the voice it was copied from.
             phonemizer = EspeakPhonemizer(File(appContext.filesDir, "espeak-ng-data")),
+            onVoiceCount = modelRepository::recordVoiceCount,
         )
     }
 

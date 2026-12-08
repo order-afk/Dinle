@@ -51,6 +51,10 @@ class FakeHost : EngineHost {
     var cancelledCalls = 0
     var releases = 0
     var lastProfile: EngineProfile? = null
+
+    /** Virtual time a (re)load takes; like EngineManager, synthesize loads first if [profile] is not resident. */
+    var loadMs = 0L
+    private var resident: EngineProfile? = null
     private var calls = 0
 
     override suspend fun release() {
@@ -61,6 +65,7 @@ class FakeHost : EngineHost {
         acquireGate?.await()
         if (profile.kind in failingKinds) throw EngineLoadException(PlaybackError.MODEL_LOAD_FAILED, "fake failure")
         acquired += profile
+        load(profile)
         return FakeTtsEngine(profile) { audioMs }
     }
 
@@ -71,6 +76,7 @@ class FakeHost : EngineHost {
         isCancelled: () -> Boolean,
     ): ShortArray? {
         lastProfile = profile
+        load(profile)
         val call = calls++
         if (call >= blockFrom) {
             while (!gate.isCompleted) {
@@ -84,6 +90,12 @@ class FakeHost : EngineHost {
         }
         synthesized += text to params
         return FakeTtsEngine(profile) { audioMs }.synthesize(text, params, isCancelled)
+    }
+
+    private suspend fun load(profile: EngineProfile) {
+        if (profile == resident) return
+        if (loadMs > 0) delay(loadMs)
+        resident = profile
     }
 }
 

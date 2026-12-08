@@ -33,6 +33,14 @@ class ModelRepository(private val dao: ModelDao) {
         dao.upsert(model.toEntity())
     }
 
+    /**
+     * Import stores 0 speakers ("known only once loaded"); the first load records the real number, so the voice
+     * pickers in Settings and the reader can offer Voice 0..N-1 (Supertonic 3 has 10).
+     */
+    suspend fun recordVoiceCount(id: String, voiceCount: Int) {
+        dao.updateVoiceCount(id, voiceCount)
+    }
+
     suspend fun delete(model: InstalledModel) {
         dao.delete(model.id)
         withContext(Dispatchers.IO) { File(model.dirPath).deleteRecursively() }

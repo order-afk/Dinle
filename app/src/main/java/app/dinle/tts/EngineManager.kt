@@ -31,6 +31,8 @@ class EngineManager(
     private val findModel: suspend (id: String) -> InstalledModel?,
     private val activityManager: ActivityManager,
     private val phonemizer: EspeakPhonemizer,
+    /** Called on the tts-synth thread when a loaded engine reports a speaker count the stored model lacks. */
+    private val onVoiceCount: suspend (modelId: String, voiceCount: Int) -> Unit = { _, _ -> },
 ) : EngineHost {
     private val dispatcher: CoroutineDispatcher = Executors.newSingleThreadExecutor { r -> Thread(r, THREAD_NAME) }
         .asCoroutineDispatcher()
@@ -75,6 +77,7 @@ class EngineManager(
             throw EngineLoadException(PlaybackError.MODEL_LOAD_FAILED, e.message ?: e.javaClass.simpleName, e)
         }
         current = engine
+        if (model.voiceCount != engine.voiceCount) onVoiceCount(model.id, engine.voiceCount)
         return engine
     }
 

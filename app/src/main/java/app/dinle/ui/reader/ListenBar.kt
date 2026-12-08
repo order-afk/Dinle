@@ -39,7 +39,8 @@ import java.util.Locale
 /**
  * Bottom bar for one-handed listening (PLAN Phase 4): a 72 dp Play/Pause in the middle, 48 dp previous/next
  * sentence either side and a buffering indicator. Phase 5 adds a row of chips above it: the engine (marked
- * when the governor lowered quality), speed, and the sleep timer; the last two open sheets.
+ * when the governor lowered quality), the voice (multi-speaker models only), speed, and the sleep timer; the
+ * last three open sheets.
  */
 @Composable
 fun ListenBar(
@@ -51,6 +52,9 @@ fun ListenBar(
     onToggleEngine: () -> Unit,
     onSpeed: () -> Unit,
     onSleep: () -> Unit,
+    /** The speaker in use, when the active model has more than one; null hides the voice chip. */
+    voice: Int? = null,
+    onVoice: () -> Unit = {},
 ) {
     Surface(tonalElevation = 3.dp) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -72,6 +76,7 @@ fun ListenBar(
                         contentDescription = if (listen.degraded) "Engine: Quality, lowered to keep the phone cool" else "Engine: ${engineLabel(engine, false)}"
                     },
                 )
+                if (voice != null) AssistChip(onClick = onVoice, label = { Text(voiceLabel(voice)) })
                 AssistChip(onClick = onSpeed, label = { Text(speedLabel(speed)) })
                 AssistChip(onClick = onSleep, label = { Text(sleepLabel(listen)) })
             }
@@ -118,6 +123,23 @@ fun SpeedSheet(current: Float, onPick: (Float) -> Unit) {
                 headlineContent = { Text(speedLabel(step)) },
                 leadingContent = { RadioButton(selected = selected, onClick = { onPick(step) }) },
                 modifier = Modifier.fillMaxWidth().clickable { onPick(step) },
+            )
+        }
+    }
+}
+
+/** "Voice 0" … "Voice N-1": the sherpa speaker id as is, so it matches the model card's numbering. */
+fun voiceLabel(voiceId: Int): String = "Voice $voiceId"
+
+/** Voice sheet/dialog body: one row per speaker of a multi-speaker model, the current one selected. */
+@Composable
+fun VoiceList(count: Int, current: Int, onPick: (Int) -> Unit) {
+    LazyColumn(Modifier.padding(bottom = 16.dp)) {
+        items((0 until count).toList()) { id ->
+            ListItem(
+                headlineContent = { Text(voiceLabel(id)) },
+                leadingContent = { RadioButton(selected = id == current, onClick = { onPick(id) }) },
+                modifier = Modifier.fillMaxWidth().clickable { onPick(id) },
             )
         }
     }
