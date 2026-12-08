@@ -1,0 +1,24 @@
+# TurkishNumbers.cardinal / ordinal golden rows: <number> | <cardinal> | <ordinal>
+0 | sıfır | sıfırıncı
+1 | bir | birinci
+2 | iki | ikinci
+3 | üç | üçüncü
+4 | dört | dördüncü
+6 | altı | altıncı
+9 | dokuz | dokuzuncu
+10 | on | onuncu
+11 | on bir | on birinci
+40 | kırk | kırkıncı
+60 | altmış | altmışıncı
+100 | yüz | yüzüncü
+101 | yüz bir | yüz birinci
+200 | iki yüz | iki yüzüncü
+1000 | bin | bininci
+1001 | bin bir | bin birinci
+1923 | bin dokuz yüz yirmi üç | bin dokuz yüz yirmi üçüncü
+2000 | iki bin | iki bininci
+100000 | yüz bin | yüz bininci
+1000000 | bir milyon | bir milyonuncu
+2500000 | iki milyon beş yüz bin | iki milyon beş yüz bininci
+1000000000 | bir milyar | bir milyarıncı
+1000000000000 | bir trilyon | bir trilyonuncu

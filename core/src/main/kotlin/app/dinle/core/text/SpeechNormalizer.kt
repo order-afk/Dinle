@@ -1,0 +1,53 @@
+package app.dinle.core.text
+
+import app.dinle.core.model.BookLanguage
+
+/**
+ * Display text → `speakText` (§3.2). Language-level and engine-agnostic: both engines get the same string,
+ * so switching engines never changes what is said. Never touches display text or offsets.
+ */
+object SpeechNormalizer {
+    private val doubleQuotes = Regex("[“”„«»″]")
+    private val singleQuotes = Regex("[‘’‚′]")
+    private val noteMarker = Regex("\\[\\d+]")
+    private val dash = Regex("\\s*[—–]\\s*")
+    private val leadingCommas = Regex("^[,\\s]+")
+    private val doubleComma = Regex(",\\s*,")
+    private val whitespaceRun = Regex("\\s+")
+
+    private class Expansion(val regex: Regex, val spoken: String, val keepsPeriod: Boolean)
+
+    private val patterns: Map<BookLanguage, List<Expansion>> =
+        BookLanguage.entries.associateWith { language -> compile(language) }
+
+    fun normalize(text: String, language: BookLanguage): String {
+        var s = text.replace(doubleQuotes, "\"")
+            .replace(singleQuotes, "'")
+            .replace(noteMarker, "")
+        for (e in patterns.getValue(language)) {
+            s = e.regex.replace(s) { m ->
+                // "etc." at the end also ends the sentence: keep its period for prosody. Titles (Dr., Prof.)
+                // precede a name, so a trailing one is a fragment ("Doç. Dr." → "Doçent Doktor").
+                if (e.keepsPeriod && m.range.last == s.lastIndex) "${e.spoken}." else e.spoken
+            }
+        }
+        if (language == BookLanguage.TR) s = TurkishNumbers.normalize(s)
+        s = s.replace(dash, ", ")
+            .replace(leadingCommas, "")
+            .replace(doubleComma, ",")
+            .replace("…", "...")
+        return s.replace(whitespaceRun, " ").trim()
+    }
+
+    /** Lowercase written forms are not titles; they also match capitalized at sentence start ("bkz." and "Bkz."). */
+    private fun compile(language: BookLanguage): List<Expansion> =
+        Abbreviations.expansions(language).flatMap { (written, spoken) ->
+            val notTitle = written.first().isLowerCase()
+            val forms = mutableListOf(written to spoken)
+            if (notTitle) {
+                forms += written.replaceFirstChar { it.titlecase(language.locale) } to
+                    spoken.replaceFirstChar { it.titlecase(language.locale) }
+            }
+            forms.map { (w, sp) -> Expansion(Regex("(?<![\\p{L}\\p{N}.])" + Regex.escape(w)), sp, notTitle) }
+        }
+}

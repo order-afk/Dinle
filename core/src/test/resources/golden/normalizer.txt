@@ -1,0 +1,19 @@
+# SpeechNormalizer golden rows: <lang> | <input> | <expected speakText>
+tr | %50 | yüzde elli
+tr | 1923 | bin dokuz yüz yirmi üç
+tr | 3. kez | üçüncü kez
+tr | Doç. Dr. | Doçent Doktor
+tr | 1914'te başladı. | bin dokuz yüz on dörtte başladı.
+tr | 3'üncü sırada | üçüncü sırada
+tr | Saat 10.30'da buluştuk. | Saat on otuzda buluştuk.
+tr | 1.000.000 kişi | bir milyon kişi
+tr | 3,5 kilo | üç virgül beş kilo
+tr | — Gel buraya! dedi annem. | Gel buraya! dedi annem.
+tr | «Neden?» diye sordu. | "Neden?" diye sordu.
+tr | Bkz. sayfa 4[12] vb. | Bakınız sayfa dört ve benzeri.
+tr | M.Ö. 500 yılında | milattan önce beş yüz yılında
+en | Mr. Smith arrived at 5 p.m. on Friday. | Mister Smith arrived at 5 p.m. on Friday.
+en | It was late… Then | It was late... Then
+en | “Stop!” she cried — loudly. | "Stop!" she cried, loudly.
+en | Apples, pears, etc. | Apples, pears, et cetera.
+en | Dr. Jones, i.e. the boss[3]. | Doctor Jones, that is the boss.

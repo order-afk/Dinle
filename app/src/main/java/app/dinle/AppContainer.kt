@@ -3,13 +3,16 @@ package app.dinle
 import android.content.Context
 import androidx.room.Room
 import app.dinle.data.BookRepository
+import app.dinle.data.ChapterTextCache
 import app.dinle.data.ModelRepository
 import app.dinle.data.PositionRepository
 import app.dinle.data.SettingsRepository
 import app.dinle.data.db.DinleDatabase
+import app.dinle.importer.EpubImporter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import java.io.File
 
 /** Manual DI (PLAN A3): every app-wide singleton is created lazily here, and every edge is explicit. */
 class AppContainer(context: Context) {
@@ -26,4 +29,15 @@ class AppContainer(context: Context) {
     val positionRepository: PositionRepository by lazy { PositionRepository(database.positionDao(), appScope) }
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(appContext) }
     val modelRepository: ModelRepository by lazy { ModelRepository(database.modelDao()) }
+    val chapterTextCache: ChapterTextCache by lazy { ChapterTextCache(bookRepository) }
+    val epubImporter: EpubImporter by lazy {
+        EpubImporter(
+            contentResolver = appContext.contentResolver,
+            booksDir = File(appContext.filesDir, "books"),
+            coversDir = File(appContext.filesDir, "covers"),
+            books = bookRepository,
+            positions = positionRepository,
+            cache = chapterTextCache,
+        )
+    }
 }

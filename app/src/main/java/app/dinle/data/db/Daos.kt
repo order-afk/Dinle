@@ -35,12 +35,21 @@ interface BookDao {
 
     @Query("DELETE FROM books WHERE id = :id")
     suspend fun delete(id: String)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM books WHERE id = :id)")
+    suspend fun exists(id: String): Boolean
+
+    @Query("UPDATE books SET languageTag = :languageTag WHERE id = :id")
+    suspend fun updateLanguage(id: String, languageTag: String)
 }
 
 @Dao
 interface PositionDao {
     @Query("SELECT * FROM positions WHERE bookId = :bookId")
     fun observe(bookId: String): Flow<PositionEntity?>
+
+    @Query("SELECT * FROM positions")
+    fun observeAll(): Flow<List<PositionEntity>>
 
     @Upsert
     suspend fun upsert(position: PositionEntity)
