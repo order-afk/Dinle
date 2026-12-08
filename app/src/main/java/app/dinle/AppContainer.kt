@@ -2,6 +2,7 @@ package app.dinle
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.SystemClock
 import androidx.room.Room
 import app.dinle.core.tts.PlaybackController
 import app.dinle.data.BookRepository
@@ -13,7 +14,9 @@ import app.dinle.data.db.DinleDatabase
 import app.dinle.importer.EpubImporter
 import app.dinle.importer.ModelImporter
 import app.dinle.playback.AudioTrackSink
+import app.dinle.playback.DeviceSignals
 import app.dinle.playback.PlaybackEngine
+import app.dinle.playback.ResourceGovernor
 import app.dinle.tts.EngineManager
 import app.dinle.tts.EspeakPhonemizer
 import kotlinx.coroutines.CoroutineScope
@@ -63,11 +66,22 @@ class AppContainer(context: Context) {
         )
     }
 
+    /** §3.5: one governor for the app; PlaybackService feeds it [deviceSignals] while the session exists. */
+    val governor: ResourceGovernor by lazy {
+        // Monotonic: the 120 s hysteresis must not jump with the wall clock.
+        ResourceGovernor(clock = SystemClock::elapsedRealtime, headroom = { deviceSignals.headroom() })
+    }
+    val deviceSignals: DeviceSignals by lazy { DeviceSignals(appContext, governor) }
+
+    /** The one PlaybackController (§3.3), as seen by the UI and the MediaSession. */
+    val playback: PlaybackController get() = playbackEngine
+
     /**
-     * The one PlaybackController (§3.3), app-scoped so the UI and the MediaSession share it. Its actor runs on
-     * Main.immediate: commands from the UI and from media buttons are handled in order on one thread.
+     * The controller's implementation, for what the contract does not carry (Auto-Eco events, the sleep timer).
+     * App-scoped so the UI and the MediaSession share it. Its actor runs on Main.immediate: commands from the UI
+     * and from media buttons are handled in order on one thread.
      */
-    val playback: PlaybackController by lazy {
+    val playbackEngine: PlaybackEngine by lazy {
         PlaybackEngine(
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
             host = engineManager,
@@ -78,6 +92,7 @@ class AppContainer(context: Context) {
             installedModels = { modelRepository.observeModels().first() },
             positions = positionRepository,
             saveEngineChoice = { kind -> settingsRepository.update { it.copy(engine = kind) } },
+            governor = governor,
         )
     }
 }

@@ -5,9 +5,11 @@ import app.dinle.core.model.SegmentRef
 import app.dinle.core.tts.EngineKind
 import app.dinle.core.tts.PlaybackError
 import app.dinle.core.tts.PlaybackStatus
+import app.dinle.core.tts.SleepTimer
 import app.dinle.data.Settings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -25,19 +27,24 @@ class PlaybackEngineTest {
     private val positions = FakePositions()
     private val savedEngines = mutableListOf<EngineKind>()
 
+    private var settings = Settings(engine = EngineKind.QUALITY)
+    private var governor: ResourceGovernor? = null
+
     private fun TestScope.engine(vararg segmentCounts: Int): PlaybackEngine {
         val (book, chapters) = FakeBook.book(*segmentCounts)
+        val clock = { testScheduler.currentTime }
         return PlaybackEngine(
             scope = backgroundScope,
             host = host,
             sink = sink,
             findBook = { if (it == book.id) book else null },
             chapterText = { _, i -> chapters(i) },
-            settings = { Settings(engine = EngineKind.QUALITY) },
+            settings = { settings },
             installedModels = { FakeBook.models },
             positions = positions,
             saveEngineChoice = { savedEngines += it },
-            clock = { testScheduler.currentTime },
+            clock = clock,
+            governor = governor ?: ResourceGovernor(clock).also { governor = it },
         )
     }
 
@@ -327,5 +334,208 @@ class PlaybackEngineTest {
         assertEquals(PlaybackStatus.ERROR, engine.state.value.status)
         assertEquals(PlaybackError.NO_MODEL, engine.state.value.error)
         assertNull(sink.queue.firstOrNull())
+    }
+
+    // ---- Phase 5 ----
+
+    @Test
+    fun governorLightDegradesQualityFromTheNextSegment() = runTest {
+        val engine = engine(6)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        sink.hearNext()
+        runCurrent()
+        assertFalse(engine.state.value.degraded)
+        host.synthesized.clear()
+
+        governor!!.onSignals(ResourceGovernor.Signals(thermal = ResourceGovernor.Thermal.MODERATE))
+        engine.skip(+1) // the producer reads the level at its next segment boundary
+        runCurrent()
+
+        assertTrue(engine.state.value.degraded)
+        assertEquals(ResourceGovernor.LIGHT_STEPS, host.synthesized.first().second.numSteps)
+        assertEquals(1, host.lastProfile!!.numThreads) // the one reload §3.5 allows
+    }
+
+    @Test
+    fun hotSwitchesToEcoAtTheNextSentenceStartAndNeverBack() = runTest {
+        val engine = engine(8)
+        val events = mutableListOf<PlaybackEvent>()
+        backgroundScope.launch { engine.events.collect { events += it } }
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        sink.hearNext()
+        runCurrent()
+
+        governor!!.onSignals(ResourceGovernor.Signals(thermal = ResourceGovernor.Thermal.SEVERE))
+        runCurrent()
+        assertEquals(EngineKind.QUALITY, engine.state.value.engine) // never mid-sentence
+
+        sink.hearNext() // segment 1 starts: the boundary
+        runCurrent()
+        assertEquals(EngineKind.ECO, engine.state.value.engine)
+        assertEquals(SegmentRef(0, 1), sink.queue.first().ref)
+        assertEquals(listOf<PlaybackEvent>(PlaybackEvent.AutoEco), events)
+        assertTrue("an automatic switch is not the user's saved choice", savedEngines.isEmpty())
+
+        governor!!.onSignals(ResourceGovernor.Signals()) // cooled down
+        advanceTimeBy(10 * ResourceGovernor.RECOVERY_MS)
+        repeat(3) { sink.hearNext(); runCurrent() }
+        assertEquals(EngineKind.ECO, engine.state.value.engine)
+    }
+
+    @Test
+    fun hotWithoutAutoEcoStaysOnLightQuality() = runTest {
+        settings = settings.copy(autoEco = false)
+        val engine = engine(6)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        sink.hearNext()
+        governor!!.onSignals(ResourceGovernor.Signals(thermal = ResourceGovernor.Thermal.SEVERE))
+        runCurrent()
+        sink.hearNext()
+        runCurrent()
+        assertEquals(EngineKind.QUALITY, engine.state.value.engine)
+        engine.skip(+1)
+        runCurrent()
+        assertTrue(engine.state.value.degraded)
+    }
+
+    @Test
+    fun previousSentenceComesFromTheRingWithoutSynthesis() = runTest {
+        val engine = engine(8)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        repeat(4) { sink.hearNext(); runCurrent() } // heard 0..3
+        host.synthesized.clear()
+
+        repeat(3) {
+            engine.skip(-1)
+            runCurrent()
+        }
+        assertEquals(SegmentRef(0, 0), sink.queue.first().ref)
+        assertTrue("◀ ×3 re-synthesized ${host.synthesized}", host.synthesized.none { it.first in setOf("c0s0.", "c0s1.", "c0s2.", "c0s3.") })
+    }
+
+    @Test
+    fun resumeAfterALongPauseReplaysTheSentenceFromTheRing() = runTest {
+        val engine = engine(6)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        sink.hearNext()
+        sink.hearNext()
+        runCurrent()
+        engine.pause()
+        runCurrent()
+        advanceTimeBy(PlaybackEngine.REPLAY_AFTER_PAUSE_MS + 1)
+        host.synthesized.clear()
+
+        engine.resume()
+        runCurrent()
+        assertEquals(SegmentRef(0, 1), sink.queue.first().ref)
+        assertTrue(host.synthesized.none { it.first == "c0s1." })
+        assertTrue(sink.playing)
+    }
+
+    @Test
+    fun fiveMinutesPausedReleasesTheEngineAndPlayBuffersAgain() = runTest {
+        val engine = engine(6)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        sink.hearNext()
+        runCurrent()
+        engine.pause()
+        runCurrent()
+        advanceTimeBy(PlaybackEngine.IDLE_RELEASE_MS - 1)
+        runCurrent()
+        assertEquals(0, host.releases)
+        advanceTimeBy(2)
+        runCurrent()
+        assertEquals(1, host.releases)
+        assertTrue(sink.queue.isEmpty())
+
+        engine.resume()
+        runCurrent()
+        assertEquals(PlaybackStatus.BUFFERING, engine.status)
+        assertEquals(SegmentRef(0, 0), sink.hearNext().ref)
+        runCurrent()
+        assertEquals(PlaybackStatus.PLAYING, engine.status)
+    }
+
+    @Test
+    fun resumingBeforeTheIdleTimeoutKeepsTheEngine() = runTest {
+        val engine = engine(4)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        engine.pause()
+        runCurrent()
+        advanceTimeBy(60_000)
+        engine.resume()
+        runCurrent()
+        advanceTimeBy(PlaybackEngine.IDLE_RELEASE_MS)
+        runCurrent()
+        assertEquals(0, host.releases)
+    }
+
+    @Test
+    fun endOfChapterSleepStopsAtTheChapterBoundary() = runTest {
+        val engine = engine(2, 2)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        // A restart after setting it: the producer re-reads the timer and queues nothing past chapter 0.
+        engine.setSleepTimer(SleepTimer.EndOfChapter)
+        host.synthesized.clear()
+        engine.skip(0)
+        runCurrent()
+        assertEquals(listOf(SegmentRef(0, 0), SegmentRef(0, 1)), sink.queue.map { it.ref })
+        assertEquals(SleepTimer.EndOfChapter, engine.sleepTimer.value)
+
+        sink.hearNext()
+        sink.hearNext()
+        runCurrent()
+        sink.drain()
+        runCurrent()
+        assertEquals(PlaybackStatus.PAUSED, engine.status)
+        assertEquals(SegmentRef(0, 1), engine.state.value.current)
+        assertNull(engine.sleepTimer.value)
+        assertTrue(host.synthesized.none { it.first.startsWith("c1") })
+    }
+
+    @Test
+    fun endOfChapterSleepSetLateStopsAtTheFirstFrameOfTheNextChapter() = runTest {
+        val engine = engine(2, 2)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent() // all four segments are already queued
+        sink.hearNext()
+        engine.setSleepTimer(SleepTimer.EndOfChapter)
+        runCurrent()
+        sink.hearNext()
+        sink.hearNext() // chapter 1 begins
+        runCurrent()
+        assertEquals(PlaybackStatus.PAUSED, engine.status)
+        assertEquals(SegmentRef(0, 1), engine.state.value.current)
+    }
+
+    @Test
+    fun minutesSleepFadesOutThenPauses() = runTest {
+        host.audioMs = 30_000
+        val engine = engine(40)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        sink.hearNext()
+        runCurrent()
+        engine.setSleepTimer(SleepTimer.Minutes(1))
+        runCurrent()
+        assertEquals(testScheduler.currentTime + 60_000, engine.state.value.sleepAtMillis)
+
+        advanceTimeBy(60_000 - SleepTimerJob.FADE_MS - 1)
+        assertEquals(PlaybackStatus.PLAYING, engine.status)
+        assertTrue(sink.volumes.none { it < 1f })
+        advanceTimeBy(SleepTimerJob.FADE_MS + 200)
+        runCurrent()
+        assertEquals(PlaybackStatus.PAUSED, engine.status)
+        assertTrue(sink.volumes.any { it in 0.01f..0.99f })
+        assertEquals(1f, sink.volumes.last()) // restored for the next play, after the pause
+        assertNull(engine.state.value.sleepAtMillis)
     }
 }

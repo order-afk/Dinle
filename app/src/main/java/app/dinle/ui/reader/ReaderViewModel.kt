@@ -13,6 +13,7 @@ import app.dinle.core.tts.EngineKind
 import app.dinle.core.tts.PlaybackController
 import app.dinle.core.tts.PlaybackState
 import app.dinle.core.tts.PlaybackStatus
+import app.dinle.core.tts.SleepTimer
 import app.dinle.data.BookRepository
 import app.dinle.data.ChapterTextCache
 import app.dinle.data.PositionRepository
@@ -20,12 +21,14 @@ import app.dinle.data.Settings
 import app.dinle.data.SettingsRepository
 import app.dinle.importer.EpubImporter
 import app.dinle.playback.PlaybackEngine
+import app.dinle.playback.PlaybackEvent
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -49,6 +52,9 @@ data class ListenState(
     val current: SegmentRef? = null,
     val engine: EngineKind? = null,
     val error: String? = null,
+    val degraded: Boolean = false,
+    val sleepAtMillis: Long? = null,
+    val sleepTimer: SleepTimer? = null,
 ) {
     val active: Boolean get() = status in PlaybackEngine.ACTIVE
     val engaged: Boolean get() = active || status == PlaybackStatus.PAUSED
@@ -62,6 +68,9 @@ class ReaderViewModel(
     private val importer: EpubImporter,
     private val settingsRepository: SettingsRepository,
     private val controller: PlaybackController,
+    /** Auto-Eco notices (PlaybackEngine.events), shown as a snackbar. */
+    val events: Flow<PlaybackEvent>,
+    private val sleepTimer: StateFlow<SleepTimer?>,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReaderUiState())
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
@@ -69,9 +78,8 @@ class ReaderViewModel(
     val settings: StateFlow<Settings> = settingsRepository.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Settings())
 
-    val listen: StateFlow<ListenState> = controller.state
-        .map(::listenState)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, listenState(controller.state.value))
+    val listen: StateFlow<ListenState> = combine(controller.state, sleepTimer, ::listenState)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, listenState(controller.state.value, sleepTimer.value))
 
     /** Last persisted position: a saved TTS one is "last spoken" when nothing has played in this session. */
     private var saved: ReadingPosition? = null
@@ -87,6 +95,9 @@ class ReaderViewModel(
                 return@launch
             }
             val book = importer.reindexIfStale(stored)
+            // Settings › "Follow audio" is the default each time a book opens; a drag still turns it off.
+            val followDefault = settingsRepository.settings.first().followAudio
+            _state.update { it.copy(follow = followDefault) }
             saved = positions.observe(bookId).first()
             // While this book plays, the reader opens where the voice is, not where the last debounced write was.
             val playing = listen.value.current?.takeIf { listen.value.engaged }
@@ -166,6 +177,14 @@ class ReaderViewModel(
         controller.switchEngine(if (current == EngineKind.QUALITY) EngineKind.ECO else EngineKind.QUALITY)
     }
 
+    /** Speed sheet: applies now (restarting the sentence) and becomes the default for later books. */
+    fun setSpeed(speed: Float) {
+        controller.setSpeed(speed)
+        updateSettings { it.copy(speed = speed) }
+    }
+
+    fun setSleepTimer(timer: SleepTimer?) = controller.setSleepTimer(timer)
+
     fun restoreDone() = _state.update { it.copy(restore = null) }
 
     fun setFontScale(delta: Float) = updateSettings { it.copy(fontScale = (it.fontScale + delta).coerceIn(0.7f, 2.0f)) }
@@ -182,8 +201,12 @@ class ReaderViewModel(
         return chapter.segmentIndexAt(p.charOffset).takeIf { it >= 0 }?.let { SegmentRef(chapter.chapterIndex, it) }
     }
 
-    private fun listenState(s: PlaybackState): ListenState =
-        if (s.bookId != bookId) ListenState(engine = s.engine) else ListenState(s.status, s.current, s.engine, s.error?.name)
+    private fun listenState(s: PlaybackState, timer: SleepTimer?): ListenState =
+        if (s.bookId != bookId) {
+            ListenState(engine = s.engine)
+        } else {
+            ListenState(s.status, s.current, s.engine, s.error?.name, s.degraded, s.sleepAtMillis, timer)
+        }
 
     /** §3.1: when playback crosses into another chapter, the reader loads it if follow is on. */
     private fun followChapter(s: ListenState) {

@@ -31,6 +31,7 @@ class AudioTrackSink : AudioSink {
     private var acceptedEpoch = 0
     private var sampleRate = 0
     private var pauseScale = 1f
+    private var volume = 1f
     private var track: AudioTrack? = null
     private var trackBufferFrames = 0
     private var wantPlaying = false
@@ -63,6 +64,12 @@ class AudioTrackSink : AudioSink {
     }
 
     override fun setPauseScale(scale: Float) = lock.withLock { pauseScale = scale }
+
+    override fun setVolume(volume: Float) = lock.withLock {
+        this.volume = volume.coerceIn(0f, 1f)
+        track?.setVolume(this.volume)
+        Unit
+    }
 
     override fun enqueue(chunk: PcmChunk) = lock.withLock {
         if (chunk.epoch != acceptedEpoch || sampleRate == 0) return@withLock // stale run: dropped (§3.3 epoch fencing)
@@ -172,7 +179,13 @@ class AudioTrackSink : AudioSink {
 
     /** Writes what fits without blocking. Returns true if any frames went into the track. */
     private fun writeSome(): Boolean {
-        if (track == null) track = createTrack().also { baseFrame = it.headFrames(); it.play() }
+        if (track == null) {
+            track = createTrack().also {
+                it.setVolume(volume)
+                baseFrame = it.headFrames()
+                it.play()
+            }
+        }
         if (feeder.isIdle) {
             if (queue.isNotEmpty()) {
                 takeNext()

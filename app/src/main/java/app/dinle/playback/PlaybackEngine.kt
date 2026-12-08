@@ -23,12 +23,22 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
+
+/** One-off notices for the UI that are not part of [PlaybackState]. */
+sealed interface PlaybackEvent {
+    /** §3.5 HOT: the governor moved playback to Eco; it never switches back on its own. */
+    data object AutoEco : PlaybackEvent
+}
 
 /**
  * The one [PlaybackController] (§3.3): a single actor that owns the producer, the sink and the state machine.
@@ -37,6 +47,9 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * Every Play-from, Skip, SetSpeed and SwitchEngine goes through [restartAt]: epoch++ → cancel and join the
  * producer → flush the sink → (optionally reload the engine) → start the producer at the segment.
+ *
+ * Phase 5 adds the [governor] (quality steps between segments, Auto-Eco at a sentence boundary), the [PlayedRing]
+ * (◀ and replay-on-resume from memory), the sleep timer, and releasing the engine after [idleReleaseMs] paused.
  */
 class PlaybackEngine(
     private val scope: CoroutineScope,
@@ -49,6 +62,8 @@ class PlaybackEngine(
     private val positions: PositionWriter,
     private val saveEngineChoice: suspend (EngineKind) -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val governor: ResourceGovernor = ResourceGovernor(clock),
+    private val idleReleaseMs: Long = IDLE_RELEASE_MS,
 ) : PlaybackController {
 
     private sealed interface Msg {
@@ -63,13 +78,29 @@ class PlaybackEngine(
         data class Drained(val epoch: Int) : Msg
         data class SinkFailed(val epoch: Int, val error: Throwable) : Msg
         data class Producer(val event: ProducerEvent) : Msg
+        data class SetSleep(val timer: SleepTimer?) : Msg
+        data object SleepExpired : Msg
+        data class IdleTimeout(val pausedAt: Long) : Msg
+        data class Governor(val level: ResourceGovernor.Level) : Msg
     }
 
     private val _state = MutableStateFlow(PlaybackState())
     override val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
+    private val _events = MutableSharedFlow<PlaybackEvent>(extraBufferCapacity = 8)
+
+    /** Auto-Eco notices for a snackbar. */
+    val events: SharedFlow<PlaybackEvent> = _events.asSharedFlow()
+
+    private val _sleepTimer = MutableStateFlow<SleepTimer?>(null)
+
+    /** The running sleep timer (PlaybackState only carries the end time of a Minutes timer). */
+    val sleepTimer: StateFlow<SleepTimer?> = _sleepTimer.asStateFlow()
+
     private val inbox = Channel<Msg>(Channel.UNLIMITED)
-    private val pipeline = SynthesisPipeline(host, sink, clock)
+    private val ring = PlayedRing()
+    private val sleep = SleepTimerJob(scope, clock, sink::setVolume) { inbox.trySend(Msg.SleepExpired) }
+    private val pipeline = SynthesisPipeline(host, sink, clock, governor, ring, sleep::stopsBefore)
 
     // Read by the producer's isCancelled lambda on the tts-synth thread; everything below it is actor-confined.
     private val epoch = AtomicInteger(0)
@@ -82,6 +113,16 @@ class PlaybackEngine(
     private var params: SynthesisParams? = null
     private var sampleRate = 0
     private var speed: Float? = null
+    private var pausedAt = 0L
+    private var idleJob: Job? = null
+
+    /** No producer and nothing queued although the state is PAUSED (idle release, sleep end): resume restarts. */
+    private var halted = false
+    private var sleepStop = false
+    private var autoEcoPending = false
+
+    /** One Auto-Eco per HOT episode, so a manual switch back to Quality while still hot is respected. */
+    private var autoEcoSpent = false
 
     /** Real-time factor of recent synthesis; read by Phase 5's governor. */
     val meanRtf: Double get() = pipeline.meanRtf
@@ -101,18 +142,27 @@ class PlaybackEngine(
             }
         })
         scope.launch {
-            for (msg in inbox) {
-                try {
-                    handle(msg)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // The actor must survive anything one message does; the position is kept for a retry.
-                    Log.e(TAG, "playback failed on $msg", e)
-                    fail(PlaybackError.SYNTHESIS_FAILED)
+            try {
+                for (msg in inbox) {
+                    try {
+                        handle(msg)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // The actor must survive anything one message does; the position is kept for a retry.
+                        Log.e(TAG, "playback failed on $msg", e)
+                        fail(PlaybackError.SYNTHESIS_FAILED)
+                    }
+                }
+            } finally {
+                // §3.5 wake-lock discipline: whatever ends the actor, no ACTIVE state (wake lock, service) survives it.
+                if (_state.value.status in ACTIVE) {
+                    sink.pause()
+                    publish { it.copy(status = PlaybackStatus.IDLE, bufferedMs = 0) }
                 }
             }
         }
+        scope.launch { governor.level.collect { inbox.trySend(Msg.Governor(it)) } }
     }
 
     override fun play(bookId: BookId, from: SegmentRef) {
@@ -139,8 +189,9 @@ class PlaybackEngine(
         inbox.trySend(Msg.SetSpeed(speed.coerceIn(0.5f, 2.0f)))
     }
 
-    /** Phase 5 (sleep timer is a Phase 4 non-goal). */
-    override fun setSleepTimer(timer: SleepTimer?) = Unit
+    override fun setSleepTimer(timer: SleepTimer?) {
+        inbox.trySend(Msg.SetSleep(timer))
+    }
 
     override fun stop() {
         inbox.trySend(Msg.Stop)
@@ -162,10 +213,15 @@ class PlaybackEngine(
                 fail(PlaybackError.AUDIO_OUTPUT_FAILED)
             }
             is Msg.Producer -> onProducer(msg.event)
+            is Msg.SetSleep -> onSetSleep(msg.timer)
+            Msg.SleepExpired -> onSleepExpired()
+            is Msg.IdleTimeout -> onIdleTimeout(msg.pausedAt)
+            is Msg.Governor -> onGovernor(msg.level)
         }
     }
 
     private suspend fun onPlay(bookId: BookId, from: SegmentRef) {
+        cancelIdleRelease()
         playWhenReady = true
         // §3.3: BUFFERING + playWhenReady from the moment Play is pressed, engine load included, or Media3
         // will not start the foreground service and the cached-app freezer can stall synthesis.
@@ -179,6 +235,7 @@ class PlaybackEngine(
         }
         if (source?.book?.id != bookId) {
             source = SegmentSource(book) { chapterText(book, it) }
+            ring.clear()
         }
         val start = source?.normalize(from) ?: return finish()
         val wanted = kind ?: settings().engine
@@ -191,6 +248,7 @@ class PlaybackEngine(
         playWhenReady = false
         sink.pause()
         publish { it.copy(status = PlaybackStatus.PAUSED) }
+        markPaused()
         positions.flush()
     }
 
@@ -198,9 +256,16 @@ class PlaybackEngine(
         val s = _state.value
         when (s.status) {
             PlaybackStatus.PAUSED -> {
+                cancelIdleRelease()
                 playWhenReady = true
-                sink.play()
-                publish { it.copy(status = if (sink.bufferedMs > 0) PlaybackStatus.PLAYING else PlaybackStatus.BUFFERING) }
+                val current = s.current
+                if (current != null && (halted || clock() - pausedAt > REPLAY_AFTER_PAUSE_MS)) {
+                    // Phase 5: after a longer pause, start the sentence again; the ring makes this instant.
+                    restartAt(current, PlaybackStatus.BUFFERING)
+                } else {
+                    sink.play()
+                    publish { it.copy(status = if (sink.bufferedMs > 0) PlaybackStatus.PLAYING else PlaybackStatus.BUFFERING) }
+                }
             }
             PlaybackStatus.IDLE, PlaybackStatus.ERROR -> {
                 val bookId = s.bookId ?: return
@@ -222,7 +287,7 @@ class PlaybackEngine(
     }
 
     /** §3.4 hot-switch protocol; a failed load falls back to the previous engine, keeping the position either way. */
-    private suspend fun onSwitchEngine(target: EngineKind) {
+    private suspend fun onSwitchEngine(target: EngineKind, save: Boolean = true) {
         val previous = kind
         if (!engaged()) {
             kind = target
@@ -247,7 +312,7 @@ class PlaybackEngine(
                 }
             }
         }
-        kind?.let { saveEngineChoice(it) }
+        if (save) kind?.let { saveEngineChoice(it) }
     }
 
     private suspend fun onSetSpeed(value: Float) {
@@ -258,15 +323,22 @@ class PlaybackEngine(
     }
 
     private suspend fun onStop() {
+        cancelIdleRelease()
         playWhenReady = false
         halt()
+        ring.clear()
         publish { it.copy(status = PlaybackStatus.IDLE, bufferedMs = 0) }
         positions.flush()
     }
 
-    private fun onAudible(msg: Msg.Audible) {
+    private suspend fun onAudible(msg: Msg.Audible) {
         if (msg.epoch != epoch.get()) return // a segment of a superseded run
         val bookId = _state.value.bookId ?: return
+        if (sleep.stopsBefore(msg.ref)) {
+            // Audio of the next chapter was already buffered when the timer was set: stop at its first frame.
+            return onSleepExpired()
+        }
+        ring.heard(msg.ref)
         publish {
             it.copy(
                 current = msg.ref,
@@ -275,11 +347,22 @@ class PlaybackEngine(
             )
         }
         positions.save(ReadingPosition(bookId, msg.ref.chapterIndex, msg.charStart, PositionSource.TTS, clock()))
+        if (autoEcoPending && playWhenReady) {
+            // §3.5 HOT: switch where this sentence starts; the restart repeats at most one 40 ms poll of it.
+            autoEcoPending = false
+            autoEcoSpent = true
+            onSwitchEngine(EngineKind.ECO, save = false)
+            if (kind == EngineKind.ECO) _events.tryEmit(PlaybackEvent.AutoEco)
+        }
     }
 
     private suspend fun onDrained(drainedEpoch: Int) {
         if (drainedEpoch != epoch.get() || !playWhenReady) return
-        if (producerFinished) finish() else publish { it.copy(status = PlaybackStatus.BUFFERING, bufferedMs = 0) }
+        when {
+            sleepStop -> sleep.chapterEnded()
+            producerFinished -> finish()
+            else -> publish { it.copy(status = PlaybackStatus.BUFFERING, bufferedMs = 0) }
+        }
     }
 
     private suspend fun onProducer(event: ProducerEvent) {
@@ -294,7 +377,78 @@ class PlaybackEngine(
                 Log.e(TAG, "synthesis failed", event.cause)
                 fail(event.error)
             }
+            is ProducerEvent.Applied -> {
+                val degraded = kind?.let { ResourceGovernor.isDegraded(it, event.level) } ?: false
+                publish { it.copy(degraded = degraded) }
+            }
+            is ProducerEvent.SleepLimit -> {
+                sleepStop = true
+                if (_state.value.status == PlaybackStatus.BUFFERING && sink.bufferedMs == 0L) sleep.chapterEnded()
+            }
         }
+    }
+
+    private fun onSetSleep(timer: SleepTimer?) {
+        sleep.set(timer, _state.value.current)
+        sleepStop = false
+        _sleepTimer.value = timer
+        publish { it.copy(sleepAtMillis = sleep.endsAtMillis) }
+    }
+
+    /** The timer ran out (after its fade) or its chapter has been heard: pause, and resume restarts cleanly. */
+    private suspend fun onSleepExpired() {
+        if (_state.value.status in ACTIVE) {
+            playWhenReady = false
+            halt() // stops the producer too: nothing more is synthesized after the listener fell asleep
+            halted = true
+            publish { it.copy(status = PlaybackStatus.PAUSED, bufferedMs = 0) }
+            markPaused()
+            positions.flush()
+        }
+        sleep.cancel() // after the pause, so restoring the volume is not heard
+        sleepStop = false
+        _sleepTimer.value = null
+        publish { it.copy(sleepAtMillis = null) }
+    }
+
+    /** §3.4 release trigger: five minutes paused frees the native model; resume reloads it (BUFFERING). */
+    private suspend fun onIdleTimeout(at: Long) {
+        if (_state.value.status != PlaybackStatus.PAUSED || at != pausedAt) return
+        halt()
+        halted = true
+        host.release()
+    }
+
+    /** HOT arms Auto-Eco for the next sentence start; without it (or without an Eco voice) LIGHT settings stay on. */
+    private suspend fun onGovernor(level: ResourceGovernor.Level) {
+        if (level != ResourceGovernor.Level.HOT) {
+            autoEcoSpent = false
+            autoEcoPending = false
+            return
+        }
+        if (kind == EngineKind.QUALITY && !autoEcoSpent && autoEcoAllowed()) autoEcoPending = true
+    }
+
+    /** Decides at the HOT edge whether Auto-Eco applies: the setting is on and an Eco voice exists for the book. */
+    private suspend fun autoEcoAllowed(): Boolean {
+        val book = source?.book ?: return false
+        val s = settings()
+        return s.autoEco && ProfileResolver.profile(EngineKind.ECO, book.language, s, installedModels()) != null
+    }
+
+    private fun markPaused() {
+        pausedAt = clock()
+        idleJob?.cancel()
+        val at = pausedAt
+        idleJob = scope.launch {
+            delay(idleReleaseMs)
+            inbox.trySend(Msg.IdleTimeout(at))
+        }
+    }
+
+    private fun cancelIdleRelease() {
+        idleJob?.cancel()
+        idleJob = null
     }
 
     /**
@@ -308,6 +462,9 @@ class PlaybackEngine(
         producer = null
         sink.pauseAndFlush(runEpoch)
         producerFinished = false
+        sleepStop = false
+        halted = false
+        sleep.retarget(ref)
         if (prepare != null && !prepare()) return
         val run = SynthesisPipeline.Run(
             epoch = runEpoch,
@@ -357,6 +514,7 @@ class PlaybackEngine(
     private suspend fun finish() {
         playWhenReady = false
         halt()
+        ring.clear()
         publish { it.copy(status = PlaybackStatus.ENDED, bufferedMs = 0) }
         positions.flush()
     }
@@ -364,6 +522,7 @@ class PlaybackEngine(
     private suspend fun fail(error: PlaybackError) {
         playWhenReady = false
         halt()
+        ring.clear()
         publish { it.copy(status = PlaybackStatus.ERROR, error = error, bufferedMs = 0) }
         positions.flush()
     }
@@ -375,6 +534,12 @@ class PlaybackEngine(
 
     companion object {
         private const val TAG = "PlaybackEngine"
+
+        /** §3.4: release the native model after this long paused. */
+        const val IDLE_RELEASE_MS: Long = 5 * 60_000
+
+        /** Phase 5: resuming after a pause longer than this replays the current sentence from its start. */
+        const val REPLAY_AFTER_PAUSE_MS: Long = 10_000
 
         /** The statuses that hold the foreground service and the wake lock (§3.3). */
         val ACTIVE: Set<PlaybackStatus> = setOf(PlaybackStatus.PREPARING, PlaybackStatus.PLAYING, PlaybackStatus.BUFFERING)

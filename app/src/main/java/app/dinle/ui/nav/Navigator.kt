@@ -13,6 +13,7 @@ sealed interface Route {
     data class Reader(val bookId: BookId) : Route
     data object Models : Route
     data object Settings : Route
+    data object Licenses : Route
 }
 
 /** Hand-rolled back stack (PLAN A4). The root route is never popped; back on it exits the app. */
@@ -40,12 +41,14 @@ private fun Route.encode(): String = when (this) {
     Route.Library -> "library"
     Route.Models -> "models"
     Route.Settings -> "settings"
+    Route.Licenses -> "licenses"
     is Route.Reader -> "reader:${bookId.value}"
 }
 
 private fun String.decodeRoute(): Route = when {
     this == "models" -> Route.Models
     this == "settings" -> Route.Settings
+    this == "licenses" -> Route.Licenses
     startsWith("reader:") -> Route.Reader(BookId(removePrefix("reader:")))
     else -> Route.Library
 }

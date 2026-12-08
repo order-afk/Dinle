@@ -24,6 +24,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -59,6 +61,7 @@ import app.dinle.core.model.Book
 import app.dinle.core.model.BookId
 import app.dinle.core.model.ChapterText
 import app.dinle.core.model.TextSegment
+import app.dinle.playback.PlaybackEvent
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
@@ -86,7 +89,7 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
                 ReaderViewModel(
                     bookId, container.bookRepository, container.positionRepository,
                     container.chapterTextCache, container.epubImporter, container.settingsRepository,
-                    container.playback,
+                    container.playback, container.playbackEngine.events, container.playbackEngine.sleepTimer,
                 )
             }
         },
@@ -95,12 +98,21 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val listen by vm.listen.collectAsStateWithLifecycle()
     var sheet by remember { mutableStateOf<ReaderSheet?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(vm) {
+        vm.events.collect { event ->
+            if (event == PlaybackEvent.AutoEco) {
+                snackbar.showSnackbar("The phone is hot: switched to Eco. Tap Eco to go back to Quality.")
+            }
+        }
+    }
     // The list registers how to read its viewport; Play asks it at press time (§3.1 resolution).
     val probe = remember { ViewportProbe() }
     val book = state.book
     val chapter = state.chapter
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = {
@@ -125,6 +137,9 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
                     onPlayPause = { vm.onPlayPause(probe.read()) },
                     onSkip = vm::skip,
                     onToggleEngine = vm::toggleEngine,
+                    speed = settings.speed,
+                    onSpeed = { sheet = ReaderSheet.Speed },
+                    onSleep = { sheet = ReaderSheet.Sleep },
                 )
             }
         },
@@ -172,11 +187,17 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
                 Stepper("Line height", String.format(Locale.ROOT, "%.1f", settings.lineHeight), { vm.setLineHeight(-0.1f) }, { vm.setLineHeight(0.1f) })
             }
         }
+        ReaderSheet.Speed -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
+            SpeedSheet(settings.speed) { sheet = null; vm.setSpeed(it) }
+        }
+        ReaderSheet.Sleep -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
+            SleepSheet(listen.sleepTimer) { sheet = null; vm.setSleepTimer(it) }
+        }
         null -> Unit
     }
 }
 
-private enum class ReaderSheet { Contents, Text }
+private enum class ReaderSheet { Contents, Text, Speed, Sleep }
 
 /** Lets the bottom bar read the list's viewport on demand; set by the chapter list currently shown. */
 class ViewportProbe {
