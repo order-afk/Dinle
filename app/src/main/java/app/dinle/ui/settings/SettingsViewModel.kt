@@ -4,13 +4,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.dinle.core.model.BookLanguage
 import app.dinle.core.tts.EngineKind
+import app.dinle.data.AppLanguage
 import app.dinle.data.GovernorMode
 import app.dinle.data.InstalledModel
 import app.dinle.data.ModelRepository
 import app.dinle.data.ReaderTheme
 import app.dinle.data.Settings
 import app.dinle.data.SettingsRepository
+import app.dinle.locale.AppLocaleController
 import app.dinle.playback.ProfileResolver
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -26,17 +29,39 @@ data class VoiceSlot(
     val voiceId: Int,
 )
 
-data class SettingsUiState(val settings: Settings = Settings(), val slots: List<VoiceSlot> = emptyList())
+data class SettingsUiState(
+    val settings: Settings = Settings(),
+    val slots: List<VoiceSlot> = emptyList(),
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
+)
 
 /** Settings screen (Phase 5). Writes go straight to DataStore; playback reads them at the next play or restart. */
 class SettingsViewModel(
     private val repository: SettingsRepository,
     models: ModelRepository,
     private val onVoiceChanged: () -> Unit = {},
+    private val locale: AppLocaleController? = null,
 ) : ViewModel() {
-    val state: StateFlow<SettingsUiState> = combine(repository.settings, models.observeModels()) { s, installed ->
-        SettingsUiState(s, slots(s, installed))
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
+    // Read once per ViewModel: a language change recreates the Activity, and the screen re-reads it then.
+    private val appLanguage = MutableStateFlow(locale?.current() ?: AppLanguage.SYSTEM)
+
+    val state: StateFlow<SettingsUiState> =
+        combine(repository.settings, models.observeModels(), appLanguage) { s, installed, language ->
+            SettingsUiState(s, slots(s, installed), language)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState(appLanguage = appLanguage.value))
+
+    /**
+     * Applies the UI language. Returns true when the caller must recreate the Activity (API < 33); on 33+ the
+     * framework does it. Playback lives in the service and the app container, so neither path interrupts it.
+     */
+    fun setAppLanguage(language: AppLanguage): Boolean {
+        val controller = locale ?: return false
+        val recreate = controller.apply(language)
+        appLanguage.value = controller.current()
+        // Below 33 DataStore keeps the choice too; the ViewModel outlives the recreate, so the write still lands.
+        if (controller.isLegacy) update { it.copy(appLanguage = language) }
+        return recreate
+    }
 
     fun setEngine(kind: EngineKind) = update { it.copy(engine = kind) }
 

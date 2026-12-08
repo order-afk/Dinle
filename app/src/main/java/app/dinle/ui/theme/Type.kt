@@ -7,13 +7,12 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
 import app.dinle.R
-import app.dinle.core.model.BookLanguage
+import app.dinle.ui.reader.ReaderTextShaping
 
 /** Spec §5.1 (D3). The heaviest bundled weight is SemiBold: never ask Literata for Bold. */
 val Literata: FontFamily = FontFamily(
@@ -59,17 +58,18 @@ val DinleTypography: Typography = Typography(
 const val TABULAR_NUMS: String = "tnum"
 
 /**
- * Spec §5.3: the book text. [language] gives hyphenation and Literata's Turkish `locl` (no fi ligature in TR),
- * so ligatures are never turned off here (D9), and no lineHeightStyle is set: the probe was tuned on the defaults.
+ * Spec §5.3: the book text. [shaping] gives the locale (hyphenation, Turkish `locl`) and, for Turkish, turns the
+ * `fi` ligature off (N8, which supersedes D9). No lineHeightStyle is set: the probe was tuned on the defaults.
  */
-fun bookTextStyle(fontScale: Float, lineHeight: Float, language: BookLanguage, color: Color = Color.Unspecified): TextStyle =
-    TextStyle(
-        fontFamily = Literata,
-        fontSize = 18.sp * fontScale,
-        lineHeight = 18.sp * fontScale * lineHeight,
-        color = color,
-        textAlign = TextAlign.Start,
-        lineBreak = LineBreak.Paragraph,
-        hyphens = Hyphens.Auto,
-        localeList = LocaleList(language.tag),
+fun bookTextStyle(fontScale: Float, lineHeight: Float, shaping: ReaderTextShaping, color: Color = Color.Unspecified): TextStyle =
+    shaping.applyTo(
+        TextStyle(
+            fontFamily = Literata,
+            fontSize = 18.sp * fontScale,
+            lineHeight = 18.sp * fontScale * lineHeight,
+            color = color,
+            textAlign = TextAlign.Start,
+            lineBreak = LineBreak.Paragraph,
+            hyphens = Hyphens.Auto,
+        ),
     )

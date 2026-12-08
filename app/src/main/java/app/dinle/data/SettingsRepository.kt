@@ -38,6 +38,8 @@ data class Settings(
     val autoEco: Boolean = true,
     val governorMode: GovernorMode = GovernorMode.PREFER_QUALITY,
     val readerTheme: ReaderTheme = ReaderTheme.AUTO,
+    /** API < 33 only: the in-app language. On 33+ the framework's per-app locale is the source of truth. */
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
 ) {
     fun modelIdFor(kind: EngineKind, language: BookLanguage): String? = when (kind) {
         EngineKind.QUALITY -> qualityModelIds[language]
@@ -80,6 +82,7 @@ private object Keys {
     val autoEco = booleanPreferencesKey("auto_eco")
     val governorMode = stringPreferencesKey("governor_mode")
     val readerTheme = stringPreferencesKey("reader_theme")
+    val appLanguage = stringPreferencesKey("app_language")
     fun qualityModel(l: BookLanguage) = stringPreferencesKey("quality_model_${l.tag}")
     fun ecoModel(l: BookLanguage) = stringPreferencesKey("eco_model_${l.tag}")
     fun qualityVoice(l: BookLanguage) = intPreferencesKey("quality_voice_${l.tag}")
@@ -110,6 +113,7 @@ private fun Preferences.toSettings(): Settings {
         // A missing or unknown value reads as the default: no migration for existing installs.
         governorMode = GovernorMode.entries.firstOrNull { it.name == this[Keys.governorMode] } ?: d.governorMode,
         readerTheme = this[Keys.readerTheme]?.let { runCatching { ReaderTheme.valueOf(it) }.getOrNull() } ?: d.readerTheme,
+        appLanguage = AppLanguage.entries.firstOrNull { it.name == this[Keys.appLanguage] } ?: d.appLanguage,
     )
 }
 
@@ -127,4 +131,5 @@ private fun MutablePreferences.write(s: Settings) {
     this[Keys.autoEco] = s.autoEco
     this[Keys.governorMode] = s.governorMode.name
     this[Keys.readerTheme] = s.readerTheme.name
+    this[Keys.appLanguage] = s.appLanguage.name
 }

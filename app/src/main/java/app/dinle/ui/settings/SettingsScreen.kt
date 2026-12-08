@@ -1,5 +1,6 @@
 package app.dinle.ui.settings
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -51,7 +52,9 @@ import app.dinle.AppContainer
 import app.dinle.BuildConfig
 import app.dinle.R
 import app.dinle.core.tts.EngineKind
+import app.dinle.data.AppLanguage
 import app.dinle.data.GovernorMode
+import app.dinle.ui.common.DinleSheet
 import app.dinle.ui.common.SectionTitle
 import app.dinle.ui.common.SettingsGroup
 import app.dinle.ui.common.ThemeSwatches
@@ -70,7 +73,16 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLicenses: () -> Unit, onModels: () -> Unit) {
     val vm: SettingsViewModel = viewModel(
-        factory = viewModelFactory { initializer { SettingsViewModel(container.settingsRepository, container.modelRepository, container.playbackEngine::voiceChanged) } },
+        factory = viewModelFactory {
+            initializer {
+                SettingsViewModel(
+                    container.settingsRepository,
+                    container.modelRepository,
+                    container.playbackEngine::voiceChanged,
+                    container.appLocaleController,
+                )
+            }
+        },
     )
     val state by vm.state.collectAsStateWithLifecycle()
     val s = state.settings
@@ -78,6 +90,8 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLicenses: () -
     var picking by rememberSaveable { mutableStateOf<Pair<EngineKind, Int>?>(null) }
     var pickingVoice by rememberSaveable { mutableStateOf<Pair<EngineKind, Int>?>(null) }
     var showBatteryHelp by rememberSaveable { mutableStateOf(false) }
+    var pickingLanguage by rememberSaveable { mutableStateOf(false) }
+    val activity = LocalActivity.current
     fun slot(key: Pair<EngineKind, Int>?) = key?.let { (k, l) -> state.slots.firstOrNull { it.kind == k && it.language.ordinal == l } }
 
     Scaffold(
@@ -185,6 +199,17 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLicenses: () -
                 ),
             )
 
+            SectionTitle(stringResource(R.string.settings_general))
+            SettingsGroup(
+                listOf(
+                    {
+                        LinkRow(stringResource(R.string.settings_language), stringResource(appLanguageName(state.appLanguage))) {
+                            pickingLanguage = true
+                        }
+                    },
+                ),
+            )
+
             SectionTitle(stringResource(R.string.settings_about))
             SettingsGroup(
                 listOf(
@@ -238,6 +263,39 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLicenses: () -
     }
 
     if (showBatteryHelp) BatteryHelpDialog { showBatteryHelp = false }
+
+    if (pickingLanguage) {
+        LanguageSheet(
+            current = state.appLanguage,
+            onPick = { language ->
+                pickingLanguage = false
+                // API < 33 only; on 33+ the framework recreates the Activity itself. Playback is not touched.
+                if (vm.setAppLanguage(language)) activity?.recreate()
+            },
+            onDismiss = { pickingLanguage = false },
+        )
+    }
+}
+
+/**
+ * A sheet, not a segmented button: "Sistem varsayılanı" must not clip at 200% font scale (N6). Each option is named
+ * in its own language except "System default", which is in the current UI language.
+ */
+@Composable
+private fun LanguageSheet(current: AppLanguage, onPick: (AppLanguage) -> Unit, onDismiss: () -> Unit) {
+    DinleSheet(title = stringResource(R.string.settings_language), onDismiss = onDismiss) {
+        Column(Modifier.padding(top = 8.dp).selectableGroup()) {
+            AppLanguage.entries.forEach { language ->
+                RadioRow(stringResource(appLanguageName(language)), language == current) { onPick(language) }
+            }
+        }
+    }
+}
+
+private fun appLanguageName(language: AppLanguage): Int = when (language) {
+    AppLanguage.SYSTEM -> R.string.settings_language_system
+    AppLanguage.EN -> R.string.language_en
+    AppLanguage.TR -> R.string.language_tr
 }
 
 @Composable

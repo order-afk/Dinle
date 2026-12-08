@@ -125,4 +125,23 @@ class SettingsRepositoryTest {
         withStore(file) { store -> store.edit { it[stringPreferencesKey("reader_theme")] = "SPACE" } }
         assertEquals(ReaderTheme.AUTO, withRepository(file) { it.settings.first() }.readerTheme)
     }
+
+    @Test
+    fun appLanguageRoundTrips() {
+        val file = File(tmp.root, "settings.preferences_pb")
+        assertEquals(AppLanguage.SYSTEM, withRepository(file) { it.settings.first() }.appLanguage) // a missing key
+        withRepository(file) { repo -> repo.update { it.copy(appLanguage = AppLanguage.TR) } }
+        assertEquals(AppLanguage.TR, withRepository(file) { it.settings.first() }.appLanguage)
+        withRepository(file) { repo -> repo.update { it.copy(appLanguage = AppLanguage.EN) } }
+        assertEquals(AppLanguage.EN, withRepository(file) { it.settings.first() }.appLanguage)
+        withRepository(file) { repo -> repo.update { it.copy(appLanguage = AppLanguage.SYSTEM) } }
+        assertEquals(AppLanguage.SYSTEM, withRepository(file) { it.settings.first() }.appLanguage)
+    }
+
+    @Test
+    fun anUnknownAppLanguageIsSystem() {
+        val file = File(tmp.root, "settings.preferences_pb")
+        withStore(file) { store -> store.edit { it[stringPreferencesKey("app_language")] = "KLINGON" } }
+        assertEquals(AppLanguage.SYSTEM, withRepository(file) { it.settings.first() }.appLanguage)
+    }
 }

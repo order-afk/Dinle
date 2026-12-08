@@ -2,6 +2,7 @@ package app.dinle
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import app.dinle.core.tts.PlaybackStatus
+import app.dinle.locale.AppLocaleController
 import app.dinle.playback.PlaybackService
 import app.dinle.ui.library.LibraryScreen
 import app.dinle.ui.models.ModelsScreen
@@ -34,6 +36,11 @@ class MainActivity : ComponentActivity() {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var askedForNotifications = false
     private lateinit var notificationPermission: ActivityResultLauncher<String>
+
+    /** API < 33: the in-app language (no per-app locale there); a no-op on 33+, where the framework applies it. */
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocaleController.wrap(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
