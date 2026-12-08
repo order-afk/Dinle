@@ -15,6 +15,7 @@ import app.dinle.data.InstalledModel
 import app.dinle.data.ModelRepository
 import app.dinle.importer.ModelImportResult
 import app.dinle.importer.ModelImporter
+import app.dinle.importer.Rejection
 import app.dinle.tts.EngineLoadException
 import app.dinle.tts.EngineManager
 import kotlinx.coroutines.CancellationException
@@ -53,7 +54,8 @@ data class VoiceTestState(
 data class ModelsUiState(
     val models: List<InstalledModel> = emptyList(),
     val importing: Boolean = false,
-    val message: String? = null,
+    /** The last import's rejection, worded by the screen (D11). */
+    val message: Rejection? = null,
     val license: LicenseNotice? = null,
     val voiceTest: VoiceTestState = VoiceTestState(),
 )
@@ -67,7 +69,7 @@ class ModelsViewModel(
     private val engines: EngineManager,
 ) : ViewModel() {
     private val importing = MutableStateFlow(false)
-    private val message = MutableStateFlow<String?>(null)
+    private val message = MutableStateFlow<Rejection?>(null)
     private val license = MutableStateFlow<LicenseNotice?>(null)
     private val voiceTest = MutableStateFlow(VoiceTestState())
     private val recentRtf = ArrayDeque<Double>()
@@ -83,11 +85,12 @@ class ModelsViewModel(
     fun importFolder(uri: Uri) = runImport { importer.importFolder(uri) }
 
     private fun runImport(block: suspend () -> ModelImportResult) {
+        if (importing.value) return
         viewModelScope.launch {
             importing.value = true
             when (val result = block()) {
                 is ModelImportResult.Imported -> license.value = LicenseNotice(result.model.displayName, result.licenseText)
-                is ModelImportResult.Rejected -> message.value = "Not imported: ${result.message}"
+                is ModelImportResult.Rejected -> message.value = result.reason
             }
             importing.value = false
         }

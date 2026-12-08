@@ -25,6 +25,7 @@ Java and Kotlin libraries, from Maven:
 - Kotlin standard library and kotlinx.coroutines (JetBrains): Apache License 2.0
 - jsoup (Jonathan Hedley): MIT License
 - Apache Commons Compress: Apache License 2.0
+- Material Icons (Google), a subset redrawn as Android vector drawables: Apache License 2.0
 
 # Voices
 

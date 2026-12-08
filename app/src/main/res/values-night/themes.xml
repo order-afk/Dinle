@@ -1,0 +1,6 @@
+<resources>
+    <!-- A night window in dark mode. Needed beside values-v31: the night qualifier outranks the API level. -->
+    <style name="Theme.Dinle" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+    </style>
+</resources>

@@ -1,3 +1,204 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- docs/specs/ui-polish-v1.md Appendix A. Keys: screen prefix, snake_case. -->
 <resources>
-    <string name="app_name">Dinle</string>
+    <!-- A.1 Common -->
+    <string name="app_name" translatable="false">Dinle</string>
+    <string name="action_back">Back</string>
+    <string name="action_close">Close</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_ok">OK</string>
+    <string name="action_remove">Remove</string>
+    <string name="action_try_again">Try again</string>
+    <string name="action_get_voices">Get voices</string>
+    <string name="action_back_to_library">Back to library</string>
+    <string name="cd_settings">Settings</string>
+    <string name="cd_voices">Voices</string>
+    <string name="language_en" translatable="false">English</string>
+    <string name="language_tr" translatable="false">Türkçe</string>
+    <string name="percent_value">%1$d%%</string>
+    <string name="chapter_of">Chapter %1$d of %2$d</string>
+    <string name="chapter_number">Chapter %1$d</string>
+    <string name="dialog_remove_title">Remove “%1$s”?</string>
+    <string name="engine_quality">Quality</string>
+    <string name="engine_eco">Eco</string>
+    <string name="engine_quality_lowered">Quality ↓</string>
+    <string name="voice_number">Voice %1$d</string>
+
+    <!-- A.2 Library -->
+    <string name="library_title">Library</string>
+    <string name="library_add_book">Add book</string>
+    <string name="library_adding">Adding…</string>
+    <string name="library_continue">Continue</string>
+    <string name="library_now_listening">Now listening</string>
+    <string name="library_paused">Paused</string>
+    <string name="library_new">New</string>
+    <string name="library_read_percent">%1$d%% read</string>
+    <string name="cd_book">%1$s. %2$s</string>
+    <string name="cd_book_with_author">%1$s by %2$s. %3$s</string>
+    <string name="cd_book_options">Options for %1$s</string>
+    <string name="library_book_language">Book language</string>
+    <string name="library_remove_book">Remove from library</string>
+    <string name="library_remove_body">The book and your place in it are removed from this phone. Your voices stay installed.</string>
+    <string name="library_empty_title">Your shelf is empty</string>
+    <string name="library_empty_body">Add an EPUB from your phone to start reading and listening.</string>
+    <string name="library_no_voices_title">No voices yet</string>
+    <string name="library_no_voices_body">You can read now. To listen, add a voice package.</string>
+    <string name="library_duplicate">This book is already in your library.</string>
+    <string name="library_import_failed">Could not add this book (%1$s).</string>
+
+    <!-- A.3 Reader and contents -->
+    <string name="reader_opening">Opening…</string>
+    <string name="reader_contents">Contents</string>
+    <string name="reader_text_and_theme">Text &amp; theme</string>
+    <string name="reader_previous_chapter">Previous chapter</string>
+    <string name="reader_next_chapter">Next chapter</string>
+    <string name="reader_the_end">The end</string>
+    <string name="reader_empty_chapter">This chapter has no text.</string>
+    <string name="reader_error_book_missing">This book is no longer on this phone.</string>
+    <string name="reader_error_chapter">This chapter could not be opened.</string>
+    <string name="reader_return_to_audio">Return to audio</string>
+    <string name="contents_current">Current chapter</string>
+    <string name="contents_playing">Being read aloud</string>
+
+    <!-- A.4 Dock and playback -->
+    <string name="cd_previous_sentence">Previous sentence</string>
+    <string name="cd_next_sentence">Next sentence</string>
+    <string name="cd_play">Play</string>
+    <string name="cd_pause">Pause</string>
+    <string name="cd_resume">Resume</string>
+    <string name="state_preparing_audio">Preparing audio</string>
+    <string name="cd_engine">Voice engine: %1$s</string>
+    <string name="cd_engine_lowered">Voice engine: Quality, lowered to keep playback smooth</string>
+    <string name="cd_speed">Speed %1$s</string>
+    <string name="dock_sleep">Sleep</string>
+    <string name="dock_sleep_at">Sleep %1$s</string>
+    <string name="dock_sleep_chapter_end">Sleep: chapter end</string>
+    <string name="cd_sleep_off">Sleep timer off</string>
+    <string name="cd_sleep_on">Sleep timer: %1$s</string>
+    <string name="error_no_model">No voice is installed for this book\'s language.</string>
+    <string name="error_model_load">The voice could not be loaded.</string>
+    <string name="error_low_memory">Not enough memory for this voice. Try Eco.</string>
+    <string name="error_synthesis">The voice stopped at this sentence. Press Play to try again.</string>
+    <string name="error_audio_output">Audio output failed. Check your headphones or speaker.</string>
+    <string name="error_unknown">Playback stopped.</string>
+    <string name="engine_switch_failed">Could not switch the voice engine. %1$s</string>
+    <string name="autoeco_runway">Quality can\'t keep up on this phone right now, so Eco took over.</string>
+    <string name="autoeco_hot">The phone is very hot, so Eco took over.</string>
+    <string name="autoeco_use_quality">Use Quality</string>
+
+    <!-- A.5 Listening sheet -->
+    <string name="listening_title">Listening</string>
+    <string name="listening_engine">Voice engine</string>
+    <string name="listening_quality_help">The most natural voice. Uses more battery and warms the phone.</string>
+    <string name="listening_eco_help">A lighter voice. Uses less battery and stays cool.</string>
+    <string name="listening_lowered_help">Quality is lowered for now to keep playback smooth.</string>
+    <string name="listening_voice">Voice</string>
+    <string name="cd_previous_voice">Previous voice</string>
+    <string name="cd_next_voice">Next voice</string>
+    <string name="listening_speed">Speed</string>
+    <string name="listening_sleep">Sleep timer</string>
+    <string name="sleep_off">Off</string>
+    <string name="sleep_end_of_chapter">End of chapter</string>
+    <string name="sleep_stops_at">Stops at %1$s</string>
+
+    <!-- A.6 Text & theme -->
+    <string name="theme_title">Theme</string>
+    <string name="theme_auto">Auto</string>
+    <string name="theme_paper">Paper</string>
+    <string name="theme_sepia">Sepia</string>
+    <string name="theme_night">Night</string>
+    <string name="theme_black">Black</string>
+    <string name="theme_auto_help">Auto follows the phone\'s light or dark setting.</string>
+    <string name="text_size">Text size</string>
+    <string name="line_spacing">Line spacing</string>
+    <string name="cd_text_smaller">Smaller text</string>
+    <string name="cd_text_larger">Larger text</string>
+    <string name="cd_spacing_less">Less line spacing</string>
+    <string name="cd_spacing_more">More line spacing</string>
+
+    <!-- A.7 Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_reading">Reading</string>
+    <string name="settings_listening">Listening</string>
+    <string name="settings_voices">Voices</string>
+    <string name="settings_about">About</string>
+    <string name="settings_reader_theme">Reader theme</string>
+    <string name="settings_follow">Follow the voice</string>
+    <string name="settings_follow_help">Scroll along with the voice when a book opens.</string>
+    <string name="settings_default_engine">Default voice engine</string>
+    <string name="settings_default_engine_help">Quality sounds best; Eco uses less battery and stays cooler.</string>
+    <string name="settings_auto_eco">Switch to Eco when hot</string>
+    <string name="settings_auto_eco_help">If the phone overheats or Quality can\'t keep up, Dinle switches to Eco at the next sentence. It never switches back on its own.</string>
+    <string name="settings_save_battery">Save battery by lowering quality</string>
+    <string name="settings_save_battery_help" formatted="false">Also lowers voice quality in battery saver, below 20% battery, or when the phone is warm. Off: full quality unless the phone overheats or can\'t keep up.</string>
+    <string name="settings_pause">Pause between sentences</string>
+    <string name="settings_voice_slot" translatable="false">%1$s · %2$s</string>
+    <string name="settings_no_voice">No voice installed for this language</string>
+    <string name="settings_play_once">%1$s · play once to list its voices</string>
+    <string name="settings_pick_model">%1$s voice for %2$s</string>
+    <string name="settings_pick_speaker">%1$s speaker for %2$s</string>
+    <string name="settings_manage_voices">Manage voice packages</string>
+    <string name="settings_manage_voices_help">Add, review or remove voices</string>
+    <string name="settings_battery_help">Playback stops with the screen off</string>
+    <string name="settings_battery_help_sub">Battery settings on some phones</string>
+    <string name="settings_battery_dialog_title">Keep playing with the screen off</string>
+    <string name="settings_battery_intro">Dinle plays as a media service, which Android keeps running with the screen off. Some phones stop it anyway to save battery. If playback stops by itself:</string>
+    <string name="settings_battery_xiaomi">Xiaomi / Poco / Redmi (HyperOS, MIUI): Settings › Apps › Dinle › Battery saver › No restrictions, and turn on Autostart.</string>
+    <string name="settings_battery_samsung">Samsung (One UI): Settings › Apps › Dinle › Battery › Unrestricted; remove Dinle from Sleeping apps.</string>
+    <string name="settings_battery_huawei">Huawei / Honor: Settings › Battery › App launch › Dinle › Manage manually, all switches on.</string>
+    <string name="settings_battery_oneplus">OnePlus / Oppo / Realme: Settings › Battery › Dinle › Allow background activity.</string>
+    <string name="settings_battery_other">Other phones: Settings › Apps › Dinle › Battery › Unrestricted (or “Don\'t optimise”).</string>
+    <string name="settings_battery_more">dontkillmyapp.com lists more vendors.</string>
+    <string name="settings_licenses">Licenses</string>
+    <string name="settings_licenses_help">Dinle is free software (GPL-3.0-or-later)</string>
+    <string name="settings_version">Version %1$s</string>
+    <string name="settings_offline">Works offline: no network access, no analytics, no accounts.</string>
+
+    <!-- A.8 Voices -->
+    <string name="voices_title">Voices</string>
+    <string name="voices_empty">No voices installed yet</string>
+    <string name="voices_intro_title">How to add a voice</string>
+    <string name="voices_step_1">Download a Supertonic 3 or Piper voice package in your browser.</string>
+    <string name="voices_step_2">Tap “Add voice” and choose the .tar.bz2 file or its unpacked folder.</string>
+    <string name="voices_step_3">Read its license, then choose a voice for each language in Settings.</string>
+    <string name="voices_open_download">Open download page</string>
+    <string name="voices_no_browser">No browser is installed to open the download page.</string>
+    <string name="voices_add">Add voice</string>
+    <string name="voices_adding">Adding voice…</string>
+    <string name="voices_add_file">Voice package file</string>
+    <string name="voices_add_file_help">.tar.bz2 or .zip</string>
+    <string name="voices_add_folder">Unpacked folder</string>
+    <string name="voices_add_folder_help">A folder that holds the model files</string>
+    <string name="voices_group_quality">Quality · Supertonic 3</string>
+    <string name="voices_group_eco">Eco · Piper</string>
+    <string name="cd_remove_voice">Remove %1$s</string>
+    <string name="voices_remove_body">This frees %1$s on this phone. You can add it again later from the same file.</string>
+    <string name="voices_licence_title">License: %1$s</string>
+    <string name="voices_not_added">Not added: %1$s</string>
+    <string name="voices_debug_title" translatable="false">Voice test (debug)</string>
+    <string name="reject_missing_files">Missing model files: %1$s</string>
+    <string name="reject_empty_files">Empty model files: %1$s</string>
+    <string name="reject_multiple_onnx">A Piper voice must contain exactly one .onnx file. Found: %1$s</string>
+    <string name="reject_unknown_language">Only English (en_*) and Turkish (tr_*) Piper voices are supported.</string>
+    <string name="reject_unrecognized">This is not a Supertonic 3 or Piper (sherpa-onnx) voice.</string>
+    <string name="reject_cannot_open">The file could not be opened.</string>
+    <string name="reject_not_archive">Not a .tar.bz2 or .zip archive.</string>
+    <string name="reject_unreadable">The voice package could not be read.</string>
+    <string name="reject_already_installed">“%1$s” is already installed. Remove it first to add it again.</string>
+    <string name="reject_cannot_move">The voice could not be saved.</string>
+
+    <!-- A.9 Licenses -->
+    <string name="licenses_title">Licenses</string>
+    <string name="licenses_intro">Dinle is free software under GPL-3.0-or-later. It is built on the projects, fonts and voices listed below.</string>
+    <string name="licenses_english_note">License texts are shown in English, as published.</string>
+
+    <!-- A.10 Plurals -->
+    <plurals name="sleep_minutes">
+        <item quantity="one">%1$d minute</item>
+        <item quantity="other">%1$d minutes</item>
+    </plurals>
+    <plurals name="voices_speakers">
+        <item quantity="one">%1$d speaker</item>
+        <item quantity="other">%1$d speakers</item>
+    </plurals>
 </resources>

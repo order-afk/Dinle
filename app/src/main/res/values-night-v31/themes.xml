@@ -1,0 +1,7 @@
+<resources>
+    <!-- API 31+ in dark mode: the splash on the night window colour. -->
+    <style name="Theme.Dinle" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+        <item name="android:windowSplashScreenBackground">@color/window</item>
+    </style>
+</resources>

@@ -7,6 +7,7 @@ import app.dinle.core.tts.EngineKind
 import app.dinle.data.GovernorMode
 import app.dinle.data.InstalledModel
 import app.dinle.data.ModelRepository
+import app.dinle.data.ReaderTheme
 import app.dinle.data.Settings
 import app.dinle.data.SettingsRepository
 import app.dinle.playback.ProfileResolver
@@ -77,6 +78,8 @@ class SettingsViewModel(
     fun setFontScale(scale: Float) = update { it.copy(fontScale = scale.coerceIn(0.7f, 2.0f)) }
 
     fun setLineHeight(height: Float) = update { it.copy(lineHeight = height.coerceIn(1.0f, 2.2f)) }
+
+    fun setReaderTheme(theme: ReaderTheme) = update { it.copy(readerTheme = theme) }
 
     private fun update(transform: (Settings) -> Settings) {
         viewModelScope.launch { repository.update(transform) }

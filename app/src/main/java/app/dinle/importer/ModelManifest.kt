@@ -4,7 +4,7 @@ import app.dinle.core.model.BookLanguage
 import app.dinle.core.tts.EngineKind
 import java.io.File
 
-/** Why a directory is not an installable model. Shown to the user, so each case maps to one message. */
+/** Why a model was not installed. Typed so the UI can word each case in the UI language (D11, `RejectionText`). */
 sealed interface Rejection {
     data class MissingFiles(val names: List<String>) : Rejection
     data class EmptyFiles(val names: List<String>) : Rejection
@@ -12,12 +12,28 @@ sealed interface Rejection {
     data object UnknownLanguage : Rejection
     data object Unrecognized : Rejection
 
+    // Import-level cases (ModelImporter), not found by ModelManifest.detect.
+    data object CannotOpen : Rejection
+    data object NotAnArchive : Rejection
+    data object Unreadable : Rejection
+    data class AlreadyInstalled(val id: String) : Rejection
+    data object CannotMove : Rejection
+
+    /**
+     * English diagnostic for logs and exception details only (EngineManager's load check). It is never shown in the
+     * UI, which words every case through `RejectionText` in the UI language.
+     */
     fun message(): String = when (this) {
         is MissingFiles -> "Missing model files: ${names.joinToString()}"
         is EmptyFiles -> "Empty model files: ${names.joinToString()}"
         is MultipleOnnx -> "A Piper voice must contain exactly one .onnx file, found: ${names.joinToString()}"
         UnknownLanguage -> "Only English (en_*) and Turkish (tr_*) Piper voices are supported."
         Unrecognized -> "This is not a Supertonic 3 or Piper (sherpa-onnx) TTS model."
+        CannotOpen -> "Cannot open the file."
+        NotAnArchive -> "Not a .tar.bz2 or .zip archive."
+        Unreadable -> "Could not read the model."
+        is AlreadyInstalled -> "“$id” is already installed."
+        CannotMove -> "Could not move the model into place."
     }
 }
 

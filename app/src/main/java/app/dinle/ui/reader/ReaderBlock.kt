@@ -1,28 +1,41 @@
 package app.dinle.ui.reader
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.unit.dp
 import app.dinle.core.model.BlockKind
+import app.dinle.ui.theme.DurationShort
+import app.dinle.ui.theme.LocalReaderColors
 
 /** Ranges inside one block, in block-local offsets: the audible segment, the paused one, and the tap anchor. */
 data class BlockMarks(val playing: IntRange? = null, val spoken: IntRange? = null, val selected: IntRange? = null) {
@@ -31,50 +44,104 @@ data class BlockMarks(val playing: IntRange? = null, val spoken: IntRange? = nul
     }
 }
 
+private val HIGHLIGHT_PAD_X = 2.dp
+private val HIGHLIGHT_INSET_Y = 1.dp
+private val HIGHLIGHT_RADIUS = 4.dp
+private val UNDERLINE_HEIGHT = 1.5.dp
+private val UNDERLINE_GAP = 2.dp
+
 /**
  * One block of chapter text. Its `Text` starts at the item's top edge (no vertical padding), so a
  * LazyList scroll offset into the item equals a y coordinate in [onLayout]'s TextLayoutResult.
+ * Highlights are drawn behind the plain text from its layout (spec §10.2.4), so styling never reflows a line.
  */
 @Composable
 fun ReaderBlock(
     text: String,
     kind: BlockKind,
     marks: BlockMarks,
-    baseStyle: TextStyle,
+    bookStyle: TextStyle,
     onLayout: (TextLayoutResult) -> Unit,
     onTap: (localOffset: Int) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val playingStyle = SpanStyle(background = colors.primaryContainer)
-    // Paused: a dim underline, so the eye finds the spoken sentence without it shouting while reading (§3.1).
-    val spokenStyle = SpanStyle(textDecoration = TextDecoration.Underline, color = colors.onSurface.copy(alpha = 0.75f))
-    val selectedStyle = SpanStyle(background = colors.tertiaryContainer)
-    val annotated = remember(text, marks, colors) {
-        buildAnnotatedString {
-            append(text)
-            marks.spoken?.let { addStyle(spokenStyle, it.first, it.last + 1) }
-            marks.playing?.let { addStyle(playingStyle, it.first, it.last + 1) }
-            marks.selected?.let { addStyle(selectedStyle, it.first, it.last + 1) }
-        }
-    }
-    val style = remember(kind, baseStyle) {
+    val style = remember(kind, bookStyle) {
         when (kind) {
-            BlockKind.HEADING -> baseStyle.copy(fontWeight = FontWeight.Bold, fontSize = baseStyle.fontSize * 1.25f)
-            BlockKind.QUOTE -> baseStyle.copy(fontStyle = FontStyle.Italic)
-            BlockKind.PREFORMATTED -> baseStyle.copy(fontFamily = FontFamily.Monospace)
-            BlockKind.PARAGRAPH, BlockKind.LIST_ITEM -> baseStyle
+            // Literata stops at SemiBold (spec §5.1).
+            BlockKind.HEADING -> bookStyle.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = bookStyle.fontSize * 1.3f,
+                lineHeight = bookStyle.lineHeight * 1.3f,
+            )
+            BlockKind.QUOTE -> bookStyle.copy(fontStyle = FontStyle.Italic)
+            BlockKind.PREFORMATTED -> bookStyle.copy(
+                fontFamily = FontFamily.Monospace,
+                fontSize = bookStyle.fontSize * 0.9f,
+                lineHeight = bookStyle.lineHeight * 0.9f,
+                hyphens = Hyphens.None,
+            )
+            BlockKind.PARAGRAPH, BlockKind.LIST_ITEM -> bookStyle
         }
     }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val textModifier = Modifier
+    val colors = LocalReaderColors.current
+    val density = LocalDensity.current
+
+    // The previous playing range fades out over 150 ms; a new one is drawn at full alpha in the frame it arrives.
+    // Tracked during composition (not in an effect) so the old rect is still drawn in that same frame.
+    val fadeTracker = remember { FadeTracker() }
+    fadeTracker.update(marks.playing)
+    val fade = remember(marks.playing) { Animatable(1f) }
+    LaunchedEffect(fade) {
+        if (fadeTracker.fading != null) fade.animateTo(0f, tween(DurationShort))
+    }
+
+    var textModifier = Modifier
         .fillMaxWidth()
         .pointerInput(text) { detectTapGestures { pos -> layout?.let { onTap(it.getOffsetForPosition(pos)) } } }
+        .drawBehind {
+            val l = layout ?: return@drawBehind
+            val g = TextLayoutGeometry(l)
+            val padX = with(density) { HIGHLIGHT_PAD_X.toPx() }
+            val insetY = with(density) { HIGHLIGHT_INSET_Y.toPx() }
+            val radius = CornerRadius(with(density) { HIGHLIGHT_RADIUS.toPx() })
+            fun rects(range: IntRange?, color: Color) = range?.let { r ->
+                highlightRects(r.clampTo(l), g, padX, insetY).forEach { drawHighlight(it, color, radius) }
+            }
+            rects(marks.selected, colors.highlightSelected)
+            rects(marks.playing, colors.highlightPlaying)
+            fadeTracker.fading?.let { rects(it, colors.highlightPlaying.copy(alpha = colors.highlightPlaying.alpha * fade.value)) }
+            marks.spoken?.let { r ->
+                val height = with(density) { UNDERLINE_HEIGHT.toPx() }
+                val gap = with(density) { UNDERLINE_GAP.toPx() }
+                highlightRects(r.clampTo(l), g, 0f, 0f).forEach { rect ->
+                    val line = l.getLineForVerticalPosition((rect.top + rect.bottom) / 2f)
+                    val top = l.getLineBaseline(line) + gap
+                    drawRect(colors.spokenUnderline, Offset(rect.left, top), Size(rect.right - rect.left, height))
+                }
+            }
+        }
+    if (kind == BlockKind.HEADING) textModifier = textModifier.semantics { heading() }
 
-    // Indents go on the start side only: a bullet in its own Text keeps display offsets untouched.
-    Row(Modifier.fillMaxWidth().padding(start = if (kind == BlockKind.QUOTE) 24.dp else 0.dp)) {
-        if (kind == BlockKind.LIST_ITEM) Text("•  ", style = style)
+    val quoteBar = colors.quoteBar
+    // Decorations (bullet, quote bar) stay outside the block Text, so offsets and highlights cover the text only.
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(
+                if (kind == BlockKind.QUOTE) {
+                    Modifier.drawBehind { drawRect(quoteBar, Offset.Zero, Size(2.dp.toPx(), size.height)) }.padding(start = 20.dp)
+                } else {
+                    Modifier
+                },
+            )
+            // HEADING: a quarter line of space below, inside the item, so the text still starts at its top edge.
+            .then(if (kind == BlockKind.HEADING) Modifier.padding(bottom = with(density) { (style.lineHeight * 0.25f).toDp() }) else Modifier),
+    ) {
+        if (kind == BlockKind.LIST_ITEM) {
+            Text("•", style = bookStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(20.dp))
+        }
         Text(
-            annotated,
+            text,
             style = style,
             modifier = textModifier,
             onTextLayout = {
@@ -83,4 +150,28 @@ fun ReaderBlock(
             },
         )
     }
+}
+
+/** The playing range now and the one it replaced (fading out). Plain fields: read at draw time, not observed. */
+private class FadeTracker {
+    private var current: IntRange? = null
+    var fading: IntRange? = null
+        private set
+
+    fun update(playing: IntRange?) {
+        if (playing == current) return
+        fading = current
+        current = playing
+    }
+}
+
+/** A mark can outlive a relayout by a frame; never ask the layout for offsets past its text. */
+private fun IntRange.clampTo(layout: TextLayoutResult): IntRange {
+    val len = layout.layoutInput.text.length
+    if (len == 0) return IntRange.EMPTY
+    return first.coerceIn(0, len - 1)..last.coerceIn(0, len - 1)
+}
+
+private fun DrawScope.drawHighlight(r: HighlightRect, color: Color, radius: CornerRadius) {
+    drawRoundRect(color, Offset(r.left, r.top), Size(r.right - r.left, r.bottom - r.top), radius)
 }
