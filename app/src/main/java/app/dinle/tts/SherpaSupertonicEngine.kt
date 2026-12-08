@@ -8,6 +8,7 @@
 //    Supertonic extra keys: "lang" (default "en"), "seed" (−1 = random), "speed" (else config.speed, default 1.05), "num_steps".
 // 7. generateWithConfigAndCallback(text, config, callback: (FloatArray) -> Int): GeneratedAudio(samples: FloatArray, sampleRate).
 //    Callback returning 0 stops generation after the current chunk; non-zero continues.
+//    Pass a SherpaProgressCallback, never a lambda: JNI needs invoke([F)Ljava/lang/Integer; (see that class).
 // 8. sampleRate(), numSpeakers(), lang() (VITS espeak voice from metadata, "" if none); release: free() (never finalize).
 package app.dinle.tts
 
@@ -67,7 +68,7 @@ class SherpaSupertonicEngine(
             // Fixed seed: re-listening to a sentence sounds the same (PLAN §3.5 baseline).
             extra = mapOf("lang" to params.language.tag, "seed" to SEED.toString()),
         )
-        val audio = tts.generateWithConfigAndCallback(text, config) { if (isCancelled()) 0 else 1 }
+        val audio = tts.generateWithConfigAndCallback(text, config, SherpaProgressCallback(isCancelled))
         if (isCancelled()) return null
         return Pcm.toTrimmedPcm16(audio.samples, audio.sampleRate)
     }
