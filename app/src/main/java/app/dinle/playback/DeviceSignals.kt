@@ -74,11 +74,9 @@ class DeviceSignals(private val context: Context, private val governor: Resource
     }
 
     private fun readBattery(intent: Intent) {
-        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-        if (level >= 0 && scale > 0) batteryPercent = level * 100 / scale
-        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-        charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        percent(intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1))
+            ?.let { batteryPercent = it }
+        charging = onPower(intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1))
     }
 
     private fun push() {
@@ -96,5 +94,15 @@ class DeviceSignals(private val context: Context, private val governor: Resource
 
     companion object {
         private const val HEADROOM_FORECAST_S = 10
+
+        fun percent(level: Int, scale: Int): Int? = if (level >= 0 && scale > 0) level * 100 / scale else null
+
+        /**
+         * "Charging" for the governor means "on external power", read from EXTRA_PLUGGED (AC, USB, wireless, dock).
+         * EXTRA_STATUS is not used: it can stay CHARGING or FULL after the cable is pulled (and after
+         * `dumpsys battery unplug`, which only clears the plug sources), which hid a low battery from the governor.
+         * -1 (extra missing) counts as on battery.
+         */
+        fun onPower(plugged: Int): Boolean = plugged > 0
     }
 }

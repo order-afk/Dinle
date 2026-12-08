@@ -15,9 +15,10 @@ import java.util.Locale
  * Two independent outputs:
  * - **Pacing** ([pacingActive]): when the phone is merely warm, the producer duty-cycles instead of bursting. It is
  *   inaudible and never lowers quality.
- * - **[Level]**: lowers QUALITY's flow steps (5 → 4 → 3) and finally requests Auto-Eco, only when the buffer is really
- *   running dry ([RunwayMonitor]) or the OS reports SEVERE+ for [THERMAL_DWELL_MS]. In [GovernorMode.ADAPTIVE] the
- *   user also trades quality for battery. No level ever changes the engine profile, so nothing reloads.
+ * - **[Level]**: lowers QUALITY's flow steps (5 → 4 → 3) and finally requests Auto-Eco, by default only when the
+ *   buffer is really running dry ([RunwayMonitor]); a CRITICAL status held for [THERMAL_DWELL_MS] requests Auto-Eco.
+ *   In [GovernorMode.ADAPTIVE] the user also trades quality for battery and warmth. No level ever changes the engine
+ *   profile, so nothing reloads.
  *
  * Worse levels apply at once; better ones one at a time, each after [recoveryMs] (doubled on a relapse), and for a
  * runway episode only once the buffer has refilled. The producer calls [evaluate] between segments and on its idle
@@ -94,13 +95,34 @@ class ResourceGovernor(
         refresh(now)
         val (target, _) = target()
         if (target < _level.value && !runwayEpisode) {
-            _level.value = target
             lowerSince = null
             recoveryMs = RECOVERY_MS
             if (target == Level.FULL) cause = null
+            publish(target)
         } else {
             transition(now)
         }
+    }
+
+    /**
+     * The user chose Quality by hand (for example after Auto-Eco): start clean at FULL. Episode, recovery back-off
+     * and dwell clocks are cleared, so a status that is still high must hold for a new [THERMAL_DWELL_MS] before it
+     * acts again. In ADAPTIVE a power cause (no dwell) applies again at the next evaluation, as the user opted in.
+     */
+    @Synchronized
+    fun onUserChoseQuality() {
+        val now = clock()
+        cause = null
+        runwayEpisode = false
+        refilled = false
+        lowerSince = null
+        recoveryMs = RECOVERY_MS
+        lastRestoreAt = null
+        atLeastSince.clear()
+        runway.startRun()
+        refresh(now) // a status still held restarts its dwell from this moment
+        publish(Level.FULL)
+        transition(now)
     }
 
     /** A producer run starts: its initial fill is never counted as risk. */
@@ -192,13 +214,13 @@ class ResourceGovernor(
                 if (current == Level.FULL && restoredAt != null && now - restoredAt < RELAPSE_WINDOW_MS) {
                     recoveryMs = minOf(recoveryMs * 2, MAX_RECOVERY_MS)
                 }
-                _level.value = target
                 cause = targetCause
                 lowerSince = null
                 if (targetCause == Cause.RUNWAY) {
                     runwayEpisode = true
                     refilled = false
                 }
+                publish(target)
             }
             target == current -> {
                 lowerSince = null
@@ -211,7 +233,6 @@ class ResourceGovernor(
                 val since = lowerSince ?: now.also { lowerSince = it }
                 if (now - since >= recoveryMs && (!runwayEpisode || refilled)) {
                     val next = Level.entries[current.ordinal - 1]
-                    _level.value = next
                     // A further step needs its own recovery period.
                     lowerSince = if (target < next) now else null
                     if (next == Level.FULL) {
@@ -219,18 +240,25 @@ class ResourceGovernor(
                         runwayEpisode = false
                         cause = null
                     }
+                    publish(next)
                 }
             }
         }
     }
 
+    /**
+     * Sets the level last, after cause and episode state: a collector on the same thread (Main.immediate) can run
+     * inside this assignment and read [cause] and [describe] for its log line, which must already be the new ones.
+     */
+    private fun publish(level: Level) {
+        _level.value = level
+    }
+
     private fun target(): Pair<Level, Cause?> {
         val thermalLevel = when (mode) {
-            GovernorMode.PREFER_QUALITY -> when {
-                sustained(Thermal.CRITICAL) -> Level.ECO
-                sustained(Thermal.SEVERE) -> Level.REDUCED
-                else -> Level.FULL
-            }
+            // Listening tests: even 4 steps is audibly worse (hiss, grain, clipped abbreviations). By default heat alone
+            // never lowers the steps; SEVERE only paces, and the runway rule still acts if throttling makes R > 1.
+            GovernorMode.PREFER_QUALITY -> if (sustained(Thermal.CRITICAL)) Level.ECO else Level.FULL
             GovernorMode.ADAPTIVE -> when {
                 sustained(Thermal.SEVERE) -> Level.ECO
                 sustained(Thermal.MODERATE) -> Level.REDUCED

@@ -1,13 +1,15 @@
 # Resource governor v2: keep Quality stable
 
 *Spec for implementation · 2026-12-08 · replaces PLAN §3.5's level table · no locked-contract changes*
+*Revised after on-device verification (§6): SEVERE alone no longer lowers steps by default; manual Quality resets.*
 
 **Implementer:** read this whole file, then only the source files named in §3. Work in the order of §3.1, test-first
 for every pure class. When something here contradicts PLAN §3.5, this file wins; §3.1 step 9 rewrites §3.5 to match.
 
 **Goal.** Quality (Supertonic 3, 44.1 kHz, 5 flow steps) stays at full fidelity for as long as it is physically safe.
 Lowering audio quality is the last lever, used only when (a) the playback buffer is really running dry, or (b) the OS
-reports `THERMAL_STATUS_SEVERE` or worse for a sustained period. Everything before that preserves audio exactly.
+reports `THERMAL_STATUS_CRITICAL` or worse for a sustained period (Auto-Eco). In the default mode `SEVERE` only paces
+(§6). Everything before that preserves audio exactly.
 
 ---
 
@@ -145,7 +147,7 @@ report a status (ADPF guidance: > 1.0 "could actually be SEVERE or higher").
 | status `LIGHT`, or headroom ≥ 0.75 | pacing | pacing |
 | status `MODERATE` | pacing | pacing; REDUCED once sustained (THERMAL) |
 | power save, or battery < 20 % and not charging | nothing | MINIMAL immediately (POWER) |
-| sustained `SEVERE` | pacing; REDUCED (THERMAL) | pacing; ECO (THERMAL) |
+| sustained `SEVERE` | pacing only (§6) | pacing; ECO (THERMAL) |
 | sustained `CRITICAL` (incl. EMERGENCY/SHUTDOWN) | ECO (THERMAL) | ECO (THERMAL) |
 | runway at risk (§2.3) at FULL | REDUCED (RUNWAY); pacing suspended | same |
 | still at risk after ≥ 3 samples at 4 steps | MINIMAL (RUNWAY) | same |
@@ -236,7 +238,7 @@ Properties:
    │         (suspended during a runway episode)
 
    FULL ──risk──────────────────▶ REDUCED(4) ──risk ×3 samples@4──▶ MINIMAL(3) ──risk ×3@3──▶ ECO ──▶ Auto-Eco
-     ▲  ──SEVERE 30 s (default)──▶    │                                   │                     │      (once, never back)
+     ▲  (SEVERE: pacing only)        │                                   │                     │      (once, never back)
      │  ──CRITICAL 30 s ─────────────────────────────────────────────────────────────────────▶ │
      │                                │                                   │                     │
      └──── recoveryMs (+refill if runway) ◀── recoveryMs ◀────────────────┴──── recoveryMs ◀──┘
@@ -353,7 +355,7 @@ Boolean, synthMs: Long, bufferedMs: Long, highMs: Long): Long }`, exactly the §
 target(): (Level, Cause?)
   thermal = max(signals.thermal, if (headroom >= SEVERE_HEADROOM) SEVERE else NONE)   // effective
   t = when (mode) {
-    PREFER_QUALITY -> sustained(CRITICAL) ? ECO : sustained(SEVERE) ? REDUCED : FULL           (cause THERMAL)
+    PREFER_QUALITY -> sustained(CRITICAL) ? ECO : FULL                                          (cause THERMAL, §6)
     ADAPTIVE       -> max(sustained(SEVERE) ? ECO : sustained(MODERATE) ? REDUCED : FULL      (cause THERMAL),
                           powerSave || (battery < 20 && !charging) ? MINIMAL : FULL)         (cause POWER)
   }
@@ -459,8 +461,9 @@ lets the device check in §4.2 D14 measure on-device RTF ratios and A/B the notc
 - Paused with the producer at high water: `evaluate()` keeps time-based transitions moving. Nothing is sampled.
 - Engine switch to ECO: the first ECO `onRunStart`/`onSegment` resets the runway. The level keeps stepping down on its
   own clock, and the engine never switches back.
-- Manual switch back to Quality while the level is still ≥ REDUCED: Quality synthesizes at the level's steps, and
-  `autoEcoSpent` prevents a second automatic switch in the same episode (as today).
+- Manual switch back to Quality (§6): `onUserChoseQuality()` resets the level to FULL, clears the episode, the
+  back-off and the runway, and restarts the dwell clocks, so Quality starts at 5 steps with `degraded = false`. A
+  status still held must last a new 30 s before it acts again (a phone still CRITICAL then goes to Eco again).
 - ECO level without Auto-Eco (setting off or no Eco voice): Quality at 3 steps. If it still cannot keep up, the sink
   underruns into BUFFERING, as today; this is the unavoidable case.
 - Several `Applied` events queued before any is audible: apply them in order as their refs become audible.
@@ -519,11 +522,11 @@ synthMs 8 000 → 5 000; synthMs 0 → 0.
 - G2 `lightThermalPacesButKeepsFull`. G3 `moderateThermalPacesButKeepsFull` (default mode).
 - G4 `headroomPacesButKeepsFull`: 0.9 → pacing; 0.74 → no pacing.
 - G5 `powerSaveAndLowBatteryChangeNothingByDefault`.
-- G6 `severeReducesOnlyAfterTheDwell`: FULL at +29 999 ms, REDUCED at +30 000, cause THERMAL, `paramsFor` → 4 steps.
+- G6 `severeAloneKeepsFullAndPacesByDefault` (§6): 10 min SEVERE → FULL, pacing on. G6b: SEVERE plus R 1.3 → REDUCED
+  (RUNWAY).
 - G7 `aSevereBlipShorterThanTheDwellChangesNothing`: 29 s SEVERE, then NONE for 10 min → FULL throughout.
-- G8 `criticalGoesEcoAfterTheDwellAndTheSevereClockCarriesOver`: SEVERE at 0 and CRITICAL at 20 s → REDUCED at 30 s,
-  ECO at 50 s.
-- G9 `headroomAboveOneCountsAsSevere`: status NONE, headroom 1.05 held 30 s → REDUCED.
+- G8 `criticalGoesEcoAfterItsOwnDwell`: SEVERE at 0 and CRITICAL at 20 s → FULL at 30 s, ECO at 50 s.
+- G9 `headroomAboveOneCountsAsSevere` (ADAPTIVE): status NONE, headroom 1.05 held 30 s → ECO.
 - G10 `timeBasedTransitionsAdvanceOnEvaluateAlone`: no `onSignals` after the first.
 - G11–G14 ADAPTIVE: power save → MINIMAL at once (POWER); battery 19 % unplugged → MINIMAL, charging → FULL;
   MODERATE → REDUCED after the dwell; SEVERE → ECO after the dwell.
@@ -563,10 +566,10 @@ mutableListOf<Long>()`, recorded from an injected clock.
 **`PlaybackEngineTest` (update and add).** Existing tests that use MODERATE/SEVERE and `LIGHT_STEPS` are rewritten as
 below. After advancing the clock past a dwell, the test calls `governor!!.evaluate()` itself (in production the
 producer's idle loop does).
-- E1 `severeLowersStepsAfterTheDwellWithoutAReload` (replaces `governorLightDegrades…` and
+- E1 `adaptiveModerateLowersStepsAfterTheDwellWithoutAReload` (ADAPTIVE + MODERATE since §6; replaces `governorLightDegrades…` and
   `aGovernorReloadIsNotTimed…`): `host.acquired.size` unchanged, `lastProfile.numThreads == 2`, new segments at
   `numSteps == 4`.
-- E2 `degradedFlipsWhenTheLoweredAudioIsHeard`: gate synthesis at call 3 (`blockFrom`), go SEVERE plus dwell,
+- E2 `degradedFlipsWhenTheLoweredAudioIsHeard`: gate synthesis at call 3 (`blockFrom`), go MODERATE (ADAPTIVE) plus dwell,
   open the gate. Find the first segment synthesized with `numSteps == 4` in `host.synthesized` (its text
   `c<ch>s<seg>.` names its ref). `degraded` stays false while every earlier segment is heard and turns true exactly at
   the `hearNext()` that returns that segment.
@@ -607,12 +610,13 @@ Always finish with `adb shell cmd thermalservice reset`.
 - **D3 MODERATE.** `override-status 2`: default mode shows no `level` line. Switch on "Save battery by lowering
   quality" → within ~30 s plus one segment, `level FULL->REDUCED cause=THERMAL`. Switch it off → `level REDUCED->FULL`
   at once; the `applied FULL` line lands on a paragraph start.
-- **D4 SEVERE.** `override-status 3`. After ≥ 30 s: `level FULL->REDUCED cause=THERMAL`, then `applied REDUCED
-  steps=4 from=cXsY`, then `audible degraded=true at cXsY` with the **same ref**, ≤ 60 s later. The chip changes only
-  at that moment. There must be **no `load` line**.
-- **D5 CRITICAL.** `override-status 4`. After 30 s: `level REDUCED->ECO cause=THERMAL`, then `auto-eco
+- **D4 SEVERE.** `override-status 3`, default mode: `pace on`, **no `level` line** and no `load` line (§6). With "Save
+  battery" on: after ≥ 30 s `level FULL->ECO cause=THERMAL`. For the audible-time chip check, use D3: `applied REDUCED
+  steps=4 from=cXsY`, then `audible degraded=true at cXsY` with the **same ref**, ≤ 60 s later.
+- **D5 CRITICAL.** `override-status 4`. After 30 s: `level FULL->ECO cause=THERMAL`, then `auto-eco
   cause=THERMAL` at the next sentence and the "very hot" snackbar. `load ECO … threads=1` is expected (engine switch).
-- **D6 Recovery.** `adb shell cmd thermalservice reset`. The level steps ECO → MINIMAL → REDUCED → FULL, ≥ 120 s
+- **D6 Recovery.** Tap the chip back to Quality: at once `level ECO->FULL`, `applied FULL steps=5`, chip "Quality"
+  (§6). Without tapping, `adb shell cmd thermalservice reset`: The level steps ECO → MINIMAL → REDUCED → FULL, ≥ 120 s
   apart. The engine stays Eco; tapping the chip returns to Quality at 5 steps.
 - **D7 Battery saver.** `adb shell settings put global low_power 1`: nothing in the default mode;
   `level FULL->MINIMAL cause=POWER` in "save battery" mode. Then `adb shell settings put global low_power 0`.
@@ -649,6 +653,22 @@ All §4.1 tests pass; `:core:test :app:testDebugUnitTest :app:assembleDebug :app
 pass; §3.4 invariants are checked; and every D-step is reported as passed or as NEEDS-DEVICE with its command.
 
 ---
+
+## 6. Revisions after on-device verification
+
+1. **SEVERE no longer lowers steps by default.** A/B listening in the debug voice test (EN and TR) found 4 steps
+   already audible: hiss, grain, echo on numbers and dates, and "p.m." clipped to "p". In `PREFER_QUALITY`, sustained
+   SEVERE only paces; steps drop only through the runway rule (throttling that really makes R > 1) and Auto-Eco
+   follows sustained CRITICAL. `ADAPTIVE` is unchanged.
+2. **A manual switch to Quality starts clean.** Observed: after Auto-Eco, tapping back to Quality loaded the engine
+   but kept `level=ECO` (3 steps, "Quality ↓") behind a doubled `recovery=240s` per step, for up to ~12 min. Now
+   `PlaybackEngine` calls `governor.onUserChoseQuality()` before the restart (§3.3).
+3. **"Charging" is EXTRA_PLUGGED, not EXTRA_STATUS.** Observed: `dumpsys battery unplug` + `set level 15`, then
+   "Save battery" on → no `level` line. `dumpsys battery unplug` only clears the plug sources; EXTRA_STATUS kept the
+   charger's CHARGING/FULL, which `DeviceSignals` read as charging, so the low-battery row never held. A cable pulled
+   from a full phone can show the same. `DeviceSignals.onPower(plugged)` now decides.
+4. **Log `cause=` was null on escalations.** The level was published before `cause` was set; a collector running on
+   the same thread (Main.immediate) logged the old cause. The level is now published last.
 
 ## Appendix A: benchmark (x86, sherpa-onnx 2.0.3 Python wheel)
 
