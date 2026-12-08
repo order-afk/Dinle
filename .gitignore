@@ -8,3 +8,4 @@ app/build/
 core/build/
 .idea/
 *.iml
+.kotlin/

@@ -1,0 +1,53 @@
+package app.dinle.data
+
+import app.dinle.core.model.BookId
+import app.dinle.core.model.ReadingPosition
+import app.dinle.data.db.PositionDao
+import app.dinle.data.db.toEntity
+import app.dinle.data.db.toPosition
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Positions change every segment during playback; writing each one would churn the disk.
+ * [save] keeps only the latest and writes it after [debounceMillis]; [flush] writes it now
+ * (call on pause, stop and app background).
+ */
+class PositionRepository(
+    private val dao: PositionDao,
+    private val scope: CoroutineScope,
+    private val debounceMillis: Long = DEFAULT_DEBOUNCE_MS,
+) {
+    private val lock = Any()
+    private var pending: ReadingPosition? = null
+    private var pendingWrite: Job? = null
+
+    fun observe(bookId: BookId): Flow<ReadingPosition?> = dao.observe(bookId.value).map { it?.toPosition() }
+
+    fun save(position: ReadingPosition) {
+        synchronized(lock) {
+            pending = position
+            pendingWrite?.cancel()
+            pendingWrite = scope.launch {
+                delay(debounceMillis)
+                flush()
+            }
+        }
+    }
+
+    suspend fun flush() {
+        val position = synchronized(lock) { pending.also { pending = null } } ?: return
+        // Once taken from `pending`, the write must finish even if a newer save cancels this job.
+        withContext(NonCancellable) { dao.upsert(position.toEntity()) }
+    }
+
+    companion object {
+        const val DEFAULT_DEBOUNCE_MS: Long = 2_000
+    }
+}
