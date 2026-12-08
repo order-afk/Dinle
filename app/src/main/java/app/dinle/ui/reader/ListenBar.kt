@@ -73,7 +73,7 @@ fun ListenBar(
                     onClick = onToggleEngine,
                     label = { Text(engineLabel(engine, listen.degraded)) },
                     modifier = Modifier.semantics {
-                        contentDescription = if (listen.degraded) "Engine: Quality, lowered to keep the phone cool" else "Engine: ${engineLabel(engine, false)}"
+                        contentDescription = if (listen.degraded) "Engine: Quality, lowered to keep playback smooth" else "Engine: ${engineLabel(engine, false)}"
                     },
                 )
                 if (voice != null) AssistChip(onClick = onVoice, label = { Text(voiceLabel(voice)) })
@@ -171,7 +171,7 @@ fun SleepSheet(current: SleepTimer?, onPick: (SleepTimer?) -> Unit) {
 
 private fun engineLabel(engine: EngineKind, degraded: Boolean): String = when {
     engine == EngineKind.ECO -> "Eco"
-    degraded -> "Quality ↓" // the governor lowered steps/threads (§3.5)
+    degraded -> "Quality ↓" // the governor lowered the flow steps (§3.5); flips when that audio is heard
     else -> "Quality"
 }
 

@@ -1,6 +1,10 @@
 package app.dinle.data
 
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import app.dinle.core.model.BookLanguage
 import app.dinle.core.tts.EngineKind
 import app.dinle.playback.ProfileResolver
@@ -21,11 +25,13 @@ class SettingsRepositoryTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private fun <T> withRepository(file: File, block: suspend (SettingsRepository) -> T): T = runBlocking {
+    private fun <T> withRepository(file: File, block: suspend (SettingsRepository) -> T): T = withStore(file) { block(SettingsRepository(it)) }
+
+    private fun <T> withStore(file: File, block: suspend (DataStore<Preferences>) -> T): T = runBlocking {
         val job = SupervisorJob()
         val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) { file }
         try {
-            block(SettingsRepository(store))
+            block(store)
         } finally {
             job.cancelAndJoin() // one active DataStore per file: close before the next instance opens it
         }
@@ -69,5 +75,30 @@ class SettingsRepositoryTest {
         assertEquals(8, ProfileResolver.params(EngineKind.QUALITY, BookLanguage.TR, s, speed = 1.0f).voiceId)
         assertEquals(BookLanguage.TR, ProfileResolver.params(EngineKind.QUALITY, BookLanguage.TR, s, speed = 1.0f).language)
         assertEquals(0, ProfileResolver.params(EngineKind.QUALITY, BookLanguage.EN, Settings(), speed = 1.0f).voiceId)
+    }
+
+    // ---- Governor v2 §2.6 ----
+
+    @Test
+    fun governorModeDefaultsToPreferQuality() { // S1: also what an install from before the key reads
+        val file = File(tmp.root, "settings.preferences_pb")
+        val s = withRepository(file) { it.settings.first() }
+        assertEquals(GovernorMode.PREFER_QUALITY, s.governorMode)
+    }
+
+    @Test
+    fun adaptiveSurvivesANewDataStore() { // S2
+        val file = File(tmp.root, "settings.preferences_pb")
+        withRepository(file) { repo -> repo.update { it.copy(governorMode = GovernorMode.ADAPTIVE) } }
+        val s = withRepository(file) { it.settings.first() }
+        assertEquals(GovernorMode.ADAPTIVE, s.governorMode)
+    }
+
+    @Test
+    fun anUnknownModeFallsBackToTheDefault() { // S3
+        val file = File(tmp.root, "settings.preferences_pb")
+        withStore(file) { store -> store.edit { it[stringPreferencesKey("governor_mode")] = "TURBO" } }
+        val s = withRepository(file) { it.settings.first() }
+        assertEquals(GovernorMode.PREFER_QUALITY, s.governorMode)
     }
 }

@@ -2,6 +2,7 @@ package app.dinle.tts
 
 import android.app.ActivityManager
 import android.os.Process
+import android.util.Log
 import app.dinle.core.tts.EngineKind
 import app.dinle.core.tts.EngineProfile
 import app.dinle.core.tts.PlaybackError
@@ -77,6 +78,9 @@ class EngineManager(
             throw EngineLoadException(PlaybackError.MODEL_LOAD_FAILED, e.message ?: e.javaClass.simpleName, e)
         }
         current = engine
+        // Governor v2 device proof: quality steps never construct an engine, so this line only follows Play, an
+        // engine switch, an idle or trim release, or Auto-Eco.
+        Log.i("EngineManager", "load ${profile.kind} ${profile.modelId} threads=${profile.numThreads}")
         if (model.voiceCount != engine.voiceCount) onVoiceCount(model.id, engine.voiceCount)
         return engine
     }

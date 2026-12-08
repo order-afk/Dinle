@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.dinle.core.model.BookLanguage
 import app.dinle.core.tts.EngineKind
+import app.dinle.data.GovernorMode
 import app.dinle.data.InstalledModel
 import app.dinle.data.ModelRepository
 import app.dinle.data.Settings
@@ -65,6 +66,11 @@ class SettingsViewModel(
     fun setPauseScale(scale: Float) = update { it.copy(pauseScale = scale.coerceIn(0.5f, 2.0f)) }
 
     fun setAutoEco(on: Boolean) = update { it.copy(autoEco = on) }
+
+    /** Governor v2 §2.6: off (the default) keeps full quality unless the phone overheats or cannot keep up. */
+    fun setSaveBattery(on: Boolean) = update {
+        it.copy(governorMode = if (on) GovernorMode.ADAPTIVE else GovernorMode.PREFER_QUALITY)
+    }
 
     fun setFollowAudio(on: Boolean) = update { it.copy(followAudio = on) }
 

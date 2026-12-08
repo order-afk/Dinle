@@ -1,30 +1,41 @@
 package app.dinle.playback
 
 import app.dinle.core.tts.EngineKind
-import app.dinle.core.tts.EngineProfile
 import app.dinle.core.tts.SynthesisParams
+import app.dinle.data.GovernorMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 
 /**
- * §3.5: turns device signals and measured RTF into a [Level]. Pure logic (no android.*), so the whole table and
- * the hysteresis are unit-tested with fake signals; [DeviceSignals] feeds it on a phone.
+ * §3.5 (governor v2, docs/specs/governor-quality-stable.md): keeps Quality at full fidelity for as long as it is
+ * physically safe. Pure logic (no android.*); [DeviceSignals] feeds it on a phone.
  *
- * The producer reads [evaluate] between segments, so a change never lands mid-sentence. Worse levels apply at
- * once; a better level is reached one step at a time, each after [RECOVERY_MS] with the trigger below the current
- * level. The governor never picks an engine: an Auto-Eco switch is the actor's, and nothing switches back.
+ * Two independent outputs:
+ * - **Pacing** ([pacingActive]): when the phone is merely warm, the producer duty-cycles instead of bursting. It is
+ *   inaudible and never lowers quality.
+ * - **[Level]**: lowers QUALITY's flow steps (5 → 4 → 3) and finally requests Auto-Eco, only when the buffer is really
+ *   running dry ([RunwayMonitor]) or the OS reports SEVERE+ for [THERMAL_DWELL_MS]. In [GovernorMode.ADAPTIVE] the
+ *   user also trades quality for battery. No level ever changes the engine profile, so nothing reloads.
+ *
+ * Worse levels apply at once; better ones one at a time, each after [recoveryMs] (doubled on a relapse), and for a
+ * runway episode only once the buffer has refilled. The producer calls [evaluate] between segments and on its idle
+ * poll, so time-based transitions advance without new segments. The governor never picks an engine.
  */
 class ResourceGovernor(
     private val clock: () -> Long,
     /** `PowerManager.getThermalHeadroom(10)` on API 30+, else null. Polled at most every [HEADROOM_POLL_MS]. */
     private val headroom: () -> Float? = { null },
 ) {
-    enum class Level { NORMAL, LIGHT, HOT }
+    /** Ordered: each one is worse than the one before. */
+    enum class Level { FULL, REDUCED, MINIMAL, ECO }
 
-    /** PowerManager thermal status, folded to what the table distinguishes. */
-    enum class Thermal { NONE, LIGHT, MODERATE, SEVERE }
+    /** PowerManager thermal status, folded to what the governor distinguishes (EMERGENCY/SHUTDOWN are CRITICAL). */
+    enum class Thermal { NONE, LIGHT, MODERATE, SEVERE, CRITICAL }
+
+    /** Why the level is above FULL. */
+    enum class Cause { THERMAL, RUNWAY, POWER }
 
     data class Signals(
         val thermal: Thermal = Thermal.NONE,
@@ -33,18 +44,41 @@ class ResourceGovernor(
         val charging: Boolean = false,
     )
 
-    private val _level = MutableStateFlow(Level.NORMAL)
+    /**
+     * One synthesized segment: [synthMs] of synthesis that added [addedMs] of buffer (audio plus the sink's gap),
+     * leaving [bufferedMs] queued after it was enqueued.
+     */
+    data class Sample(
+        val kind: EngineKind,
+        val numSteps: Int,
+        val synthMs: Long,
+        val addedMs: Long,
+        val bufferedMs: Long,
+        val firstOfRun: Boolean,
+    )
 
-    /** The level the producer last applied or will apply at the next segment. */
+    private val _level = MutableStateFlow(Level.FULL)
+
+    /** The level the producer applies from its next segment (better levels wait for a block start). */
     val level: StateFlow<Level> = _level.asStateFlow()
 
+    private var mode = GovernorMode.PREFER_QUALITY
     private var signals = Signals()
     private var lastHeadroom: Float? = null
     private var headroomPolledAt = Long.MIN_VALUE
-    private var rtfLevel = Level.NORMAL
-    private var slowSegments = 0
-    private val window = ArrayDeque<Pair<Long, Long>>() // (synthMs, audioMs) of counted QUALITY segments
+
+    /** Since when the effective thermal status has been at least MODERATE / SEVERE / CRITICAL. */
+    private val atLeastSince = mutableMapOf<Thermal, Long>()
+    private val runway = RunwayMonitor()
+    private var marks: Watermarks? = null
+    private var cause: Cause? = null
+    private var runwayEpisode = false
+    private var refilled = false
     private var lowerSince: Long? = null
+    private var recoveryMs = RECOVERY_MS
+    private var lastRestoreAt: Long? = null
+    private var pacing = false
+    private var coolSince: Long? = null
 
     @Synchronized
     fun onSignals(value: Signals) {
@@ -52,130 +86,237 @@ class ResourceGovernor(
         update()
     }
 
-    /**
-     * One synthesized segment: [synthMs] of synthesis for [audioMs] of audio. RTF triggers count only for QUALITY:
-     * ECO has nothing cheaper to fall back to, and its RTF must not keep a later manual QUALITY choice degraded.
-     *
-     * The LIGHT rule reads the §3.5 rolling RTF (last [RTF_WINDOW] segments, weighted by audio length), not one
-     * segment. Segments under [MIN_RTF_AUDIO_MS] are left out: a cue such as "HAMLET." costs Supertonic's fixed
-     * per-call work (encoders, every flow step, vocoder) for half a second of audio, so its RTF reads high on a
-     * cool, idle phone and says nothing about whether the producer keeps up.
-     */
+    /** The user's Settings choice. Turning ADAPTIVE off restores at once unless a runway episode is active. */
     @Synchronized
-    fun onSegment(kind: EngineKind, synthMs: Long, audioMs: Long, bufferedMs: Long, lowWaterMs: Long) {
-        if (kind != EngineKind.QUALITY) {
-            window.clear()
-            slowSegments = 0
-            rtfLevel = Level.NORMAL
-        } else if (audioMs >= MIN_RTF_AUDIO_MS) {
-            window.addLast(synthMs to audioMs)
-            if (window.size > RTF_WINDOW) window.removeFirst()
-            slowSegments = if (synthMs.toDouble() / audioMs > HOT_RTF) slowSegments + 1 else 0
-            val rolling = rollingRtf()
-            rtfLevel = when {
-                slowSegments >= HOT_SEGMENTS -> Level.HOT
-                rolling != null && rolling > LIGHT_RTF && bufferedMs < lowWaterMs -> Level.LIGHT
-                else -> Level.NORMAL
-            }
+    fun setMode(value: GovernorMode) {
+        mode = value
+        val now = clock()
+        refresh(now)
+        val (target, _) = target()
+        if (target < _level.value && !runwayEpisode) {
+            _level.value = target
+            lowerSince = null
+            recoveryMs = RECOVERY_MS
+            if (target == Level.FULL) cause = null
+        } else {
+            transition(now)
+        }
+    }
+
+    /** A producer run starts: its initial fill is never counted as risk. */
+    @Synchronized
+    fun onRunStart(kind: EngineKind, marks: Watermarks) {
+        this.marks = marks
+        runway.startRun()
+    }
+
+    @Synchronized
+    fun onSegment(sample: Sample) {
+        if (sample.kind != EngineKind.QUALITY) {
+            // ECO has nothing cheaper to fall back to; its timing must not keep a later Quality run degraded.
+            runway.startRun()
+        } else {
+            val m = marks ?: Watermarks.forKind(sample.kind)
+            runway.add(sample, m.lowMs)
+            if (runwayEpisode && sample.bufferedMs >= RunwayMonitor.REFILL_FRACTION * m.highMs) refilled = true
         }
         update()
     }
 
-    /** Audio-weighted RTF of the last [RTF_WINDOW] counted QUALITY segments; null until [MIN_RTF_SAMPLES]. */
-    @Synchronized
-    fun rollingRtf(): Double? {
-        if (window.size < MIN_RTF_SAMPLES) return null
-        return window.sumOf { it.first }.toDouble() / window.sumOf { it.second }
-    }
-
-    /** What the next [evaluate] is based on, for logcat when the level changes (device diagnosis). */
-    @Synchronized
-    fun describe(): String =
-        "level=${_level.value} signals=$signals headroom=$lastHeadroom " +
-            "rtf=${rollingRtf()?.let { String.format(Locale.ROOT, "%.2f", it) }} (n=${window.size}) " +
-            "rtfLevel=$rtfLevel slow=$slowSegments"
-
-    /** Re-reads the time-based parts (headroom, hysteresis) and returns the level to use for the next segment. */
+    /** Re-reads the time-based parts (headroom, dwell, recovery, pacing exit) and returns the level for the next segment. */
     @Synchronized
     fun evaluate(): Level {
         update()
         return _level.value
     }
 
-    /** The trigger level as of now, before hysteresis. */
+    /** Whether the producer should duty-cycle now: the phone is warm and no runway episode needs a fast refill. */
     @Synchronized
-    fun trigger(): Level {
-        pollHeadroom()
-        val s = signals
-        val fromSignals = when {
-            s.thermal == Thermal.SEVERE -> Level.HOT
-            s.thermal == Thermal.MODERATE -> Level.LIGHT
-            (lastHeadroom ?: 0f) >= LIGHT_HEADROOM -> Level.LIGHT
-            s.powerSave -> Level.LIGHT
-            s.batteryPercent < LOW_BATTERY_PERCENT && !s.charging -> Level.LIGHT
-            else -> Level.NORMAL
-        }
-        return maxOf(fromSignals, rtfLevel)
+    fun pacingActive(): Boolean {
+        update()
+        return pacing && !runwayEpisode
+    }
+
+    @Synchronized
+    fun cause(): Cause? = cause
+
+    @Synchronized
+    fun effectiveRtf(): Double? = runway.effectiveRtf()
+
+    /** One line for logcat (tag DinleGovernor); numbers use Locale.ROOT. */
+    @Synchronized
+    fun describe(): String {
+        val tte = runway.timeToEmptyMs()
+        return "mode=$mode level=${_level.value} cause=$cause thermal=${effectiveThermal()} " +
+            "headroom=${lastHeadroom?.let { fmt("%.2f", it) }} pacing=${pacing && !runwayEpisode} " +
+            "rtfEff=${runway.effectiveRtf()?.let { fmt("%.2f", it) }} n=${runway.samples()} steps=${runway.steps()} " +
+            "buf=${fmt("%.1f", runway.lastBufferedMs() / 1000.0)}s tte=${tte?.let { "${it / 1000}s" }} " +
+            "primed=${runway.primed()} refilled=$refilled recovery=${recoveryMs / 1000}s"
     }
 
     private fun update() {
         val now = clock()
-        val trigger = trigger()
+        refresh(now)
+        transition(now)
+    }
+
+    /** Headroom poll, thermal dwell clocks, pacing state and the back-off reset. */
+    private fun refresh(now: Long) {
+        pollHeadroom(now)
+        val thermal = effectiveThermal()
+        for (t in DWELL_LEVELS) {
+            if (thermal >= t) atLeastSince.putIfAbsent(t, now) else atLeastSince.remove(t)
+        }
+        val warm = signals.thermal >= Thermal.LIGHT || (lastHeadroom ?: 0f) >= PACE_ENTER_HEADROOM
+        if (warm) {
+            pacing = true
+            coolSince = null
+        } else if (pacing) {
+            val since = coolSince ?: now.also { coolSince = it }
+            if (now - since >= PACE_EXIT_MS) {
+                pacing = false
+                coolSince = null
+            }
+        }
+        // Ten quiet minutes at FULL forget earlier relapses.
+        val restoredAt = lastRestoreAt
+        if (_level.value == Level.FULL && restoredAt != null && now - restoredAt >= RELAPSE_WINDOW_MS) recoveryMs = RECOVERY_MS
+    }
+
+    private fun transition(now: Long) {
+        val (target, targetCause) = target()
         val current = _level.value
         when {
-            trigger > current -> {
-                _level.value = trigger
+            target > current -> {
+                val restoredAt = lastRestoreAt
+                if (current == Level.FULL && restoredAt != null && now - restoredAt < RELAPSE_WINDOW_MS) {
+                    recoveryMs = minOf(recoveryMs * 2, MAX_RECOVERY_MS)
+                }
+                _level.value = target
+                cause = targetCause
                 lowerSince = null
+                if (targetCause == Cause.RUNWAY) {
+                    runwayEpisode = true
+                    refilled = false
+                }
             }
-            trigger == current -> lowerSince = null
+            target == current -> {
+                lowerSince = null
+                if (targetCause == Cause.RUNWAY && !runwayEpisode) {
+                    runwayEpisode = true
+                    refilled = false
+                }
+            }
             else -> {
                 val since = lowerSince ?: now.also { lowerSince = it }
-                if (now - since >= RECOVERY_MS) {
-                    _level.value = Level.entries[current.ordinal - 1]
-                    // A further step up needs its own 120 s.
-                    lowerSince = if (trigger < _level.value) now else null
+                if (now - since >= recoveryMs && (!runwayEpisode || refilled)) {
+                    val next = Level.entries[current.ordinal - 1]
+                    _level.value = next
+                    // A further step needs its own recovery period.
+                    lowerSince = if (target < next) now else null
+                    if (next == Level.FULL) {
+                        lastRestoreAt = now
+                        runwayEpisode = false
+                        cause = null
+                    }
                 }
             }
         }
     }
 
-    private fun pollHeadroom() {
-        val now = clock()
-        if (headroomPolledAt != Long.MIN_VALUE && now - headroomPolledAt < HEADROOM_POLL_MS) return
-        headroomPolledAt = now
-        // The platform returns NaN when polled too often or when it has no forecast.
-        lastHeadroom = headroom()?.takeUnless { it.isNaN() }
+    private fun target(): Pair<Level, Cause?> {
+        val thermalLevel = when (mode) {
+            GovernorMode.PREFER_QUALITY -> when {
+                sustained(Thermal.CRITICAL) -> Level.ECO
+                sustained(Thermal.SEVERE) -> Level.REDUCED
+                else -> Level.FULL
+            }
+            GovernorMode.ADAPTIVE -> when {
+                sustained(Thermal.SEVERE) -> Level.ECO
+                sustained(Thermal.MODERATE) -> Level.REDUCED
+                else -> Level.FULL
+            }
+        }
+        val s = signals
+        val powerLevel = if (mode == GovernorMode.ADAPTIVE && (s.powerSave || (s.batteryPercent < LOW_BATTERY_PERCENT && !s.charging))) {
+            Level.MINIMAL
+        } else {
+            Level.FULL
+        }
+        val runwayLevel = if (!runway.atRisk()) {
+            Level.FULL
+        } else {
+            when (_level.value) {
+                Level.FULL -> Level.REDUCED
+                Level.REDUCED -> if (escalates(REDUCED_STEPS)) Level.MINIMAL else Level.REDUCED
+                Level.MINIMAL -> if (escalates(MINIMAL_STEPS)) Level.ECO else Level.MINIMAL
+                Level.ECO -> Level.ECO
+            }
+        }
+        val other = maxOf(thermalLevel, powerLevel)
+        val otherCause = when {
+            other == Level.FULL -> null
+            thermalLevel >= powerLevel -> Cause.THERMAL
+            else -> Cause.POWER
+        }
+        // RUNWAY wins ties: it has the stricter recovery.
+        return if (runwayLevel > Level.FULL && runwayLevel >= other) runwayLevel to Cause.RUNWAY else other to otherCause
     }
 
+    /** Still at risk after [ESCALATE_SAMPLES] samples made at [steps]: the current notch did not help. */
+    private fun escalates(steps: Int): Boolean = runway.steps() == steps && runway.samples() >= ESCALATE_SAMPLES
+
+    private fun sustained(t: Thermal): Boolean = atLeastSince[t]?.let { clock() - it >= THERMAL_DWELL_MS } == true
+
+    /** The reported status, raised to SEVERE when the forecast says so (devices that never report a status). */
+    private fun effectiveThermal(): Thermal =
+        if ((lastHeadroom ?: 0f) >= SEVERE_HEADROOM) maxOf(signals.thermal, Thermal.SEVERE) else signals.thermal
+
+    private fun pollHeadroom(now: Long) {
+        if (headroomPolledAt != Long.MIN_VALUE && now - headroomPolledAt < HEADROOM_POLL_MS) return
+        headroomPolledAt = now
+        // The platform returns NaN when polled too often or when it has no forecast; 0 means unsupported.
+        lastHeadroom = headroom()?.takeUnless { it.isNaN() || it <= 0f }
+    }
+
+    private fun fmt(pattern: String, value: Number): String = String.format(Locale.ROOT, pattern, value)
+
     companion object {
+        /** Flow steps at REDUCED / at MINIMAL and ECO (Appendix A: −17…27 % / −34…41 % synthesis time). */
+        const val REDUCED_STEPS: Int = 4
+        const val MINIMAL_STEPS: Int = 3
+
+        /** Filters status and forecast blips; skin temperature moves over minutes. */
+        const val THERMAL_DWELL_MS: Long = 30_000
         const val RECOVERY_MS: Long = 120_000
+        const val MAX_RECOVERY_MS: Long = 960_000
+
+        /** An episode within this long of a return to FULL is a relapse and doubles the recovery time. */
+        const val RELAPSE_WINDOW_MS: Long = 600_000
         const val HEADROOM_POLL_MS: Long = 10_000
-        const val LIGHT_HEADROOM: Float = 0.85f
-        const val LIGHT_RTF: Double = 0.6
-        const val HOT_RTF: Double = 0.9
-        const val HOT_SEGMENTS: Int = 5
 
-        /** §3.5 "rolling mean over the last 10 segments". */
-        const val RTF_WINDOW: Int = 10
+        /** Below ADPF's "≈ LIGHT" 0.85: pacing is free, so it starts early. */
+        const val PACE_ENTER_HEADROOM: Float = 0.75f
 
-        /** Fewer counted segments than this are too few to call the producer slow. */
-        const val MIN_RTF_SAMPLES: Int = 3
-
-        /** Shorter audio is dominated by fixed per-call cost; it plays, but its RTF is not counted. */
-        const val MIN_RTF_AUDIO_MS: Long = 1_500
+        /** ADPF: a forecast above 1.0 may be SEVERE or worse. */
+        const val SEVERE_HEADROOM: Float = 1.0f
+        const val PACE_EXIT_MS: Long = 60_000
         const val LOW_BATTERY_PERCENT: Int = 20
 
-        /** §3.5 LIGHT for QUALITY: fewer flow steps and one thread (one reload). */
-        const val LIGHT_STEPS: Int = 3
-        const val LIGHT_THREADS: Int = 1
+        /** Samples at the current step count before the next notch. */
+        const val ESCALATE_SAMPLES: Int = 3
 
-        /** QUALITY above NORMAL runs lighter; ECO has no lighter setting. */
-        fun isDegraded(kind: EngineKind, level: Level): Boolean = kind == EngineKind.QUALITY && level != Level.NORMAL
+        private val DWELL_LEVELS = listOf(Thermal.MODERATE, Thermal.SEVERE, Thermal.CRITICAL)
 
-        fun profileFor(profile: EngineProfile, level: Level): EngineProfile =
-            if (isDegraded(profile.kind, level)) profile.copy(numThreads = LIGHT_THREADS) else profile
+        /** QUALITY above FULL runs at fewer flow steps; ECO has no lighter setting. */
+        fun isDegraded(kind: EngineKind, level: Level): Boolean = kind == EngineKind.QUALITY && level != Level.FULL
 
+        /** Only `numSteps` (per call) changes: there is deliberately no profileFor, so a level never reloads. */
         fun paramsFor(kind: EngineKind, params: SynthesisParams, level: Level): SynthesisParams =
-            if (isDegraded(kind, level)) params.copy(numSteps = LIGHT_STEPS) else params
+            if (!isDegraded(kind, level)) {
+                params
+            } else {
+                params.copy(numSteps = minOf(params.numSteps, if (level == Level.REDUCED) REDUCED_STEPS else MINIMAL_STEPS))
+            }
     }
 }

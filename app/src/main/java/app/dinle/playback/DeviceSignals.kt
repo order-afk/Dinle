@@ -13,8 +13,9 @@ import app.dinle.playback.ResourceGovernor.Signals
 import app.dinle.playback.ResourceGovernor.Thermal
 
 /**
- * §3.5 sources for [ResourceGovernor]: the thermal status listener (API 29+; below that the governor runs on RTF
- * alone), power-save mode, and the sticky battery broadcast. Registered by PlaybackService for its lifetime.
+ * §3.5 sources for [ResourceGovernor]: the thermal status listener (API 29+; below that the governor runs on the
+ * runway rule alone, and without the headroom forecast below API 30), power-save mode, and the sticky battery
+ * broadcast. Registered by PlaybackService for its lifetime.
  */
 class DeviceSignals(private val context: Context, private val governor: ResourceGovernor) {
     private val power: PowerManager = context.getSystemService(PowerManager::class.java)
@@ -86,7 +87,8 @@ class DeviceSignals(private val context: Context, private val governor: Resource
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun fold(status: Int): Thermal = when {
-        status >= PowerManager.THERMAL_STATUS_SEVERE -> Thermal.SEVERE
+        status >= PowerManager.THERMAL_STATUS_CRITICAL -> Thermal.CRITICAL // EMERGENCY and SHUTDOWN included
+        status == PowerManager.THERMAL_STATUS_SEVERE -> Thermal.SEVERE
         status == PowerManager.THERMAL_STATUS_MODERATE -> Thermal.MODERATE
         status == PowerManager.THERMAL_STATUS_LIGHT -> Thermal.LIGHT
         else -> Thermal.NONE

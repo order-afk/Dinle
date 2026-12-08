@@ -70,7 +70,7 @@ dinle/
             ├── tts/        EngineManager.kt  SherpaSupertonicEngine.kt  SherpaPiperEngine.kt  Pcm.kt (P3)
             ├── playback/   PlaybackEngine.kt  SegmentSource.kt  SynthesisPipeline.kt  AudioSink.kt  TtsPlayer.kt
             │               PlaybackService.kt  AudioFocusController.kt  WakeLockHolder.kt (P4)
-            │               ResourceGovernor.kt  PlayedRing.kt  SleepTimerJob.kt (P5)
+            │               ResourceGovernor.kt  RunwayMonitor.kt  PacingPolicy.kt  PlayedRing.kt  SleepTimerJob.kt (P5)
             └── ui/         theme/Theme.kt ★  nav/Navigator.kt ★  library/ (★ shell, P2)  reader/ (P2, P4)
                             models/ (P3)  settings/ (★ shell, P5)
 ```
@@ -435,22 +435,30 @@ PlaybackEngine (actor, Main.immediate)
 
 **Measured RTF** (synth time ÷ audio time), rolling mean over the last 10 segments, shown in debug UI from Phase 3.
 
-**`ResourceGovernor`** (Phase 5) emits a `Level` that the producer reads between segments, so changes never happen mid-sentence:
+**`ResourceGovernor`** (Phase 5, v2: `docs/specs/governor-quality-stable.md` has the full rationale and measurements). Principle: the producer's real-time margin (RTF 0.37–0.49) and the 20–60 s buffer *are* the thermal budget; the OS caps CPU frequency for device safety. Quality is lowered only when the buffer is really running dry or the OS reports SEVERE+ for 30 s. **No governor decision changes `EngineProfile`**: QUALITY keeps `numThreads=2` for its whole residency, only the per-call `numSteps` changes, so nothing reloads.
 
-| Level | Trigger (any) | Action |
+Levels (ordered): `FULL` (5 steps) < `REDUCED` (4) < `MINIMAL` (3) < `ECO` (Auto-Eco requested; 3 steps if it is off or no Eco voice exists). "Sustained X" = effective thermal ≥ X for 30 s, where effective thermal = max(status, SEVERE if `getThermalHeadroom(10) ≥ 1.0`). Setting `GovernorMode`: `PREFER_QUALITY` (default, also for existing installs) or `ADAPTIVE` ("Save battery by lowering quality").
+
+| Input | `PREFER_QUALITY` | `ADAPTIVE` |
 |---|---|---|
-| NORMAL | thermal `NONE/LIGHT`, not power-save, battery ≥ 20 % or charging | profile as configured |
-| LIGHT | thermal `MODERATE`, or `getThermalHeadroom(10) ≥ 0.85` (API 30+), or power-save mode, or battery < 20 % and not charging, or QUALITY RTF > 0.6 while buffer < LOW_WATER | QUALITY: `numSteps=3`, `numThreads=1` (one reload), `degraded=true` |
-| HOT | thermal `SEVERE` or worse, or RTF > 0.9 for 5 segments | If an ECO model exists for the language and **Auto-Eco** is on (default on): `switchEngine(ECO)` with a snackbar. Otherwise stay in LIGHT and let the buffer drain. |
+| status `LIGHT`, or headroom ≥ 0.75 | pacing | pacing |
+| status `MODERATE` | pacing | pacing; REDUCED once sustained |
+| power save, or battery < 20 % and not charging | nothing | MINIMAL at once (POWER) |
+| sustained `SEVERE` | pacing; REDUCED | pacing; ECO |
+| sustained `CRITICAL`+ | ECO | ECO |
+| runway at risk at FULL | REDUCED (RUNWAY), pacing suspended | same |
+| still at risk after ≥ 3 samples at 4 / at 3 steps | MINIMAL / ECO (RUNWAY) | same |
 
-Hysteresis: the governor moves back up one level only after 120 s at a lower trigger, and never auto-returns from ECO to QUALITY. The user switches back manually with the engine chip, so audio won't flip between engines mid-chapter.
+**Runway** (`RunwayMonitor`): effective RTF `R = Σ synthMs / Σ (audioMs + sink gap)` over the last 10 QUALITY samples at the current `numSteps` (≥ 3; cleared at each run start and step change; the first timed segment of a run is not counted). A run is *primed* once a sample shows ≥ 20 s buffered or its synthesis totals ≥ 20 s. `atRisk = primed && (buffered < 6 s || buffered / (1 − 1/R) < 90 s)`, so a producer faster than real time (R ≤ 1) never degrades. **Pacing** (`PacingPolicy`, QUALITY only): on at status ≥ LIGHT or headroom ≥ 0.75, off after 60 s of neither; after a segment, rest `min(synthMs, 5 s)` (duty 0.5) only while 30 s ≤ buffered < high watermark. The rest is a coroutine `delay` that a restart or halt cancels.
 
-**Sources:** `PowerManager.addThermalStatusListener` (API 29+; below that, RTF only), `isPowerSaveMode` plus `ACTION_POWER_SAVE_MODE_CHANGED`, and the sticky `ACTION_BATTERY_CHANGED`.
+Hysteresis: worse levels apply at the next sentence, possibly skipping levels. Recovery is one level per `recoveryMs` (120 s, doubled for an episode that starts within 10 min of the last return to FULL, capped at 960 s, reset after 10 quiet min); a runway episode also needs a sample with ≥ 54 s buffered first. Better levels apply only at a block start. The producer's idle poll calls `evaluate()`, so dwell and recovery advance between bursts. Turning ADAPTIVE off drops at once unless a runway episode is active. At most one Auto-Eco per episode, at the next audible sentence start; never an automatic return to QUALITY. `degraded` ("Quality ↓") flips when the lowered audio becomes audible.
+
+**Sources:** `PowerManager.addThermalStatusListener` (API 29+; below that, the runway rule only), `getThermalHeadroom` (API 30+), `isPowerSaveMode` plus `ACTION_POWER_SAVE_MODE_CHANGED`, and the sticky `ACTION_BATTERY_CHANGED`. Logcat: tag `DinleGovernor` (`level`, `applied`, `audible`, `pace`, `auto-eco`) and `EngineManager` (`load …`).
 
 **Wake-lock discipline:** see §3.3. Never hold it while paused. Release it on every exit path, checked with `try/finally` in the actor.
 
 **Test hooks:**
-- `adb shell cmd thermalservice override-status 2|3` and `adb shell cmd thermalservice reset`;
+- `adb shell cmd thermalservice override-status 1|2|3|4` and `adb shell cmd thermalservice reset`;
 - `adb shell settings put global low_power 1`;
 - `adb shell dumpsys battery unplug` and `dumpsys battery set level 15`.
 
@@ -645,7 +653,7 @@ Then commit "phase 4: playback + sync", print the checklist, and stop.
 **Non-goals:** any feature not listed here. In particular: bookmarks, search, stats, cloud anything, widgets, an Android Auto browse tree, EPUB images, per-paragraph language switching, F-Droid main-repo build recipes (sherpa would need a source build; IzzyOnDroid accepts the prebuilt AAR).
 
 **Files:**
-- `playback/ResourceGovernor.kt` (§3.5 table, hysteresis), with integration in `SynthesisPipeline` and `PlaybackEngine` (`degraded`, Auto-Eco snackbar event).
+- `playback/ResourceGovernor.kt`, `RunwayMonitor.kt`, `PacingPolicy.kt` (§3.5 table, runway rule, pacing, hysteresis), with integration in `SynthesisPipeline` and `PlaybackEngine` (`degraded` at audible time, Auto-Eco snackbar event).
 - `playback/PlayedRing.kt` (PCM of the last 3 played segments with their params key → ◀ sentence is instant; resuming after a pause over 10 s replays the current sentence from its start using the ring).
 - `playback/SleepTimerJob.kt` (Minutes / EndOfChapter, with a 5 s volume fade via `AudioTrack.setVolume`).
 - `EngineManager` (release after 5 min idle while paused), `DinleApp.onTrimMemory`.
@@ -656,9 +664,17 @@ Then commit "phase 4: playback + sync", print the checklist, and stop.
 
 **Verification:**
 - [ ] `./gradlew :core:test :app:testDebugUnitTest :app:assembleRelease :app:lintRelease` all pass.
-- [ ] Unit: `ResourceGovernorTest` with fake signals covers every row of the §3.5 table and the 120 s hysteresis; `SleepTimerJob` EndOfChapter fires at the chapter boundary.
-- [ ] NEEDS-DEVICE: `adb shell cmd thermalservice override-status 2` → `degraded=true` within one segment; `override-status 3` → Auto-Eco switch at a sentence boundary with a snackbar; after `cmd thermalservice reset` → no automatic return to Quality.
-- [ ] NEEDS-DEVICE: `adb shell settings put global low_power 1` → LIGHT applied.
+- [ ] Unit: `ResourceGovernorTest`, `RunwayMonitorTest`, `PacingPolicyTest` cover every row of the §3.5 table, the runway rule (burst starts and Hamlet cues never degrade), pacing and the hysteresis; `PlaybackEngineTest` shows no engine reload on any level change and `degraded` flipping at audible time; `SleepTimerJob` EndOfChapter fires at the chapter boundary.
+- [ ] NEEDS-DEVICE (run `adb logcat -s DinleGovernor:I EngineManager:I PlaybackEngine:I`; finish with `adb shell cmd thermalservice reset`):
+  - cool baseline, 15 min Quality: exactly one `load QUALITY … threads=2`, no `level` or `pace` lines;
+  - `override-status 1`: `pace on`, no `level` and no `load` line, no audible change; reset → `pace off` ≥ 60 s later;
+  - `override-status 2`: nothing in the default mode; with "Save battery by lowering quality" on → `level FULL->REDUCED cause=THERMAL` after ~30 s; off → back to FULL at once, applied at a paragraph start;
+  - `override-status 3`: after ≥ 30 s `level FULL->REDUCED cause=THERMAL`, `applied REDUCED steps=4 from=cXsY`, then `audible degraded=true at cXsY` (same ref); no `load` line;
+  - `override-status 4`: after 30 s `level …->ECO`, `auto-eco cause=THERMAL` at the next sentence and the "very hot" snackbar; after reset the level steps down ≥ 120 s apart and the engine stays Eco;
+  - `adb shell settings put global low_power 1` and `dumpsys battery set level 15` (unplugged): nothing by default, `level FULL->MINIMAL cause=POWER` in "save battery" mode;
+  - 8 busy loops (`adb shell 'for i in 1 2 3 4 5 6 7 8; do nohup sh -c "while :; do :; done" >/dev/null 2>&1 & done'`): `cause=RUNWAY` only with `rtfEff` > 1 and `tte` < 90 s, no BUFFERING before it; stop with `adb shell pkill -f 'while :'`;
+  - Hamlet, cool, 30 min at pause scale 1.0 and 0.5: zero `level` lines;
+  - debug voice test at 5 / 4 / 3 steps (EN and TR): 4 steps ≈ 0.73–0.83 and 3 steps ≈ 0.59–0.66 of the 5-step RTF.
 - [ ] NEEDS-DEVICE: pause for over 5 min → meminfo shows the engine released; pressing Play shows BUFFERING and audio starts in ≤ 3 s.
 - [ ] NEEDS-DEVICE: ◀ sentence responds in under 100 ms for the last 3 sentences; a 5 min sleep timer and an end-of-chapter timer both stop cleanly.
 - [ ] NEEDS-DEVICE: with the app swiped from recents, pressing headset Play resumes the last book at the saved sentence.

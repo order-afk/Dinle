@@ -15,6 +15,12 @@ import app.dinle.core.tts.EngineKind
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+/**
+ * Governor v2 §2.6. PREFER_QUALITY (the default, also for installs from before the key existed): voice quality is only
+ * lowered when the phone overheats or cannot keep up. ADAPTIVE also trades quality for battery and warmth.
+ */
+enum class GovernorMode { PREFER_QUALITY, ADAPTIVE }
+
 data class Settings(
     val engine: EngineKind = EngineKind.QUALITY,
     val qualityModelIds: Map<BookLanguage, String> = emptyMap(),
@@ -27,6 +33,7 @@ data class Settings(
     val lineHeight: Float = 1.5f,
     val followAudio: Boolean = true,
     val autoEco: Boolean = true,
+    val governorMode: GovernorMode = GovernorMode.PREFER_QUALITY,
 ) {
     fun modelIdFor(kind: EngineKind, language: BookLanguage): String? = when (kind) {
         EngineKind.QUALITY -> qualityModelIds[language]
@@ -67,6 +74,7 @@ private object Keys {
     val lineHeight = floatPreferencesKey("line_height")
     val followAudio = booleanPreferencesKey("follow_audio")
     val autoEco = booleanPreferencesKey("auto_eco")
+    val governorMode = stringPreferencesKey("governor_mode")
     fun qualityModel(l: BookLanguage) = stringPreferencesKey("quality_model_${l.tag}")
     fun ecoModel(l: BookLanguage) = stringPreferencesKey("eco_model_${l.tag}")
     fun qualityVoice(l: BookLanguage) = intPreferencesKey("quality_voice_${l.tag}")
@@ -94,6 +102,8 @@ private fun Preferences.toSettings(): Settings {
         lineHeight = this[Keys.lineHeight] ?: d.lineHeight,
         followAudio = this[Keys.followAudio] ?: d.followAudio,
         autoEco = this[Keys.autoEco] ?: d.autoEco,
+        // A missing or unknown value reads as the default: no migration for existing installs.
+        governorMode = GovernorMode.entries.firstOrNull { it.name == this[Keys.governorMode] } ?: d.governorMode,
     )
 }
 
@@ -109,4 +119,5 @@ private fun MutablePreferences.write(s: Settings) {
     this[Keys.lineHeight] = s.lineHeight
     this[Keys.followAudio] = s.followAudio
     this[Keys.autoEco] = s.autoEco
+    this[Keys.governorMode] = s.governorMode.name
 }

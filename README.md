@@ -8,7 +8,7 @@ It is free software, licensed under the GNU GPL version 3 or later.
 - **100 % offline.** The app declares no `INTERNET` permission, contains no network code, no analytics and no accounts. Books and voices never leave the device.
 - **Two engines, one player.** *Quality* runs Supertonic 3; *Eco* runs Piper/VITS voices for lower battery use and heat. Both run on-device through sherpa-onnx.
 - **Read-listen sync.** The current sentence is highlighted in step with what you hear (audible time, not synthesis time). Tap any sentence to start from there; the position is saved per book.
-- **Thermal governor.** When the phone gets hot, goes into power-save or runs low on battery, Quality lowers its own cost between sentences and, if an Eco voice is installed and Auto-Eco is on, switches to Eco instead of stuttering.
+- **Thermal governor.** Quality stays at full fidelity by default. When the phone is warm, synthesis is paced so it never runs flat out (inaudible). Voice quality is lowered (fewer flow steps, no model reload) only if the phone overheats or can't keep up, and, if an Eco voice is installed and Auto-Eco is on, playback switches to Eco instead of stuttering. An opt-in "Save battery by lowering quality" setting also lowers it in battery saver, below 20 % battery, or when the phone is warm.
 - **Background playback** with a media notification, lock-screen controls, a sleep timer and adjustable speed and sentence pauses.
 - **Turkish-aware text processing:** numbers, abbreviations and the dotted/dotless I are handled for speech.
 

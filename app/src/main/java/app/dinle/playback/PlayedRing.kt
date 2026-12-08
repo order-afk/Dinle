@@ -38,7 +38,7 @@ class PlayedRing {
         val entry = ahead.remove(ref) ?: played.remove(ref)
         if (entry != null) played[ref] = entry
         while (played.size > PLAYED + 1) played.remove(played.keys.first())
-        ahead.keys.removeAll { it.before(ref) }
+        ahead.keys.removeAll { it.isAtOrBefore(ref) && it != ref }
     }
 
     @Synchronized
@@ -50,11 +50,12 @@ class PlayedRing {
     @Synchronized
     fun size(): Int = played.size + ahead.size
 
-    private fun SegmentRef.before(other: SegmentRef): Boolean =
-        chapterIndex < other.chapterIndex || (chapterIndex == other.chapterIndex && segmentIndex < other.segmentIndex)
-
     companion object {
         /** Segments kept behind the one being heard (PLAN Phase 5: "the last 3 played segments"). */
         const val PLAYED: Int = 3
     }
 }
+
+/** Book order: this segment is [other] or comes before it. */
+internal fun SegmentRef.isAtOrBefore(other: SegmentRef): Boolean =
+    chapterIndex < other.chapterIndex || (chapterIndex == other.chapterIndex && segmentIndex <= other.segmentIndex)

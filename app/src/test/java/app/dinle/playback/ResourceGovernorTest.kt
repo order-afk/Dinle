@@ -2,8 +2,9 @@ package app.dinle.playback
 
 import app.dinle.core.model.BookLanguage
 import app.dinle.core.tts.EngineKind
-import app.dinle.core.tts.EngineProfile
 import app.dinle.core.tts.SynthesisParams
+import app.dinle.data.GovernorMode
+import app.dinle.playback.ResourceGovernor.Cause
 import app.dinle.playback.ResourceGovernor.Level
 import app.dinle.playback.ResourceGovernor.Signals
 import app.dinle.playback.ResourceGovernor.Thermal
@@ -13,42 +14,207 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Every row of the §3.5 table, plus the 120 s one-step-at-a-time recovery. */
+/** Governor v2 (docs/specs/governor-quality-stable.md §4.1, G1–G38). */
 class ResourceGovernorTest {
     private var now = 0L
     private var headroom: Float? = null
-    private val governor = ResourceGovernor(clock = { now }, headroom = { headroom })
+    private val governor = ResourceGovernor(clock = { now }, headroom = { headroom }).also {
+        it.onRunStart(EngineKind.QUALITY, Watermarks.forKind(EngineKind.QUALITY))
+    }
+    private val high = Watermarks.forKind(EngineKind.QUALITY).highMs
 
     private fun level(): Level = governor.evaluate()
 
+    private fun signals(thermal: Thermal = Thermal.NONE, powerSave: Boolean = false, battery: Int = 100, charging: Boolean = false) =
+        governor.onSignals(Signals(thermal, powerSave, battery, charging))
+
+    private fun seg(synthMs: Long, audioMs: Long, gapMs: Long = 180, buffered: Long, steps: Int = 5, first: Boolean = false) =
+        governor.onSegment(ResourceGovernor.Sample(EngineKind.QUALITY, steps, synthMs, audioMs + gapMs, buffered, first))
+
+    /** One sample adding 4 s of buffer (3 820 ms audio + 180 ms gap) at effective RTF [r]. */
+    private fun atRtf(r: Double, buffered: Long, steps: Int = 5) = seg((4_000 * r).toLong(), 3_820, buffered = buffered, steps = steps)
+
+    /** Primes the run at low water, then one sample at R 1.3 with 10 s buffered (TTE 43 s): REDUCED (RUNWAY). */
+    private fun startRunwayEpisode() {
+        atRtf(1.3, buffered = 20_000)
+        repeat(3) { atRtf(1.3, buffered = 10_000) }
+        assertEquals(Level.REDUCED, level())
+        assertEquals(Cause.RUNWAY, governor.cause())
+    }
+
+    // ---- Thermal and power (G1–G20) ----
+
     @Test
-    fun normalWhenCoolPluggedAndFull() {
-        governor.onSignals(Signals(thermal = Thermal.LIGHT, batteryPercent = 80))
-        assertEquals(Level.NORMAL, level())
-        governor.onSignals(Signals(batteryPercent = 10, charging = true)) // low but charging
-        assertEquals(Level.NORMAL, level())
+    fun coolPhoneIsFullWithoutPacing() { // G1
+        headroom = 0.4f
+        signals()
+        assertEquals(Level.FULL, level())
+        assertFalse(governor.pacingActive())
     }
 
     @Test
-    fun moderateThermalIsLight() {
-        governor.onSignals(Signals(thermal = Thermal.MODERATE))
-        assertEquals(Level.LIGHT, level())
+    fun lightThermalPacesButKeepsFull() { // G2
+        signals(Thermal.LIGHT)
+        now += 10 * 60_000
+        assertEquals(Level.FULL, level())
+        assertTrue(governor.pacingActive())
     }
 
     @Test
-    fun highThermalHeadroomIsLight() {
-        headroom = 0.86f
-        assertEquals(Level.LIGHT, level())
+    fun moderateThermalPacesButKeepsFull() { // G3 (default mode)
+        signals(Thermal.MODERATE)
+        now += 10 * 60_000
+        assertEquals(Level.FULL, level())
+        assertTrue(governor.pacingActive())
     }
 
     @Test
-    fun nanHeadroomIsIgnored() {
+    fun headroomPacesButKeepsFull() { // G4
+        headroom = 0.9f
+        assertTrue(governor.pacingActive())
+        now += 10 * 60_000
+        assertEquals(Level.FULL, level())
+
+        val cool = ResourceGovernor(clock = { now }, headroom = { 0.74f })
+        assertFalse(cool.pacingActive())
+    }
+
+    @Test
+    fun powerSaveAndLowBatteryChangeNothingByDefault() { // G5
+        signals(powerSave = true, battery = 5)
+        now += 10 * 60_000
+        assertEquals(Level.FULL, level())
+        assertFalse(governor.pacingActive())
+    }
+
+    @Test
+    fun severeReducesOnlyAfterTheDwell() { // G6
+        signals(Thermal.SEVERE)
+        now = ResourceGovernor.THERMAL_DWELL_MS - 1
+        assertEquals(Level.FULL, level())
+        now = ResourceGovernor.THERMAL_DWELL_MS
+        assertEquals(Level.REDUCED, level())
+        assertEquals(Cause.THERMAL, governor.cause())
+        val p = ResourceGovernor.paramsFor(EngineKind.QUALITY, SynthesisParams(BookLanguage.EN), level())
+        assertEquals(4, p.numSteps)
+    }
+
+    @Test
+    fun aSevereBlipShorterThanTheDwellChangesNothing() { // G7
+        signals(Thermal.SEVERE)
+        now = 29_000
+        assertEquals(Level.FULL, level())
+        signals()
+        repeat(60) {
+            now += 10_000
+            assertEquals(Level.FULL, level())
+        }
+    }
+
+    @Test
+    fun criticalGoesEcoAfterTheDwellAndTheSevereClockCarriesOver() { // G8
+        signals(Thermal.SEVERE)
+        now = 20_000
+        signals(Thermal.CRITICAL)
+        now = 29_999
+        assertEquals(Level.FULL, level())
+        now = 30_000
+        assertEquals(Level.REDUCED, level())
+        now = 49_999
+        assertEquals(Level.REDUCED, level())
+        now = 50_000
+        assertEquals(Level.ECO, level())
+        assertEquals(Cause.THERMAL, governor.cause())
+    }
+
+    @Test
+    fun headroomAboveOneCountsAsSevere() { // G9
+        headroom = 1.05f
+        assertEquals(Level.FULL, level())
+        now = 30_000
+        assertEquals(Level.REDUCED, level())
+        assertEquals(Cause.THERMAL, governor.cause())
+    }
+
+    @Test
+    fun timeBasedTransitionsAdvanceOnEvaluateAlone() { // G10
+        signals(Thermal.CRITICAL) // the only onSignals: the dwell completes on evaluate()
+        now = 30_000
+        assertEquals(Level.ECO, governor.evaluate())
+    }
+
+    @Test
+    fun adaptivePowerSaveIsMinimalAtOnce() { // G11
+        governor.setMode(GovernorMode.ADAPTIVE)
+        signals(powerSave = true)
+        assertEquals(Level.MINIMAL, level())
+        assertEquals(Cause.POWER, governor.cause())
+    }
+
+    @Test
+    fun adaptiveLowBatteryIsMinimalUnlessCharging() { // G12
+        governor.setMode(GovernorMode.ADAPTIVE)
+        signals(battery = 19)
+        assertEquals(Level.MINIMAL, level())
+
+        val charging = ResourceGovernor(clock = { now }).also { it.setMode(GovernorMode.ADAPTIVE) }
+        charging.onSignals(Signals(batteryPercent = 19, charging = true))
+        assertEquals(Level.FULL, charging.evaluate())
+    }
+
+    @Test
+    fun adaptiveModerateReducesAfterTheDwell() { // G13
+        governor.setMode(GovernorMode.ADAPTIVE)
+        signals(Thermal.MODERATE)
+        now = 29_999
+        assertEquals(Level.FULL, level())
+        now = 30_000
+        assertEquals(Level.REDUCED, level())
+        assertEquals(Cause.THERMAL, governor.cause())
+    }
+
+    @Test
+    fun adaptiveSevereGoesEcoAfterTheDwell() { // G14
+        governor.setMode(GovernorMode.ADAPTIVE)
+        signals(Thermal.SEVERE)
+        now = 29_999
+        assertEquals(Level.FULL, level())
+        now = 30_000
+        assertEquals(Level.ECO, level())
+    }
+
+    @Test
+    fun turningAdaptiveOffRestoresAtOnce() { // G15
+        governor.setMode(GovernorMode.ADAPTIVE)
+        signals(powerSave = true)
+        assertEquals(Level.MINIMAL, level())
+        governor.setMode(GovernorMode.PREFER_QUALITY)
+        assertEquals(Level.FULL, governor.level.value)
+        assertNull(governor.cause())
+    }
+
+    @Test
+    fun turningAdaptiveOffDoesNotEndARunwayEpisode() { // G16
+        governor.setMode(GovernorMode.ADAPTIVE)
+        startRunwayEpisode()
+        signals(powerSave = true)
+        assertEquals(Level.MINIMAL, level()) // POWER on top of the runway episode
+        governor.setMode(GovernorMode.PREFER_QUALITY)
+        assertEquals(Level.MINIMAL, governor.level.value)
+    }
+
+    @Test
+    fun nanHeadroomIsIgnored() { // G17
         headroom = Float.NaN
-        assertEquals(Level.NORMAL, level())
+        assertEquals(Level.FULL, level())
+        assertFalse(governor.pacingActive())
+        now = 60_000
+        headroom = 0f // unsupported
+        assertFalse(governor.pacingActive())
     }
 
     @Test
-    fun headroomIsPolledAtMostEvery10Seconds() {
+    fun headroomIsPolledAtMostEvery10Seconds() { // G18
         var polls = 0
         val g = ResourceGovernor(clock = { now }, headroom = { polls++; 0.1f })
         g.evaluate()
@@ -61,202 +227,293 @@ class ResourceGovernorTest {
     }
 
     @Test
-    fun powerSaveIsLight() {
-        governor.onSignals(Signals(powerSave = true))
-        assertEquals(Level.LIGHT, level())
+    fun pacingStaysOnUntil60sOfCool() { // G19
+        signals(Thermal.LIGHT)
+        assertTrue(governor.pacingActive())
+        signals()
+        now = ResourceGovernor.PACE_EXIT_MS - 1
+        assertTrue(governor.pacingActive())
+        now = ResourceGovernor.PACE_EXIT_MS
+        assertFalse(governor.pacingActive())
     }
 
     @Test
-    fun lowBatteryNotChargingIsLight() {
-        governor.onSignals(Signals(batteryPercent = 19, charging = false))
-        assertEquals(Level.LIGHT, level())
+    fun aWarmBlipRestartsTheCoolClock() { // G20
+        signals(Thermal.LIGHT)
+        signals()
+        now = 50_000
+        signals(Thermal.LIGHT)
+        signals()
+        now = 50_000 + ResourceGovernor.PACE_EXIT_MS - 1
+        assertTrue(governor.pacingActive())
+        now = 50_000 + ResourceGovernor.PACE_EXIT_MS
+        assertFalse(governor.pacingActive())
     }
 
     @Test
-    fun slowQualityWhileTheBufferIsLowIsLight() {
-        repeat(ResourceGovernor.MIN_RTF_SAMPLES - 1) {
-            governor.onSegment(EngineKind.QUALITY, synthMs = 2_800, audioMs = 4_000, bufferedMs = 5_000, lowWaterMs = 20_000)
+    fun pacingIsSuspendedDuringARunwayEpisodeAndResumesAfter() { // G21
+        signals(Thermal.LIGHT)
+        assertTrue(governor.pacingActive())
+        startRunwayEpisode()
+        assertFalse(governor.pacingActive())
+        atRtf(0.5, buffered = high, steps = 4) // refilled
+        now += ResourceGovernor.RECOVERY_MS
+        assertEquals(Level.FULL, level())
+        assertTrue(governor.pacingActive())
+    }
+
+    // ---- The runway rule (G22–G33) ----
+
+    @Test
+    fun burstStartsBelowLowWaterAreNotRisk() { // G22: R1 regression
+        for (r in listOf(0.65, 0.95)) {
+            var buffered = 18_000L
+            repeat(1_000) { i ->
+                atRtf(r, buffered = buffered)
+                now += (4_000 * r).toLong()
+                // Burst-then-idle: fill to 60 s, drain to 18 s, fill again; every burst starts below low water.
+                buffered = if (buffered >= 60_000) 18_000 else buffered + 4_000 - (4_000 * r).toLong()
+                assertEquals("R $r sample $i", Level.FULL, level())
+            }
         }
-        assertEquals(Level.NORMAL, level()) // too few segments to call the producer slow
-        governor.onSegment(EngineKind.QUALITY, synthMs = 2_800, audioMs = 4_000, bufferedMs = 5_000, lowWaterMs = 20_000)
-        assertEquals(Level.LIGHT, level())
     }
 
     @Test
-    fun slowQualityWithAFullBufferStaysNormal() {
-        repeat(ResourceGovernor.RTF_WINDOW - 1) {
-            governor.onSegment(EngineKind.QUALITY, synthMs = 2_800, audioMs = 4_000, bufferedMs = 30_000, lowWaterMs = 20_000)
-        }
-        governor.onSegment(EngineKind.QUALITY, synthMs = 2_800, audioMs = 4_000, bufferedMs = 30_000, lowWaterMs = 20_000)
-        assertEquals(Level.NORMAL, level())
-    }
-
-    @Test
-    fun severeThermalIsHot() {
-        governor.onSignals(Signals(thermal = Thermal.SEVERE))
-        assertEquals(Level.HOT, level())
-    }
-
-    @Test
-    fun fiveConsecutiveVerySlowSegmentsAreHot() {
-        repeat(4) { governor.onSegment(EngineKind.QUALITY, synthMs = 3_800, audioMs = 4_000, bufferedMs = 30_000, lowWaterMs = 20_000) }
-        assertEquals(Level.NORMAL, level())
-        governor.onSegment(EngineKind.QUALITY, synthMs = 3_800, audioMs = 4_000, bufferedMs = 30_000, lowWaterMs = 20_000)
-        assertEquals(Level.HOT, level())
-    }
-
-    @Test
-    fun aFastSegmentResetsTheSlowCount() {
-        repeat(4) { governor.onSegment(EngineKind.QUALITY, synthMs = 3_800, audioMs = 4_000, bufferedMs = 30_000, lowWaterMs = 20_000) }
-        governor.onSegment(EngineKind.QUALITY, synthMs = 1_200, audioMs = 4_000, bufferedMs = 30_000, lowWaterMs = 20_000)
-        governor.onSegment(EngineKind.QUALITY, synthMs = 3_800, audioMs = 4_000, bufferedMs = 30_000, lowWaterMs = 20_000)
-        assertEquals(Level.NORMAL, level())
-    }
-
-    @Test
-    fun ecoRtfNeverRaisesTheLevel() {
-        repeat(10) { governor.onSegment(EngineKind.ECO, synthMs = 6_000, audioMs = 4_000, bufferedMs = 0, lowWaterMs = 8_000) }
-        assertEquals(Level.NORMAL, level())
-    }
-
-    @Test
-    fun recoveryWaits120SecondsAndStepsOneLevelAtATime() {
-        governor.onSignals(Signals(thermal = Thermal.SEVERE))
-        assertEquals(Level.HOT, level())
-
-        governor.onSignals(Signals()) // cooled down completely
-        now += ResourceGovernor.RECOVERY_MS - 1
-        assertEquals(Level.HOT, level())
-        now += 1
-        assertEquals(Level.LIGHT, level()) // one step only
-        now += ResourceGovernor.RECOVERY_MS - 1
-        assertEquals(Level.LIGHT, level())
-        now += 1
-        assertEquals(Level.NORMAL, level())
-    }
-
-    @Test
-    fun aRelapseRestartsTheRecoveryClock() {
-        governor.onSignals(Signals(thermal = Thermal.MODERATE))
-        assertEquals(Level.LIGHT, level())
-        governor.onSignals(Signals())
-        now += 100_000
-        governor.onSignals(Signals(thermal = Thermal.MODERATE)) // back at the current level
-        governor.onSignals(Signals())
-        now += 100_000
-        assertEquals(Level.LIGHT, level())
-        now += 20_000
-        assertEquals(Level.NORMAL, level())
-    }
-
-    @Test
-    fun worseLevelsApplyImmediately() {
-        governor.onSignals(Signals(powerSave = true))
-        assertEquals(Level.LIGHT, level())
-        governor.onSignals(Signals(powerSave = true, thermal = Thermal.SEVERE))
-        assertEquals(Level.HOT, level())
-    }
-
-    @Test
-    fun lightAndHotLowerQualityButLeaveEcoAlone() {
-        val q = EngineProfile(EngineKind.QUALITY, "q", numThreads = 2)
-        val e = EngineProfile(EngineKind.ECO, "e", numThreads = 1)
-        val p = SynthesisParams(BookLanguage.EN)
-        assertEquals(1, ResourceGovernor.profileFor(q, Level.LIGHT).numThreads)
-        assertEquals(3, ResourceGovernor.paramsFor(EngineKind.QUALITY, p, Level.HOT).numSteps)
-        assertEquals(q, ResourceGovernor.profileFor(q, Level.NORMAL))
-        assertEquals(e, ResourceGovernor.profileFor(e, Level.HOT))
-        assertEquals(p, ResourceGovernor.paramsFor(EngineKind.ECO, p, Level.LIGHT))
-        assertTrue(ResourceGovernor.isDegraded(EngineKind.QUALITY, Level.LIGHT))
-        assertFalse(ResourceGovernor.isDegraded(EngineKind.ECO, Level.HOT))
-    }
-
-    // ---- Short segments and the cool-device false positive (device: Thermal Status 0, Hamlet stuck on "Quality ↓") ----
-
-    private fun segment(synthMs: Long, audioMs: Long, bufferedMs: Long = 0) =
-        governor.onSegment(EngineKind.QUALITY, synthMs, audioMs, bufferedMs, lowWaterMs = 20_000)
-
-    @Test
-    fun shortCuesWithHighRtfDoNotDegradeACoolPhone() {
-        governor.onSignals(Signals(batteryPercent = 80))
-        // A play: "HAMLET." / "Who's there?" — fixed per-call cost on ~0.5 s of audio, with an empty buffer at start.
-        repeat(50) {
-            segment(synthMs = 480, audioMs = 500)
-            assertEquals(Level.NORMAL, level())
-        }
-        assertNull(governor.rollingRtf())
-    }
-
-    @Test
-    fun shortCuesDoNotDiluteTheRollingRtf() {
-        repeat(3) { segment(synthMs = 2_800, audioMs = 4_000) } // 0.7 with a low buffer
-        assertEquals(Level.LIGHT, level())
-        repeat(20) { segment(synthMs = 50, audioMs = 600) } // very fast cues are not counted either
-        assertEquals(0.7, governor.rollingRtf()!!, 1e-9)
-    }
-
-    @Test
-    fun rollingRtfIsWeightedByAudioLength() {
-        segment(synthMs = 1_800, audioMs = 2_000) // 0.9, short-ish
-        segment(synthMs = 3_000, audioMs = 10_000) // 0.3
-        segment(synthMs = 3_000, audioMs = 10_000) // 0.3
-        // (1.8 + 3 + 3) / (2 + 10 + 10) = 0.3545…, not the plain mean 0.5.
-        assertEquals(7_800.0 / 22_000.0, governor.rollingRtf()!!, 1e-9)
-        assertEquals(Level.NORMAL, level())
-    }
-
-    @Test
-    fun oneSlowSentenceAmongFastOnesStaysNormal() {
-        repeat(5) { segment(synthMs = 1_200, audioMs = 4_000) } // 0.3
-        segment(synthMs = 3_600, audioMs = 4_000) // 0.9 once, buffer empty
-        assertEquals(Level.NORMAL, level())
-    }
-
-    @Test
-    fun theRollingWindowKeepsTheLast10Segments() {
-        repeat(10) { segment(synthMs = 4_000, audioMs = 4_000, bufferedMs = 30_000) } // 1.0
-        repeat(10) { segment(synthMs = 1_000, audioMs = 4_000, bufferedMs = 30_000) } // 0.25
-        assertEquals(0.25, governor.rollingRtf()!!, 1e-9)
-    }
-
-    @Test
-    fun shortCuesNeitherCountNorResetTheHotRun() {
-        repeat(4) { segment(synthMs = 3_800, audioMs = 4_000, bufferedMs = 30_000) }
-        segment(synthMs = 100, audioMs = 500, bufferedMs = 30_000) // a fast cue in between
-        segment(synthMs = 3_800, audioMs = 4_000, bufferedMs = 30_000)
-        assertEquals(Level.HOT, level())
-    }
-
-    @Test
-    fun coolDeviceProseStaysOnFullQualityForAnHour() {
+    fun coolProseStaysFullForAnHour() { // G23
         headroom = 0.4f
-        governor.onSignals(Signals(thermal = Thermal.NONE, batteryPercent = 80))
-        // Burst-then-idle: the buffer climbs 0→60 s, drains to 20 s, refills; prose at RTF 0.35 with the odd short line.
+        signals(battery = 80)
         var buffered = 0L
-        repeat(1_000) { i ->
+        var i = 0
+        while (now < 3_600_000) {
             val audio = if (i % 7 == 0) 700L else 4_000L
-            segment(synthMs = (audio * 0.35).toLong(), audioMs = audio, bufferedMs = buffered)
+            seg((audio * 0.35).toLong(), audio, buffered = buffered, first = i == 0)
             buffered = if (buffered >= 60_000) 19_000 else buffered + audio
             now += audio
-            assertEquals("segment $i", Level.NORMAL, level())
+            assertEquals("segment $i", Level.FULL, level())
+            i++
         }
     }
 
     @Test
-    fun rtfLightRecoversAfterFastSegmentsAnd120Seconds() {
-        repeat(3) { segment(synthMs = 2_800, audioMs = 4_000) }
-        assertEquals(Level.LIGHT, level())
-        repeat(10) { segment(synthMs = 1_200, audioMs = 4_000) } // at LIGHT settings the producer keeps up
-        now += ResourceGovernor.RECOVERY_MS - 1
-        assertEquals(Level.LIGHT, level())
-        now += 1
-        assertEquals(Level.NORMAL, level())
+    fun hamletCuesNeverDegrade() { // G24
+        fun play(gapMs: Long, restartEvery: Int?) {
+            governor.onRunStart(EngineKind.QUALITY, Watermarks.forKind(EngineKind.QUALITY))
+            var buffered = 0L
+            repeat(1_000) { i ->
+                if (restartEvery != null && i % restartEvery == 0) {
+                    governor.onRunStart(EngineKind.QUALITY, Watermarks.forKind(EngineKind.QUALITY))
+                    buffered = 0
+                }
+                buffered += 500 + gapMs
+                seg(480, 500, gapMs = gapMs, buffered = buffered)
+                if (buffered >= 60_000) buffered = 20_000
+                now += 480
+                assertEquals("gap $gapMs cue $i", Level.FULL, level())
+            }
+        }
+        play(gapMs = 450, restartEvery = null)
+        play(gapMs = 225, restartEvery = null) // pause scale 0.5
+        play(gapMs = 450, restartEvery = 20)
     }
 
     @Test
-    fun ecoSegmentsClearTheQualityWindow() {
-        repeat(3) { segment(synthMs = 2_800, audioMs = 4_000) }
-        governor.onSegment(EngineKind.ECO, synthMs = 400, audioMs = 4_000, bufferedMs = 0, lowWaterMs = 8_000)
-        assertNull(governor.rollingRtf())
+    fun initialFillIsNeverRisk() { // G25: R 1.5, Σ synth 18 s, under the 6 s floor
+        repeat(3) { atRtf(1.5, buffered = 3_000) }
+        assertEquals(1.5, governor.effectiveRtf()!!, 1e-9)
+        assertEquals(Level.FULL, level())
+    }
+
+    @Test
+    fun aStarvedProducerIsCaughtWithoutReachingLowWater() { // G26
+        seg(5_200, 3_820, buffered = 10_000, first = true)
+        repeat(2) {
+            atRtf(1.3, buffered = 10_000)
+            assertEquals(Level.FULL, level())
+        }
+        atRtf(1.3, buffered = 10_000) // Σ synth 20.8 s: primed
+        assertEquals(Level.REDUCED, level())
+        assertEquals(Cause.RUNWAY, governor.cause())
+    }
+
+    @Test
+    fun slowProducerDegradesBeforeTheBufferEmpties() { // G27
+        atRtf(1.25, buffered = 20_000) // primed at low water
+        var buffered = 40_000L
+        while (buffered >= 18_000) {
+            atRtf(1.25, buffered = buffered)
+            assertEquals("buffered $buffered", Level.FULL, level())
+            buffered -= 1_000
+        }
+        atRtf(1.25, buffered = 17_999)
+        assertEquals(Level.REDUCED, level())
+    }
+
+    @Test
+    fun aStallBelowTheFloorDegrades() { // G28
+        atRtf(0.5, buffered = 20_000)
+        atRtf(0.5, buffered = RunwayMonitor.FLOOR_MS - 1)
+        assertEquals(Level.REDUCED, level())
+        assertEquals(Cause.RUNWAY, governor.cause())
+    }
+
+    @Test
+    fun fourStepsThatKeepUpHold() { // G29
+        startRunwayEpisode()
+        repeat(100) {
+            atRtf(0.8, buffered = 30_000, steps = 4)
+            now += 3_200
+            assertEquals(Level.REDUCED, level())
+        }
+    }
+
+    @Test
+    fun stillAtRiskAtFourStepsGoesMinimalOnTheThirdSample() { // G30
+        startRunwayEpisode()
+        repeat(2) {
+            atRtf(1.3, buffered = 10_000, steps = 4)
+            assertEquals(Level.REDUCED, level())
+        }
+        atRtf(1.3, buffered = 10_000, steps = 4)
+        assertEquals(Level.MINIMAL, level())
+        assertEquals(Cause.RUNWAY, governor.cause())
+    }
+
+    @Test
+    fun stillAtRiskAtThreeStepsGoesEco() { // G31
+        startRunwayEpisode()
+        repeat(3) { atRtf(1.3, buffered = 10_000, steps = 4) }
+        assertEquals(Level.MINIMAL, level())
+        repeat(2) {
+            atRtf(1.3, buffered = 10_000, steps = 3)
+            assertEquals(Level.MINIMAL, level())
+        }
+        atRtf(1.3, buffered = 10_000, steps = 3)
+        assertEquals(Level.ECO, level())
+        assertEquals(Cause.RUNWAY, governor.cause())
+    }
+
+    @Test
+    fun aLateFiveStepSampleDoesNotCountTowardEscalation() { // G32
+        startRunwayEpisode()
+        repeat(3) { atRtf(1.3, buffered = 10_000, steps = 5) } // made before the level applied
+        assertEquals(Level.REDUCED, level())
+        repeat(2) { atRtf(1.3, buffered = 10_000, steps = 4) }
+        assertEquals(Level.REDUCED, level())
+        atRtf(1.3, buffered = 10_000, steps = 4)
+        assertEquals(Level.MINIMAL, level())
+    }
+
+    @Test
+    fun runwayRecoveryNeedsARefill() { // G33
+        startRunwayEpisode()
+        var buffered = 20_000L
+        repeat(10 * 60 / 2) { // 10 min at R 0.7, never above 50 s
+            atRtf(0.7, buffered = buffered, steps = 4)
+            buffered = if (buffered >= 50_000) 20_000 else buffered + 1_200
+            now += 2_000
+            assertEquals(Level.REDUCED, level())
+        }
+        atRtf(0.7, buffered = 55_000, steps = 4) // ≥ 0.9 × 60 s
+        now += ResourceGovernor.RECOVERY_MS
+        assertEquals(Level.FULL, level())
+        assertNull(governor.cause())
+    }
+
+    // ---- Recovery, back-off and levels (G34–G38) ----
+
+    @Test
+    fun recoveryStepsOneLevelAtATime() { // G34
+        governor.setMode(GovernorMode.ADAPTIVE)
+        signals(powerSave = true)
+        assertEquals(Level.MINIMAL, level())
+        signals()
+        now = ResourceGovernor.RECOVERY_MS - 1
+        assertEquals(Level.MINIMAL, level())
+        now = ResourceGovernor.RECOVERY_MS
+        assertEquals(Level.REDUCED, level())
+        now = 2 * ResourceGovernor.RECOVERY_MS - 1
+        assertEquals(Level.REDUCED, level())
+        now = 2 * ResourceGovernor.RECOVERY_MS
+        assertEquals(Level.FULL, level())
+    }
+
+    @Test
+    fun relapsesDoubleTheRecoveryUpToTheCapAndQuietResetsIt() { // G35
+        governor.setMode(GovernorMode.ADAPTIVE)
+
+        /** A power-save episode from FULL; returns how long the first step down took. */
+        fun episode(): Long {
+            signals(powerSave = true)
+            assertEquals(Level.MINIMAL, level())
+            signals()
+            val start = now
+            while (level() == Level.MINIMAL) now += 1_000
+            val took = now - start
+            while (level() != Level.FULL) now += 1_000
+            return took
+        }
+        assertEquals(120_000L, episode())
+        assertEquals(240_000L, episode())
+        assertEquals(480_000L, episode())
+        assertEquals(960_000L, episode())
+        assertEquals(960_000L, episode())
+        now += ResourceGovernor.RELAPSE_WINDOW_MS
+        assertEquals(Level.FULL, level())
+        assertEquals(120_000L, episode())
+    }
+
+    @Test
+    fun ecoSamplesResetTheRunway() { // G36
+        atRtf(1.1, buffered = 20_000)
+        repeat(3) { atRtf(1.1, buffered = 30_000) }
+        assertEquals(1.1, governor.effectiveRtf()!!, 1e-9)
+        governor.onSegment(ResourceGovernor.Sample(EngineKind.ECO, 5, 400, 4_000, 0, firstOfRun = false))
+        assertNull(governor.effectiveRtf())
+        assertEquals(Level.FULL, level())
+    }
+
+    @Test
+    fun worseLevelsApplyAtOnceAndCanSkipLevels() { // G37
+        governor.setMode(GovernorMode.ADAPTIVE)
+        signals(powerSave = true)
+        assertEquals(Level.MINIMAL, level()) // FULL → MINIMAL in one step
+        signals(Thermal.SEVERE, powerSave = true)
+        now = ResourceGovernor.THERMAL_DWELL_MS
+        assertEquals(Level.ECO, level())
+
+        val cold = ResourceGovernor(clock = { now })
+        val t0 = now
+        cold.onSignals(Signals(thermal = Thermal.CRITICAL))
+        now = t0 + ResourceGovernor.THERMAL_DWELL_MS
+        assertEquals(Level.ECO, cold.evaluate()) // FULL → ECO in one step
+    }
+
+    @Test
+    fun paramsForAndIsDegraded() { // G38
+        val p = SynthesisParams(BookLanguage.EN)
+        assertEquals(p, ResourceGovernor.paramsFor(EngineKind.QUALITY, p, Level.FULL))
+        assertEquals(4, ResourceGovernor.paramsFor(EngineKind.QUALITY, p, Level.REDUCED).numSteps)
+        assertEquals(3, ResourceGovernor.paramsFor(EngineKind.QUALITY, p, Level.MINIMAL).numSteps)
+        assertEquals(3, ResourceGovernor.paramsFor(EngineKind.QUALITY, p, Level.ECO).numSteps)
+        Level.entries.forEach { assertEquals(p, ResourceGovernor.paramsFor(EngineKind.ECO, p, it)) }
+        assertFalse(ResourceGovernor.isDegraded(EngineKind.QUALITY, Level.FULL))
+        assertTrue(ResourceGovernor.isDegraded(EngineKind.QUALITY, Level.REDUCED))
+        assertFalse(ResourceGovernor.isDegraded(EngineKind.ECO, Level.ECO))
+        // Never more steps than asked for.
+        assertEquals(2, ResourceGovernor.paramsFor(EngineKind.QUALITY, p.copy(numSteps = 2), Level.REDUCED).numSteps)
+    }
+
+    @Test
+    fun describeUsesRootLocaleNumbers() {
+        val saved = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"))
+            headroom = 0.91f
+            repeat(4) { atRtf(1.18, buffered = 14_200) }
+            val d = governor.describe()
+            assertTrue(d, d.contains("headroom=0.91") && d.contains("rtfEff=1.18") && d.contains("buf=14.2s"))
+        } finally {
+            java.util.Locale.setDefault(saved)
+        }
     }
 }
