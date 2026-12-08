@@ -57,6 +57,11 @@ android {
         ignoreAssetsPatterns += "<dir>espeak-ng-data"
     }
 
+    testOptions {
+        // PlaybackEngine logs through android.util.Log; JVM unit tests get the no-op stubs.
+        unitTests.isReturnDefaultValues = true
+    }
+
     lint {
         // Turkish-I safety: an implicit-locale case conversion is a bug, not a style issue.
         error += "DefaultLocale"
@@ -89,7 +94,11 @@ dependencies {
     implementation(files("libs/piper-phonemize-v1.6.1.aar"))
     implementation(libs.commons.compress)
 
+    // PLAN Phase 4: MediaSessionService + SimpleBasePlayer (notification, foreground service, media buttons).
+    implementation(libs.media3.session)
+
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.commons.compress)
 
     androidTestImplementation(libs.androidx.test.runner)

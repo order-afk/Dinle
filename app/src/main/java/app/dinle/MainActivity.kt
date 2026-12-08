@@ -1,9 +1,21 @@
 package app.dinle
 
+import android.Manifest
+import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import app.dinle.core.tts.PlaybackStatus
+import app.dinle.playback.PlaybackService
 import app.dinle.ui.library.LibraryScreen
 import app.dinle.ui.models.ModelsScreen
 import app.dinle.ui.nav.NavHost
@@ -12,13 +24,27 @@ import app.dinle.ui.nav.rememberNavigator
 import app.dinle.ui.reader.ReaderScreen
 import app.dinle.ui.settings.SettingsScreen
 import app.dinle.ui.theme.DinleTheme
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var askedForNotifications = false
+    private lateinit var notificationPermission: ActivityResultLauncher<String>
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val container = (application as DinleApp).container
+        // Denying only hides the notification; playback still runs as a foreground service.
+        notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        // §3.3 process topology: the UI talks to the PlaybackController directly; this connection only keeps the
+        // MediaSessionService (and so the notification, focus and media buttons) alive while the app is open.
+        controllerFuture = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java)))
+            .buildAsync()
+        lifecycleScope.launch {
+            container.playback.state.collect { if (it.status == PlaybackStatus.PREPARING) askForNotificationsOnce() }
+        }
         setContent {
             DinleTheme {
                 val navigator = rememberNavigator()
@@ -34,10 +60,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** §3.3: POST_NOTIFICATIONS is requested at the first play, not at launch. */
+    private fun askForNotificationsOnce() {
+        if (askedForNotifications || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        askedForNotifications = true
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     /** §3.1: positions are flushed when the Activity stops, so a kill right after never loses one. */
     override fun onStop() {
         super.onStop()
         val container = (application as DinleApp).container
         container.appScope.launch { container.positionRepository.flush() }
+    }
+
+    override fun onDestroy() {
+        controllerFuture?.let(MediaController::releaseFuture)
+        controllerFuture = null
+        super.onDestroy()
     }
 }

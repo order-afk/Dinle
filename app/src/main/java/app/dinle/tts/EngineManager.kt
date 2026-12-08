@@ -5,10 +5,12 @@ import android.os.Process
 import app.dinle.core.tts.EngineKind
 import app.dinle.core.tts.EngineProfile
 import app.dinle.core.tts.PlaybackError
+import app.dinle.core.tts.SynthesisParams
 import app.dinle.core.tts.TtsEngine
 import app.dinle.data.InstalledModel
 import app.dinle.importer.ManifestResult
 import app.dinle.importer.ModelManifest
+import app.dinle.playback.EngineHost
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
@@ -29,7 +31,7 @@ class EngineManager(
     private val findModel: suspend (id: String) -> InstalledModel?,
     private val activityManager: ActivityManager,
     private val phonemizer: EspeakPhonemizer,
-) {
+) : EngineHost {
     private val dispatcher: CoroutineDispatcher = Executors.newSingleThreadExecutor { r -> Thread(r, THREAD_NAME) }
         .asCoroutineDispatcher()
 
@@ -42,7 +44,7 @@ class EngineManager(
      * Returns the resident engine if [profile] matches; otherwise closes it first, checks memory, then loads.
      * The result is for reading properties only: synthesis goes through [withEngine], on the tts-synth thread.
      */
-    suspend fun acquire(profile: EngineProfile): TtsEngine = mutex.withLock { withContext(dispatcher) { load(profile) } }
+    override suspend fun acquire(profile: EngineProfile): TtsEngine = mutex.withLock { withContext(dispatcher) { load(profile) } }
 
     private suspend fun load(profile: EngineProfile): TtsEngine {
         current?.let { if (it.profile == profile) return it }
@@ -75,6 +77,17 @@ class EngineManager(
         current = engine
         return engine
     }
+
+    /**
+     * Playback's synthesis call. Loading inside the same lock means a release in between (trim memory, service
+     * death) costs a reload rather than a NO_MODEL error, and a close still can never overlap the generate.
+     */
+    override suspend fun synthesize(
+        profile: EngineProfile,
+        text: String,
+        params: SynthesisParams,
+        isCancelled: () -> Boolean,
+    ): ShortArray? = mutex.withLock { withContext(dispatcher) { load(profile).synthesize(text, params, isCancelled) } }
 
     /** Runs [block] on the tts-synth thread with the resident engine. */
     suspend fun <T> withEngine(block: (TtsEngine) -> T): T = mutex.withLock {

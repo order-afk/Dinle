@@ -3,6 +3,7 @@ package app.dinle
 import android.app.ActivityManager
 import android.content.Context
 import androidx.room.Room
+import app.dinle.core.tts.PlaybackController
 import app.dinle.data.BookRepository
 import app.dinle.data.ChapterTextCache
 import app.dinle.data.ModelRepository
@@ -11,11 +12,14 @@ import app.dinle.data.SettingsRepository
 import app.dinle.data.db.DinleDatabase
 import app.dinle.importer.EpubImporter
 import app.dinle.importer.ModelImporter
+import app.dinle.playback.AudioTrackSink
+import app.dinle.playback.PlaybackEngine
 import app.dinle.tts.EngineManager
 import app.dinle.tts.EspeakPhonemizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import java.io.File
 
 /** Manual DI (PLAN A3): every app-wide singleton is created lazily here, and every edge is explicit. */
@@ -56,6 +60,24 @@ class AppContainer(context: Context) {
             activityManager = appContext.getSystemService(ActivityManager::class.java),
             // Outside models/, so it survives deleting the voice it was copied from.
             phonemizer = EspeakPhonemizer(File(appContext.filesDir, "espeak-ng-data")),
+        )
+    }
+
+    /**
+     * The one PlaybackController (§3.3), app-scoped so the UI and the MediaSession share it. Its actor runs on
+     * Main.immediate: commands from the UI and from media buttons are handled in order on one thread.
+     */
+    val playback: PlaybackController by lazy {
+        PlaybackEngine(
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            host = engineManager,
+            sink = AudioTrackSink(),
+            findBook = bookRepository::book,
+            chapterText = chapterTextCache::get,
+            settings = { settingsRepository.settings.first() },
+            installedModels = { modelRepository.observeModels().first() },
+            positions = positionRepository,
+            saveEngineChoice = { kind -> settingsRepository.update { it.copy(engine = kind) } },
         )
     }
 }

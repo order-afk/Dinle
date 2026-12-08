@@ -12,7 +12,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -21,8 +20,16 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import app.dinle.core.model.BlockKind
+
+/** Ranges inside one block, in block-local offsets: the audible segment, the paused one, and the tap anchor. */
+data class BlockMarks(val playing: IntRange? = null, val spoken: IntRange? = null, val selected: IntRange? = null) {
+    companion object {
+        val NONE: BlockMarks = BlockMarks()
+    }
+}
 
 /**
  * One block of chapter text. Its `Text` starts at the item's top edge (no vertical padding), so a
@@ -32,16 +39,22 @@ import app.dinle.core.model.BlockKind
 fun ReaderBlock(
     text: String,
     kind: BlockKind,
-    highlight: IntRange?,
+    marks: BlockMarks,
     baseStyle: TextStyle,
     onLayout: (TextLayoutResult) -> Unit,
     onTap: (localOffset: Int) -> Unit,
 ) {
-    val highlightColor: Color = MaterialTheme.colorScheme.primaryContainer
-    val annotated = remember(text, highlight, highlightColor) {
+    val colors = MaterialTheme.colorScheme
+    val playingStyle = SpanStyle(background = colors.primaryContainer)
+    // Paused: a dim underline, so the eye finds the spoken sentence without it shouting while reading (§3.1).
+    val spokenStyle = SpanStyle(textDecoration = TextDecoration.Underline, color = colors.onSurface.copy(alpha = 0.75f))
+    val selectedStyle = SpanStyle(background = colors.tertiaryContainer)
+    val annotated = remember(text, marks, colors) {
         buildAnnotatedString {
             append(text)
-            if (highlight != null) addStyle(SpanStyle(background = highlightColor), highlight.first, highlight.last + 1)
+            marks.spoken?.let { addStyle(spokenStyle, it.first, it.last + 1) }
+            marks.playing?.let { addStyle(playingStyle, it.first, it.last + 1) }
+            marks.selected?.let { addStyle(selectedStyle, it.first, it.last + 1) }
         }
     }
     val style = remember(kind, baseStyle) {
