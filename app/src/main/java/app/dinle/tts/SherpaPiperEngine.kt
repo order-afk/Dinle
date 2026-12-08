@@ -58,7 +58,7 @@ class SherpaPiperEngine(
             phonemeCodepoints = phonemes,
         )
         // Text is already phonemized; sherpa wants "" when phonemeCodepoints is set.
-        val audio = tts.generateWithConfigAndCallback("", config) { if (isCancelled()) 0 else 1 }
+        val audio = tts.generateWithConfigAndCallback("", config, SherpaProgressCallback(isCancelled))
         if (isCancelled()) return null
         return Pcm.toTrimmedPcm16(audio.samples, audio.sampleRate)
     }
