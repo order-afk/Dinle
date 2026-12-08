@@ -310,6 +310,7 @@ class PlaybackEngine(
     private suspend fun onSwitchEngine(target: EngineKind, save: Boolean = true) {
         val previous = kind
         if (!engaged()) {
+            if (save && target == EngineKind.QUALITY) userChoseQuality()
             kind = target
             profile = null
             publish { it.copy(engine = target) }
@@ -318,6 +319,8 @@ class PlaybackEngine(
         }
         if (target == previous) return
         val ref = _state.value.current ?: return
+        // Before the restart, so the new run's first evaluate() already reads FULL (5 steps).
+        if (save && target == EngineKind.QUALITY) userChoseQuality()
         restartAt(ref, PlaybackStatus.PREPARING) {
             val error = prepareEngine(target, reportFailure = false)
             when {
@@ -480,6 +483,16 @@ class PlaybackEngine(
             autoEcoCause = governor.cause() ?: ResourceGovernor.Cause.THERMAL
             autoEcoPending = true
         }
+    }
+
+    /**
+     * The user picked Quality by hand (save = true; Auto-Eco passes false): it starts clean at full quality instead of
+     * inheriting the episode that sent playback to Eco. The flush in restartAt means no lowered audio is left to hear.
+     */
+    private fun userChoseQuality() {
+        autoEcoPending = false
+        governor.onUserChoseQuality()
+        publish { it.copy(degraded = false) }
     }
 
     /** Decides at the ECO edge whether Auto-Eco applies: the setting is on and an Eco voice exists for the book. */

@@ -13,6 +13,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.launch
 
 /** Governor v2 (docs/specs/governor-quality-stable.md §4.1, G1–G38). */
 class ResourceGovernorTest {
@@ -88,15 +89,23 @@ class ResourceGovernorTest {
     }
 
     @Test
-    fun severeReducesOnlyAfterTheDwell() { // G6
+    fun severeAloneKeepsFullAndPacesByDefault() { // G6, after the listening tests: heat alone never lowers steps
         signals(Thermal.SEVERE)
-        now = ResourceGovernor.THERMAL_DWELL_MS - 1
+        repeat(60) {
+            now += 10_000
+            assertEquals(Level.FULL, level())
+        }
+        assertTrue(governor.pacingActive())
+        assertNull(governor.cause())
+    }
+
+    @Test
+    fun severeStillDegradesThroughTheRunwayWhenThrottlingMakesRAboveOne() { // G6b
+        signals(Thermal.SEVERE)
+        now += ResourceGovernor.THERMAL_DWELL_MS
         assertEquals(Level.FULL, level())
-        now = ResourceGovernor.THERMAL_DWELL_MS
-        assertEquals(Level.REDUCED, level())
-        assertEquals(Cause.THERMAL, governor.cause())
-        val p = ResourceGovernor.paramsFor(EngineKind.QUALITY, SynthesisParams(BookLanguage.EN), level())
-        assertEquals(4, p.numSteps)
+        startRunwayEpisode() // R 1.3: the producer really fell behind
+        assertEquals(Cause.RUNWAY, governor.cause())
     }
 
     @Test
@@ -112,27 +121,26 @@ class ResourceGovernorTest {
     }
 
     @Test
-    fun criticalGoesEcoAfterTheDwellAndTheSevereClockCarriesOver() { // G8
+    fun criticalGoesEcoAfterItsOwnDwell() { // G8: SEVERE before it changes nothing by default
         signals(Thermal.SEVERE)
         now = 20_000
         signals(Thermal.CRITICAL)
-        now = 29_999
-        assertEquals(Level.FULL, level())
         now = 30_000
-        assertEquals(Level.REDUCED, level())
+        assertEquals(Level.FULL, level())
         now = 49_999
-        assertEquals(Level.REDUCED, level())
+        assertEquals(Level.FULL, level())
         now = 50_000
         assertEquals(Level.ECO, level())
         assertEquals(Cause.THERMAL, governor.cause())
     }
 
     @Test
-    fun headroomAboveOneCountsAsSevere() { // G9
+    fun headroomAboveOneCountsAsSevere() { // G9: SEVERE acts in ADAPTIVE only
         headroom = 1.05f
         assertEquals(Level.FULL, level())
+        governor.setMode(GovernorMode.ADAPTIVE)
         now = 30_000
-        assertEquals(Level.REDUCED, level())
+        assertEquals(Level.ECO, level())
         assertEquals(Cause.THERMAL, governor.cause())
     }
 
@@ -515,5 +523,71 @@ class ResourceGovernorTest {
         } finally {
             java.util.Locale.setDefault(saved)
         }
+    }
+
+    // ---- Device fixes ----
+
+    @Test
+    fun savingBatteryTurnedOnWhileUnpluggedBelow20IsMinimalAtOnce() { // bug 2: the live toggle
+        signals(battery = 15, charging = false)
+        assertEquals(Level.FULL, level())
+        governor.setMode(GovernorMode.ADAPTIVE)
+        assertEquals("no evaluate() needed", Level.MINIMAL, governor.level.value)
+        assertEquals(Cause.POWER, governor.cause())
+    }
+
+    @Test
+    fun theCauseIsSetBeforeTheLevelIsPublished() = kotlinx.coroutines.runBlocking { // bug 2: "cause=null" log
+        val seen = mutableListOf<Pair<Level, Cause?>>()
+        // Unconfined runs the collector inside the assignment, like Main.immediate on the producer's thread.
+        val job = launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+            governor.level.collect { seen += it to governor.cause() }
+        }
+        signals(Thermal.CRITICAL)
+        now = ResourceGovernor.THERMAL_DWELL_MS
+        level()
+        governor.setMode(GovernorMode.ADAPTIVE)
+        signals(Thermal.CRITICAL, powerSave = true)
+        job.cancel()
+        assertEquals(listOf(Level.FULL to null, Level.ECO to Cause.THERMAL), seen)
+    }
+
+    @Test
+    fun theUsersQualityChoiceStartsCleanAtFull() { // bug 1
+        signals(Thermal.CRITICAL)
+        now = ResourceGovernor.THERMAL_DWELL_MS
+        assertEquals(Level.ECO, level())
+        signals() // cooled; recovery would take 3 × 120 s
+        governor.onUserChoseQuality()
+        assertEquals(Level.FULL, governor.level.value)
+        assertNull(governor.cause())
+        assertEquals(Level.FULL, level())
+    }
+
+    @Test
+    fun aStillCriticalPhoneNeedsANewDwellAfterTheUsersChoice() { // bug 1
+        signals(Thermal.CRITICAL)
+        now = ResourceGovernor.THERMAL_DWELL_MS
+        assertEquals(Level.ECO, level())
+        val chosenAt = now
+        governor.onUserChoseQuality()
+        now = chosenAt + ResourceGovernor.THERMAL_DWELL_MS - 1
+        assertEquals(Level.FULL, level())
+        now = chosenAt + ResourceGovernor.THERMAL_DWELL_MS
+        assertEquals(Level.ECO, level())
+    }
+
+    @Test
+    fun theUsersChoiceClearsTheRelapseBackOff() { // bug 1: "recovery=240s" stuck after a relapse
+        governor.setMode(GovernorMode.ADAPTIVE)
+        signals(powerSave = true)
+        signals()
+        while (level() != Level.FULL) now += 1_000
+        signals(powerSave = true) // a relapse: recovery doubles to 240 s
+        assertTrue(governor.describe(), governor.describe().contains("recovery=240s"))
+        signals()
+        governor.onUserChoseQuality()
+        assertEquals(Level.FULL, governor.level.value)
+        assertTrue(governor.describe(), governor.describe().contains("recovery=120s"))
     }
 }

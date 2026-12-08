@@ -7,6 +7,7 @@ import app.dinle.core.tts.EngineKind
 import app.dinle.core.tts.PlaybackError
 import app.dinle.core.tts.PlaybackStatus
 import app.dinle.core.tts.SleepTimer
+import app.dinle.data.GovernorMode
 import app.dinle.data.Settings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -554,15 +555,16 @@ class PlaybackEngineTest {
     private fun steps(text: String): Int = host.synthesized.first { it.first == text }.second.numSteps
 
     @Test
-    fun severeLowersStepsAfterTheDwellWithoutAReload() = runTest { // E1
+    fun adaptiveModerateLowersStepsAfterTheDwellWithoutAReload() = runTest { // E1
         host.audioMs = 25_000 // three segments reach the 60 s high watermark
         val engine = engine(12)
+        governor!!.setMode(GovernorMode.ADAPTIVE)
         engine.play(FakeBook.id, SegmentRef(0, 0))
         runCurrent()
         assertEquals(3, host.synthesized.size)
         val acquired = host.acquired.size
 
-        thermal(ResourceGovernor.Thermal.SEVERE)
+        thermal(ResourceGovernor.Thermal.MODERATE)
         passTheDwell()
         assertEquals(ResourceGovernor.Level.REDUCED, governor!!.level.value)
         hearBurst()
@@ -579,9 +581,10 @@ class PlaybackEngineTest {
     fun degradedFlipsWhenTheLoweredAudioIsHeard() = runTest { // E2
         host.audioMs = 25_000
         val engine = engine(12)
+        governor!!.setMode(GovernorMode.ADAPTIVE)
         engine.play(FakeBook.id, SegmentRef(0, 0))
         runCurrent()
-        thermal(ResourceGovernor.Thermal.SEVERE)
+        thermal(ResourceGovernor.Thermal.MODERATE)
         passTheDwell()
         repeat(3) {
             sink.hearNext()
@@ -603,7 +606,8 @@ class PlaybackEngineTest {
     fun aRestoreWaitsForABlockStart() = runTest { // E3
         host.audioMs = 25_000
         val engine = engine(12)
-        thermal(ResourceGovernor.Thermal.SEVERE)
+        governor!!.setMode(GovernorMode.ADAPTIVE)
+        thermal(ResourceGovernor.Thermal.MODERATE)
         advanceTimeBy(ResourceGovernor.THERMAL_DWELL_MS)
         engine.play(FakeBook.id, SegmentRef(0, 0))
         runCurrent()
@@ -800,5 +804,79 @@ class PlaybackEngineTest {
         runCurrent()
         assertEquals(starts, host.synthStartedAt.size)
         assertEquals(PlaybackStatus.IDLE, engine.status)
+    }
+
+    // ---- Device fixes ----
+
+    @Test
+    fun severeAloneKeepsFiveStepsAndPacesByDefault() = runTest { // listening-test change
+        host.audioMs = 25_000
+        val engine = engine(12)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        thermal(ResourceGovernor.Thermal.SEVERE)
+        passTheDwell()
+        advanceTimeBy(10 * 60_000)
+        governor!!.evaluate()
+        hearBurst()
+        assertEquals(6, host.synthesized.size)
+        assertTrue(host.synthesized.all { it.second.numSteps == 5 })
+        assertFalse(engine.state.value.degraded)
+        assertTrue(governor!!.pacingActive())
+    }
+
+    @Test
+    fun manualQualityAfterAutoEcoStartsCleanAtFiveSteps() = runTest { // bug 1
+        val engine = engine(12)
+        val events = mutableListOf<PlaybackEvent>()
+        backgroundScope.launch { engine.events.collect { events += it } }
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        sink.hearNext()
+        runCurrent()
+        thermal(ResourceGovernor.Thermal.CRITICAL)
+        passTheDwell()
+        sink.hearNext() // Auto-Eco at segment 1
+        runCurrent()
+        assertEquals(EngineKind.ECO, engine.state.value.engine)
+        thermal(ResourceGovernor.Thermal.NONE)
+        val acquiredBefore = host.acquired.size
+        host.synthesized.clear()
+
+        engine.switchEngine(EngineKind.QUALITY)
+        runCurrent()
+
+        assertEquals(EngineKind.QUALITY, engine.state.value.engine)
+        assertEquals(ResourceGovernor.Level.FULL, governor!!.level.value)
+        assertFalse(engine.state.value.degraded)
+        assertTrue(host.synthesized.isNotEmpty())
+        assertTrue("5 steps from the first sentence", host.synthesized.all { it.second.numSteps == 5 })
+        assertTrue(host.acquired.drop(acquiredBefore).all { it.kind == EngineKind.QUALITY && it.numThreads == 2 })
+        repeat(3) { sink.hearNext(); runCurrent() }
+        assertFalse(engine.state.value.degraded)
+        assertEquals(EngineKind.QUALITY, engine.state.value.engine)
+        assertEquals(EngineKind.QUALITY, savedEngines.last())
+        assertEquals(1, events.size) // no second Auto-Eco
+    }
+
+    @Test
+    fun savingBatteryTurnedOnWhilePlayingUnpluggedBelow20Applies() = runTest { // bug 2
+        host.audioMs = 25_000
+        val engine = engine(12)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        governor!!.onSignals(ResourceGovernor.Signals(batteryPercent = 15, charging = false))
+        runCurrent()
+        assertEquals(ResourceGovernor.Level.FULL, governor!!.level.value) // default mode: nothing
+
+        governor!!.setMode(GovernorMode.ADAPTIVE) // what AppContainer's Settings collector calls
+        runCurrent()
+        assertEquals(ResourceGovernor.Level.MINIMAL, governor!!.level.value)
+        assertEquals(ResourceGovernor.Cause.POWER, governor!!.cause())
+        hearBurst()
+        assertTrue(host.synthesized.drop(3).all { it.second.numSteps == ResourceGovernor.MINIMAL_STEPS })
+        sink.hearNext()
+        runCurrent()
+        assertTrue(engine.state.value.degraded)
     }
 }
