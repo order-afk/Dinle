@@ -1,2 +1,10 @@
 # Room, DataStore, Compose and coroutines ship their own consumer rules.
-# Engine (sherpa-onnx JNI) keep rules are added in Phase 3 with the dependency.
+
+# sherpa-onnx and piper-phonemize: JNI looks classes, fields and methods up by name (PLAN §3.4 › R8).
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keep class com.github.csukuangfj.piper.phonemize.** { *; }
+# The JNI layer calls back into the Kotlin generation callback (kotlin.jvm.functions.Function1.invoke).
+-keep class kotlin.jvm.functions.Function1 { *; }
+
+# commons-compress: optional zstd codec we never use (we read only .tar.bz2 and .zip).
+-dontwarn com.github.luben.zstd.**

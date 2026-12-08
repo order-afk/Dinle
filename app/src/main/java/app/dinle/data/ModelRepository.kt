@@ -23,9 +23,15 @@ data class InstalledModel(
     val installedAt: Long,
 )
 
-/** List + delete only; importing models is Phase 3. */
+/** Room rows for installed models; the files themselves are owned by ModelImporter. */
 class ModelRepository(private val dao: ModelDao) {
     fun observeModels(): Flow<List<InstalledModel>> = dao.observeAll().map { rows -> rows.mapNotNull { it.toModel() } }
+
+    suspend fun get(id: String): InstalledModel? = dao.get(id)?.toModel()
+
+    suspend fun add(model: InstalledModel) {
+        dao.upsert(model.toEntity())
+    }
 
     suspend fun delete(model: InstalledModel) {
         dao.delete(model.id)
@@ -48,3 +54,16 @@ private fun InstalledModelEntity.toModel(): InstalledModel? {
         installedAt = installedAt,
     )
 }
+
+private fun InstalledModel.toEntity(): InstalledModelEntity = InstalledModelEntity(
+    id = id,
+    kind = kind.name,
+    displayName = displayName,
+    dirPath = dirPath,
+    languagesCsv = languages.sortedBy { it.ordinal }.joinToString(",") { it.tag },
+    sizeBytes = sizeBytes,
+    sampleRate = sampleRate,
+    voiceCount = voiceCount,
+    licenseName = licenseName,
+    installedAt = installedAt,
+)

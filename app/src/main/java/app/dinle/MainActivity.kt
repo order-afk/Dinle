@@ -4,8 +4,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import app.dinle.ui.PlaceholderScreen
 import app.dinle.ui.library.LibraryScreen
+import app.dinle.ui.models.ModelsScreen
 import app.dinle.ui.nav.NavHost
 import app.dinle.ui.nav.Route
 import app.dinle.ui.nav.rememberNavigator
@@ -27,8 +27,7 @@ class MainActivity : ComponentActivity() {
                         Route.Library -> LibraryScreen(container, navigator)
                         Route.Settings -> SettingsScreen(onBack = navigator::pop)
                         is Route.Reader -> ReaderScreen(container, route.bookId, onBack = navigator::pop)
-                        // Models arrive in Phase 3.
-                        Route.Models -> PlaceholderScreen("Models", onBack = navigator::pop)
+                        Route.Models -> ModelsScreen(container, onBack = navigator::pop)
                     }
                 }
             }

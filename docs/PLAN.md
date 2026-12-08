@@ -560,7 +560,7 @@ Then commit "phase 2: text pipeline + reader", print the checklist, and stop.
 **Non-goals:** MediaSession or a service; background playback; reader integration; the governor; hot-switching during playback; downloading inside the app (only a browser link).
 
 **Files:**
-- `app/build.gradle.kts`: add sherpa-onnx (try Maven Central `com.k2fsa.sherpa.onnx:sherpa-onnx-android`; if it doesn't resolve or lacks the Supertonic classes, vendor the GitHub release `sherpa-onnx-<ver>.aar` into `app/libs/`; version ≥ 2.0) and `org.apache.commons:commons-compress`.
+- `app/build.gradle.kts`: add sherpa-onnx (try Maven Central `com.k2fsa.sherpa.onnx:sherpa-onnx-android`; if it doesn't resolve or lacks the Supertonic classes, vendor the GitHub release `sherpa-onnx-<ver>.aar` into `app/libs/`; version ≥ 2.0) and `org.apache.commons:commons-compress`. **Phase 3 finding:** sherpa-onnx 2.0.0 removed espeak-ng (`dataDir` is ignored), so Piper text is phonemized by `com.github.csukuangfj.piper-phonemize:piper-phonemize:v1.6.1` (GPL-3.0, vendored AAR in `app/libs/`, its bundled espeak assets excluded) and passed to sherpa as `phonemeCodepoints`. espeak-ng is initialised once per process from `filesDir/espeak-ng-data`, copied from the first imported Piper package's `espeak-ng-data/`.
 - `proguard-rules.pro` (sherpa keep rule).
 - `importer/ModelManifest.kt`: detect the kind from the files present.
   - QUALITY = `duration_predictor*.onnx`, `text_encoder*.onnx`, `vector_estimator*.onnx`, `vocoder*.onnx`, `tts.json`, `unicode_indexer.bin`, `voice.bin` → languages {EN, TR}.
@@ -569,7 +569,7 @@ Then commit "phase 2: text pipeline + reader", print the checklist, and stop.
 - `importer/ModelImporter.kt`: SAF file (`.tar.bz2` / `.zip`) or SAF tree → staging → validate → atomic rename → Room (§3.4). Shows license text: OpenRAIL-M notice for QUALITY; `MODEL_CARD` contents for ECO, if present.
 - `tts/Pcm.kt` (float → PCM16 with clamping; trim silence with 20 ms padding).
 - `tts/SherpaSupertonicEngine.kt` (`lang` from `params.language.tag`, `sid=voiceId`, `speed`, `num_steps`, `seed=42`; cancellation via the generation callback).
-- `tts/SherpaPiperEngine.kt` (vits config: model, tokens, dataDir = espeak-ng-data; `sid`, `speed` = 1/length_scale semantics as sherpa defines them).
+- `tts/SherpaPiperEngine.kt` (vits config: model, tokens; text → piper-phonemize → `phonemeCodepoints`; `sid`, `speed` = 1/length_scale semantics as sherpa defines them).
 - `tts/EngineManager.kt` (single slot, `tts-synth` thread dispatcher, `suspend fun acquire(profile)`, `suspend fun <T> withEngine { }`, `suspend fun release()`, memory preflight).
 - `ui/models/ModelsViewModel.kt`, `ModelsScreen.kt` (installed list with size, kind, languages, delete; Import file / Import folder; a "Get models" button that opens the sherpa-onnx `tts-models` release page in the browser).
 - `ui/models/VoiceTestPanel.kt` (debug builds only: text field, EN/TR toggle, engine and voice pickers, Speak → plays the PCM through a throwaway `AudioTrack`; shows load ms, synth ms, RTF, `Debug.getNativeHeapAllocatedSize()`).

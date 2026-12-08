@@ -1,6 +1,8 @@
 package app.dinle
 
 import android.app.Application
+import android.content.ComponentCallbacks2
+import kotlinx.coroutines.launch
 
 class DinleApp : Application() {
     lateinit var container: AppContainer
@@ -9,5 +11,16 @@ class DinleApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // PLAN §3.4: a crash mid-import must not leave half-copied models behind.
+        container.appScope.launch { container.modelImporter.cleanStaging() }
+    }
+
+    /** PLAN §3.4 release trigger. Nothing plays yet (Phase 4 adds the "not playing" check), so always release. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        @Suppress("DEPRECATION") // still delivered to apps targeting 36 under real memory pressure
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+            container.appScope.launch { container.engineManager.release() }
+        }
     }
 }
