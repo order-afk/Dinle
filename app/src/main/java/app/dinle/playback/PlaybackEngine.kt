@@ -36,8 +36,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** One-off notices for the UI that are not part of [PlaybackState]. */
 sealed interface PlaybackEvent {
-    /** §3.5 HOT: the governor moved playback to Eco; it never switches back on its own. */
-    data object AutoEco : PlaybackEvent
+    /** §3.5 ECO level: the governor moved playback to Eco for [cause]; it never switches back on its own. */
+    data class AutoEco(val cause: ResourceGovernor.Cause) : PlaybackEvent
 }
 
 /**
@@ -48,7 +48,7 @@ sealed interface PlaybackEvent {
  * Every Play-from, Skip, SetSpeed and SwitchEngine goes through [restartAt]: epoch++ → cancel and join the
  * producer → flush the sink → (optionally reload the engine) → start the producer at the segment.
  *
- * Phase 5 adds the [governor] (quality steps between segments, Auto-Eco at a sentence boundary), the [PlayedRing]
+ * Phase 5 adds the [governor] (flow steps between segments, Auto-Eco at a sentence boundary), the [PlayedRing]
  * (◀ and replay-on-resume from memory), the sleep timer, and releasing the engine after [idleReleaseMs] paused.
  */
 class PlaybackEngine(
@@ -113,6 +113,7 @@ class PlaybackEngine(
     private var profile: EngineProfile? = null
     private var params: SynthesisParams? = null
     private var sampleRate = 0
+    private var pauseScale = 1f
     private var speed: Float? = null
     private var pausedAt = 0L
     private var idleJob: Job? = null
@@ -122,10 +123,18 @@ class PlaybackEngine(
     private var sleepStop = false
     private var autoEcoPending = false
 
-    /** One Auto-Eco per HOT episode, so a manual switch back to Quality while still hot is respected. */
+    /** One Auto-Eco per episode, so a manual switch back to Quality while the level is still ECO is respected. */
     private var autoEcoSpent = false
+    private var autoEcoCause = ResourceGovernor.Cause.THERMAL
+    private var lastLevel = ResourceGovernor.Level.FULL
 
-    /** Real-time factor of recent synthesis; read by Phase 5's governor. */
+    /**
+     * Pending `degraded` changes, each from the segment where the producer applied it. They are published when that
+     * segment becomes audible, so the "Quality ↓" chip follows the ear, like the highlight (not synthesis time).
+     */
+    private val degradedMarks = ArrayDeque<Pair<SegmentRef, Boolean>>()
+
+    /** Real-time factor of recent synthesis (smoothed); diagnostics only, the governor uses RunwayMonitor. */
     val meanRtf: Double get() = pipeline.meanRtf
 
     init {
@@ -361,20 +370,29 @@ class PlaybackEngine(
             return onSleepExpired()
         }
         ring.heard(msg.ref)
+        var degraded: Boolean? = null
+        while (degradedMarks.isNotEmpty() && degradedMarks.first().first.isAtOrBefore(msg.ref)) {
+            degraded = degradedMarks.removeFirst().second
+        }
+        if (degraded != null) Log.i(GOVERNOR_TAG, "audible degraded=$degraded at ${msg.ref.tag()}")
         publish {
             it.copy(
                 current = msg.ref,
                 status = if (playWhenReady) PlaybackStatus.PLAYING else it.status,
                 bufferedMs = sink.bufferedMs,
+                degraded = degraded ?: it.degraded,
             )
         }
         positions.save(ReadingPosition(bookId, msg.ref.chapterIndex, msg.charStart, PositionSource.TTS, clock()))
         if (autoEcoPending && playWhenReady) {
-            // §3.5 HOT: switch where this sentence starts; the restart repeats at most one 40 ms poll of it.
+            // §3.5 ECO: switch where this sentence starts; the restart repeats at most one 40 ms poll of it.
             autoEcoPending = false
             autoEcoSpent = true
             onSwitchEngine(EngineKind.ECO, save = false)
-            if (kind == EngineKind.ECO) _events.tryEmit(PlaybackEvent.AutoEco)
+            if (kind == EngineKind.ECO) {
+                Log.i(GOVERNOR_TAG, "auto-eco cause=$autoEcoCause at ${msg.ref.tag()}")
+                _events.tryEmit(PlaybackEvent.AutoEco(autoEcoCause))
+            }
         }
     }
 
@@ -400,11 +418,15 @@ class PlaybackEngine(
                 fail(event.error)
             }
             is ProducerEvent.Applied -> {
-                // One line per change, so `adb logcat -s PlaybackEngine` shows why Quality was lowered on a device.
-                Log.i(TAG, "governor applied ${event.level}: ${governor.describe()}")
-                val degraded = kind?.let { ResourceGovernor.isDegraded(it, event.level) } ?: false
-                publish { it.copy(degraded = degraded) }
+                val k = kind
+                val degraded = k?.let { ResourceGovernor.isDegraded(it, event.level) } ?: false
+                val steps = params?.let { p -> k?.let { ResourceGovernor.paramsFor(it, p, event.level).numSteps } }
+                Log.i(GOVERNOR_TAG, "applied ${event.level} steps=$steps from=${event.from.tag()}")
+                // Published when event.from is heard (onAudible), not now: synthesis runs up to 60 s ahead.
+                val last = degradedMarks.lastOrNull()?.second ?: _state.value.degraded
+                if (degraded != last) degradedMarks.addLast(event.from to degraded)
             }
+            is ProducerEvent.Pacing -> Log.i(GOVERNOR_TAG, "pace ${if (event.active) "on" else "off"} ${event.detail}")
             is ProducerEvent.SleepLimit -> {
                 sleepStop = true
                 if (_state.value.status == PlaybackStatus.BUFFERING && sink.bufferedMs == 0L) sleep.chapterEnded()
@@ -443,17 +465,24 @@ class PlaybackEngine(
         host.release()
     }
 
-    /** HOT arms Auto-Eco for the next sentence start; without it (or without an Eco voice) LIGHT settings stay on. */
+    /** ECO arms Auto-Eco for the next sentence start; without it (or without an Eco voice) Quality stays at 3 steps. */
     private suspend fun onGovernor(level: ResourceGovernor.Level) {
-        if (level != ResourceGovernor.Level.HOT) {
+        if (level != lastLevel) {
+            Log.i(GOVERNOR_TAG, "level $lastLevel->$level cause=${governor.cause()} ${governor.describe()}")
+            lastLevel = level
+        }
+        if (level != ResourceGovernor.Level.ECO) {
             autoEcoSpent = false
             autoEcoPending = false
             return
         }
-        if (kind == EngineKind.QUALITY && !autoEcoSpent && autoEcoAllowed()) autoEcoPending = true
+        if (kind == EngineKind.QUALITY && !autoEcoSpent && autoEcoAllowed()) {
+            autoEcoCause = governor.cause() ?: ResourceGovernor.Cause.THERMAL
+            autoEcoPending = true
+        }
     }
 
-    /** Decides at the HOT edge whether Auto-Eco applies: the setting is on and an Eco voice exists for the book. */
+    /** Decides at the ECO edge whether Auto-Eco applies: the setting is on and an Eco voice exists for the book. */
     private suspend fun autoEcoAllowed(): Boolean {
         val book = source?.book ?: return false
         val s = settings()
@@ -481,6 +510,7 @@ class PlaybackEngine(
      */
     private suspend fun restartAt(ref: SegmentRef, status: PlaybackStatus, prepare: (suspend () -> Boolean)? = null) {
         val runEpoch = epoch.incrementAndGet()
+        degradedMarks.clear() // the new run reports its own level from its first segment
         publish { it.copy(status = if (playWhenReady) status else PlaybackStatus.PAUSED, current = ref, error = null) }
         producer?.cancelAndJoin()
         producer = null
@@ -497,6 +527,7 @@ class PlaybackEngine(
             profile = profile ?: return fail(PlaybackError.NO_MODEL),
             params = params ?: return fail(PlaybackError.NO_MODEL),
             sampleRate = sampleRate,
+            pauseScale = pauseScale,
         )
         producer = pipeline.start(scope, run, isCurrent = { it == epoch.get() }) { inbox.trySend(Msg.Producer(it)) }
         if (playWhenReady) sink.play()
@@ -520,6 +551,7 @@ class PlaybackEngine(
             sampleRate = engine.sampleRate
             sink.reconfigure(engine.sampleRate)
             sink.setPauseScale(s.pauseScale)
+            pauseScale = s.pauseScale
             publish { it.copy(engine = target) }
             null
         }
@@ -530,6 +562,7 @@ class PlaybackEngine(
     /** Ends the current run: no producer, nothing queued. */
     private suspend fun halt() {
         val e = epoch.incrementAndGet()
+        degradedMarks.clear()
         producer?.cancelAndJoin()
         producer = null
         sink.pauseAndFlush(e)
@@ -558,6 +591,11 @@ class PlaybackEngine(
 
     companion object {
         private const val TAG = "PlaybackEngine"
+
+        /** Governor v2 §2.6 markers: `adb logcat -s DinleGovernor:I`. */
+        private const val GOVERNOR_TAG = "DinleGovernor"
+
+        private fun SegmentRef.tag(): String = "c${chapterIndex}s$segmentIndex"
 
         /** §3.4: release the native model after this long paused. */
         const val IDLE_RELEASE_MS: Long = 5 * 60_000

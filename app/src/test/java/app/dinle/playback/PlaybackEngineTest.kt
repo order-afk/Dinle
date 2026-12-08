@@ -34,6 +34,7 @@ class PlaybackEngineTest {
     private fun TestScope.engine(vararg segmentCounts: Int): PlaybackEngine {
         val (book, chapters) = FakeBook.book(*segmentCounts)
         val clock = { testScheduler.currentTime }
+        host.clock = clock
         return PlaybackEngine(
             scope = backgroundScope,
             host = host,
@@ -339,47 +340,6 @@ class PlaybackEngineTest {
 
     // ---- Phase 5 ----
 
-    @Test
-    fun governorLightDegradesQualityFromTheNextSegment() = runTest {
-        val engine = engine(6)
-        engine.play(FakeBook.id, SegmentRef(0, 0))
-        runCurrent()
-        sink.hearNext()
-        runCurrent()
-        assertFalse(engine.state.value.degraded)
-        host.synthesized.clear()
-
-        governor!!.onSignals(ResourceGovernor.Signals(thermal = ResourceGovernor.Thermal.MODERATE))
-        engine.skip(+1) // the producer reads the level at its next segment boundary
-        runCurrent()
-
-        assertTrue(engine.state.value.degraded)
-        assertEquals(ResourceGovernor.LIGHT_STEPS, host.synthesized.first().second.numSteps)
-        assertEquals(1, host.lastProfile!!.numThreads) // the one reload §3.5 allows
-        assertEquals("loaded before its first timed synthesis", 1, host.acquired.last().numThreads)
-    }
-
-    @Test
-    fun aGovernorReloadIsNotTimedAsSynthesis() = runTest {
-        host.audioMs = 4_000 // long enough to count towards the rolling RTF
-        host.loadMs = 10_000 // a slow numThreads reload
-        val engine = engine(6) // segments 1..5 after the skip: all of them stay in the RTF window
-        engine.play(FakeBook.id, SegmentRef(0, 0))
-        advanceTimeBy(host.loadMs + 1) // the first load
-        runCurrent()
-        sink.hearNext()
-        runCurrent()
-        governor!!.onSignals(ResourceGovernor.Signals(thermal = ResourceGovernor.Thermal.MODERATE))
-        engine.skip(+1)
-        advanceTimeBy(host.loadMs + 1)
-        runCurrent()
-
-        assertTrue(engine.state.value.degraded)
-        assertTrue("segments synthesized after the reload", host.synthesized.size >= ResourceGovernor.MIN_RTF_SAMPLES)
-        // Synthesis itself takes no virtual time: had the 10 s reload been timed, the RTF would read ≥ 0.8.
-        assertEquals(0.0, governor!!.rollingRtf()!!, 1e-9)
-    }
-
     // ---- Voice (speaker) selection ----
 
     @Test
@@ -430,50 +390,6 @@ class PlaybackEngineTest {
         engine.voiceChanged()
         runCurrent()
         assertEquals(flushes, sink.flushes)
-    }
-
-    @Test
-    fun hotSwitchesToEcoAtTheNextSentenceStartAndNeverBack() = runTest {
-        val engine = engine(8)
-        val events = mutableListOf<PlaybackEvent>()
-        backgroundScope.launch { engine.events.collect { events += it } }
-        engine.play(FakeBook.id, SegmentRef(0, 0))
-        runCurrent()
-        sink.hearNext()
-        runCurrent()
-
-        governor!!.onSignals(ResourceGovernor.Signals(thermal = ResourceGovernor.Thermal.SEVERE))
-        runCurrent()
-        assertEquals(EngineKind.QUALITY, engine.state.value.engine) // never mid-sentence
-
-        sink.hearNext() // segment 1 starts: the boundary
-        runCurrent()
-        assertEquals(EngineKind.ECO, engine.state.value.engine)
-        assertEquals(SegmentRef(0, 1), sink.queue.first().ref)
-        assertEquals(listOf<PlaybackEvent>(PlaybackEvent.AutoEco), events)
-        assertTrue("an automatic switch is not the user's saved choice", savedEngines.isEmpty())
-
-        governor!!.onSignals(ResourceGovernor.Signals()) // cooled down
-        advanceTimeBy(10 * ResourceGovernor.RECOVERY_MS)
-        repeat(3) { sink.hearNext(); runCurrent() }
-        assertEquals(EngineKind.ECO, engine.state.value.engine)
-    }
-
-    @Test
-    fun hotWithoutAutoEcoStaysOnLightQuality() = runTest {
-        settings = settings.copy(autoEco = false)
-        val engine = engine(6)
-        engine.play(FakeBook.id, SegmentRef(0, 0))
-        runCurrent()
-        sink.hearNext()
-        governor!!.onSignals(ResourceGovernor.Signals(thermal = ResourceGovernor.Thermal.SEVERE))
-        runCurrent()
-        sink.hearNext()
-        runCurrent()
-        assertEquals(EngineKind.QUALITY, engine.state.value.engine)
-        engine.skip(+1)
-        runCurrent()
-        assertTrue(engine.state.value.degraded)
     }
 
     @Test
@@ -612,5 +528,277 @@ class PlaybackEngineTest {
         assertTrue(sink.volumes.any { it in 0.01f..0.99f })
         assertEquals(1f, sink.volumes.last()) // restored for the next play, after the pause
         assertNull(engine.state.value.sleepAtMillis)
+    }
+
+    // ---- Governor v2 (docs/specs/governor-quality-stable.md §4.1, E1–E9) ----
+
+    private fun TestScope.thermal(t: ResourceGovernor.Thermal) {
+        governor!!.onSignals(ResourceGovernor.Signals(thermal = t))
+        runCurrent()
+    }
+
+    /** Past the thermal dwell; the producer's idle poll evaluates too, the explicit call covers a finished run. */
+    private fun TestScope.passTheDwell() {
+        advanceTimeBy(ResourceGovernor.THERMAL_DWELL_MS + SynthesisPipeline.WATERMARK_POLL_MS)
+        governor!!.evaluate()
+        runCurrent()
+    }
+
+    /** Hears the three 25 s segments of one burst: the buffer falls below low water and the next burst runs. */
+    private fun TestScope.hearBurst() {
+        repeat(3) { sink.hearNext(); runCurrent() }
+        advanceTimeBy(SynthesisPipeline.WATERMARK_POLL_MS + 1)
+        runCurrent()
+    }
+
+    private fun steps(text: String): Int = host.synthesized.first { it.first == text }.second.numSteps
+
+    @Test
+    fun severeLowersStepsAfterTheDwellWithoutAReload() = runTest { // E1
+        host.audioMs = 25_000 // three segments reach the 60 s high watermark
+        val engine = engine(12)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        assertEquals(3, host.synthesized.size)
+        val acquired = host.acquired.size
+
+        thermal(ResourceGovernor.Thermal.SEVERE)
+        passTheDwell()
+        assertEquals(ResourceGovernor.Level.REDUCED, governor!!.level.value)
+        hearBurst()
+
+        assertEquals(6, host.synthesized.size)
+        assertTrue(host.synthesized.take(3).all { it.second.numSteps == 5 })
+        assertTrue(host.synthesized.drop(3).all { it.second.numSteps == ResourceGovernor.REDUCED_STEPS })
+        assertEquals("no engine (re)load for a governor step", acquired, host.acquired.size)
+        assertEquals(2, host.lastProfile!!.numThreads)
+        assertTrue(host.acquired.all { it.numThreads == 2 })
+    }
+
+    @Test
+    fun degradedFlipsWhenTheLoweredAudioIsHeard() = runTest { // E2
+        host.audioMs = 25_000
+        val engine = engine(12)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        thermal(ResourceGovernor.Thermal.SEVERE)
+        passTheDwell()
+        repeat(3) {
+            sink.hearNext()
+            runCurrent()
+            assertFalse("5-step audio is still playing", engine.state.value.degraded)
+        }
+        advanceTimeBy(SynthesisPipeline.WATERMARK_POLL_MS + 1)
+        runCurrent()
+        val lowered = host.synthesized.first { it.second.numSteps == ResourceGovernor.REDUCED_STEPS }.first
+        assertFalse("synthesized, not yet heard", engine.state.value.degraded)
+
+        val heard = sink.hearNext()
+        runCurrent()
+        assertEquals(lowered, "c${heard.ref.chapterIndex}s${heard.ref.segmentIndex}.")
+        assertTrue(engine.state.value.degraded)
+    }
+
+    @Test
+    fun aRestoreWaitsForABlockStart() = runTest { // E3
+        host.audioMs = 25_000
+        val engine = engine(12)
+        thermal(ResourceGovernor.Thermal.SEVERE)
+        advanceTimeBy(ResourceGovernor.THERMAL_DWELL_MS)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        assertTrue(host.synthesized.all { it.second.numSteps == ResourceGovernor.REDUCED_STEPS }) // segments 0–2
+        val acquired = host.acquired.size
+
+        thermal(ResourceGovernor.Thermal.NONE)
+        advanceTimeBy(ResourceGovernor.RECOVERY_MS)
+        governor!!.evaluate()
+        assertEquals(ResourceGovernor.Level.FULL, governor!!.level.value) // due before segment 3
+        hearBurst()
+
+        // FakeBook blocks are two segments: 3 ends block 1, so 4 is the first block start after the restore.
+        assertEquals(ResourceGovernor.REDUCED_STEPS, steps("c0s3."))
+        assertEquals(5, steps("c0s4."))
+        assertEquals(5, steps("c0s5."))
+        assertEquals(acquired, host.acquired.size)
+    }
+
+    @Test
+    fun criticalSwitchesToEcoAtTheNextSentenceStartAndNeverBack() = runTest { // E4
+        val engine = engine(8)
+        val events = mutableListOf<PlaybackEvent>()
+        backgroundScope.launch { engine.events.collect { events += it } }
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        sink.hearNext()
+        runCurrent()
+
+        thermal(ResourceGovernor.Thermal.CRITICAL)
+        passTheDwell()
+        assertEquals(ResourceGovernor.Level.ECO, governor!!.level.value)
+        assertEquals(EngineKind.QUALITY, engine.state.value.engine) // never mid-sentence
+
+        sink.hearNext() // segment 1 starts: the boundary
+        runCurrent()
+        assertEquals(EngineKind.ECO, engine.state.value.engine)
+        assertEquals(SegmentRef(0, 1), sink.queue.first().ref)
+        assertEquals(listOf<PlaybackEvent>(PlaybackEvent.AutoEco(ResourceGovernor.Cause.THERMAL)), events)
+        assertTrue("an automatic switch is not the user's saved choice", savedEngines.isEmpty())
+
+        thermal(ResourceGovernor.Thermal.NONE) // cooled down
+        repeat(10) {
+            advanceTimeBy(ResourceGovernor.RECOVERY_MS)
+            governor!!.evaluate()
+        }
+        assertEquals(ResourceGovernor.Level.FULL, governor!!.level.value)
+        repeat(3) { sink.hearNext(); runCurrent() }
+        assertEquals(EngineKind.ECO, engine.state.value.engine)
+    }
+
+    @Test
+    fun criticalWithoutAutoEcoStaysOnThreeStepQuality() = runTest { // E5
+        settings = settings.copy(autoEco = false)
+        host.audioMs = 25_000
+        val engine = engine(12)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        val acquired = host.acquired.size
+        thermal(ResourceGovernor.Thermal.CRITICAL)
+        passTheDwell()
+        assertEquals(ResourceGovernor.Level.ECO, governor!!.level.value)
+        hearBurst()
+
+        assertEquals(EngineKind.QUALITY, engine.state.value.engine)
+        assertTrue(host.synthesized.drop(3).all { it.second.numSteps == ResourceGovernor.MINIMAL_STEPS })
+        assertEquals(acquired, host.acquired.size)
+        sink.hearNext()
+        runCurrent()
+        assertTrue(engine.state.value.degraded)
+    }
+
+    @Test
+    fun aStarvedProducerEscalatesToEcoWithTheRunwayCause() = runTest { // E6
+        host.synthMs = 6_000 // six times slower than real time
+        host.audioMs = 1_000
+        val engine = engine(40)
+        val events = mutableListOf<PlaybackEvent>()
+        backgroundScope.launch { engine.events.collect { events += it } }
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        advanceTimeBy(10 * host.synthMs + 1)
+        runCurrent()
+
+        assertEquals(ResourceGovernor.Level.ECO, governor!!.level.value)
+        assertEquals(ResourceGovernor.Cause.RUNWAY, governor!!.cause())
+        val quality = host.synthesized.map { it.second.numSteps }
+        // Primed after 20 s of synthesis (4 segments), then three samples at each notch.
+        assertEquals(listOf(5, 5, 5, 5, 4, 4, 4, 3, 3, 3), quality.take(10))
+        assertTrue("no QUALITY reload on the way down", host.acquired.all { it.kind == EngineKind.QUALITY && it.numThreads == 2 })
+
+        sink.hearNext() // Auto-Eco at the next audible sentence start
+        advanceTimeBy(host.synthMs + 1) // the restart joins the producer, which is inside a 6 s "native" call
+        runCurrent()
+        assertEquals(EngineKind.ECO, engine.state.value.engine)
+        assertEquals(listOf<PlaybackEvent>(PlaybackEvent.AutoEco(ResourceGovernor.Cause.RUNWAY)), events)
+    }
+
+    private fun startGaps(): List<Long> = host.synthStartedAt.zipWithNext { a, b -> b - a }
+
+    @Test
+    fun pacingRestsOnlyWithAmpleRunway() = runTest { // E7
+        host.synthMs = 1_000
+        host.audioMs = 4_000
+        val engine = engine(40)
+        thermal(ResourceGovernor.Thermal.LIGHT)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        // Buffered after segment k is 4 (k + 1) s: below 30 s through segment 6, then a rest as long as the
+        // synthesis until segment 14 reaches the 60 s high watermark, where the producer idles.
+        assertEquals(15, host.synthStartedAt.size)
+        assertEquals(List(7) { 1_000L } + List(7) { 2_000L }, startGaps())
+    }
+
+    @Test
+    fun aCoolPhoneIsNeverPaced() = runTest { // E7, cool
+        host.synthMs = 1_000
+        host.audioMs = 4_000
+        val engine = engine(40)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(15, host.synthStartedAt.size)
+        assertTrue(startGaps().all { it == 1_000L })
+    }
+
+    @Test
+    fun aSkipDuringAPacingRestRestartsAtOnce() = runTest { // E8
+        host.synthMs = 1_000
+        host.audioMs = 4_000
+        val engine = engine(40)
+        thermal(ResourceGovernor.Thermal.LIGHT)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        advanceTimeBy(8_500) // segment 7 ended at 8 000 with 32 s buffered: resting until 9 000
+        runCurrent()
+        val startsBefore = host.synthStartedAt.size
+        val skippedAt = testScheduler.currentTime
+
+        engine.skip(+1)
+        runCurrent()
+        assertEquals(startsBefore + 1, host.synthStartedAt.size) // segments 1–7 come from the ring
+        assertEquals(skippedAt, host.synthStartedAt.last())
+    }
+
+    @Test
+    fun ecoIsNeverPaced() = runTest { // E9
+        settings = Settings(engine = EngineKind.ECO)
+        host.synthMs = 1_000
+        host.audioMs = 4_000
+        val engine = engine(40)
+        thermal(ResourceGovernor.Thermal.LIGHT)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertTrue(host.synthStartedAt.size >= 5) // ECO high watermark 20 s
+        assertTrue(startGaps().all { it == 1_000L })
+    }
+
+    @Test
+    fun pauseThenIdleReleaseCancelsAPacingRest() = runTest {
+        host.synthMs = 1_000
+        host.audioMs = 4_000
+        val engine = engine(40)
+        thermal(ResourceGovernor.Thermal.LIGHT)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        advanceTimeBy(8_500) // resting
+        runCurrent()
+        engine.pause()
+        runCurrent()
+        advanceTimeBy(PlaybackEngine.IDLE_RELEASE_MS + 1)
+        runCurrent()
+        assertEquals(1, host.releases) // the 5-minute idle unload still happens while pacing
+        val starts = host.synthStartedAt.size
+        advanceTimeBy(10 * 60_000)
+        runCurrent()
+        assertEquals("nothing runs after the halt", starts, host.synthStartedAt.size)
+        assertTrue(sink.queue.isEmpty())
+    }
+
+    @Test
+    fun stopCancelsAPacingRestAtOnce() = runTest {
+        host.synthMs = 1_000
+        host.audioMs = 4_000
+        val engine = engine(40)
+        thermal(ResourceGovernor.Thermal.LIGHT)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        advanceTimeBy(8_500) // resting
+        runCurrent()
+        engine.stop()
+        runCurrent()
+        val starts = host.synthStartedAt.size
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(starts, host.synthStartedAt.size)
+        assertEquals(PlaybackStatus.IDLE, engine.status)
     }
 }

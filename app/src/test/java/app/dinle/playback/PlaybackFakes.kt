@@ -54,6 +54,13 @@ class FakeHost : EngineHost {
 
     /** Virtual time a (re)load takes; like EngineManager, synthesize loads first if [profile] is not resident. */
     var loadMs = 0L
+
+    /** Virtual time each synthesis takes, like a blocking native call (coroutine cancellation does not stop it). */
+    var synthMs = 0L
+
+    /** When each synthesis call started, read from [clock] (the test scheduler's virtual time). */
+    val synthStartedAt = mutableListOf<Long>()
+    var clock: () -> Long = { 0L }
     private var resident: EngineProfile? = null
     private var calls = 0
 
@@ -77,6 +84,7 @@ class FakeHost : EngineHost {
     ): ShortArray? {
         lastProfile = profile
         load(profile)
+        synthStartedAt += clock()
         val call = calls++
         if (call >= blockFrom) {
             while (!gate.isCompleted) {
@@ -87,6 +95,10 @@ class FakeHost : EngineHost {
                 // Blocking native code does not see coroutine cancellation; only isCancelled stops it.
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { delay(10) }
             }
+        }
+        if (synthMs > 0) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { delay(synthMs) }
+            if (honorCancel && isCancelled()) return null
         }
         synthesized += text to params
         return FakeTtsEngine(profile) { audioMs }.synthesize(text, params, isCancelled)

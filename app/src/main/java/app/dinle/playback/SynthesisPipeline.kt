@@ -31,8 +31,11 @@ sealed interface ProducerEvent {
 
     data class Failed(override val epoch: Int, val error: PlaybackError, val cause: Throwable) : ProducerEvent
 
-    /** From the next segment on, the run synthesizes at governor [level] (§3.5); sent when it changes. */
-    data class Applied(override val epoch: Int, val level: ResourceGovernor.Level) : ProducerEvent
+    /** From segment [from] on, the run synthesizes at governor [level] (§3.5); sent when it changes. */
+    data class Applied(override val epoch: Int, val level: ResourceGovernor.Level, val from: SegmentRef) : ProducerEvent
+
+    /** Pacing (governor v2 §2.3) turned on or off; inaudible, so it is only logged. [detail] is the governor's state. */
+    data class Pacing(override val epoch: Int, val active: Boolean, val detail: String) : ProducerEvent
 
     /** An end-of-chapter sleep timer stopped the run before the next chapter. */
     data class SleepLimit(override val epoch: Int) : ProducerEvent
@@ -43,8 +46,15 @@ sealed interface ProducerEvent {
  * until the buffer falls below [Watermarks.lowMs]. Bursts let the CPU idle (and cool) between them.
  * Inference itself runs on the tts-synth thread inside [EngineHost.synthesize]; this loop only orchestrates.
  *
- * Phase 5: before each segment it reads the [governor] level (so quality changes only between sentences) and
- * looks in [ring] for PCM already made with the same settings; [stopsBefore] is the end-of-chapter sleep timer.
+ * Phase 5: before each segment it reads the [governor] level and looks in [ring] for PCM already made with the same
+ * settings; [stopsBefore] is the end-of-chapter sleep timer.
+ *
+ * Governor v2: a level only changes `numSteps` (per call), never the engine profile, so the engine is acquired once
+ * per run and never reloaded for quality. A worse level applies at the next sentence; a better one waits for the
+ * start of a paragraph or heading, so a restore is not heard mid-paragraph. After each timed QUALITY segment the
+ * governor gets a [ResourceGovernor.Sample]; while it says to pace, the producer rests between segments (a coroutine
+ * delay, cancelled at once by a restart or halt, and only with ≥ 30 s buffered). The idle poll keeps the governor's
+ * clocks moving between bursts.
  */
 class SynthesisPipeline(
     private val host: EngineHost,
@@ -62,12 +72,17 @@ class SynthesisPipeline(
         val profile: EngineProfile,
         val params: SynthesisParams,
         val sampleRate: Int,
+        /** The pause scale the sink was given; the governor counts the sink's gaps as buffer the segment added. */
+        val pauseScale: Float = 1f,
     )
 
-    /** Real-time factor of recent segments (synthesis time / audio time); Phase 5's governor reads it. */
+    /** Real-time factor of recent segments (synthesis time / audio time), smoothed; diagnostics only. */
     @Volatile
     var meanRtf: Double = 0.0
         private set
+
+    /** The last pacing state reported. Kept across runs, or every skip would log "pace off". */
+    private var pacingShown = false
 
     fun start(scope: CoroutineScope, run: Run, isCurrent: (epoch: Int) -> Boolean, onEvent: (ProducerEvent) -> Unit): Job =
         scope.launch {
@@ -85,47 +100,50 @@ class SynthesisPipeline(
     private suspend fun produce(run: Run, isCurrent: (Int) -> Boolean, onEvent: (ProducerEvent) -> Unit) {
         val kind = run.profile.kind
         val marks = Watermarks.forKind(kind)
+        governor.onRunStart(kind, marks)
+        val profile = run.profile // never changed by the governor: no reload for quality reasons
         var applied: ResourceGovernor.Level? = null
-        var loaded: EngineProfile? = null
+        var loaded = false
+        var atBlockStart = true // the first segment of a run counts as a block start
+        var timed = 0
         var ref: SegmentRef? = run.from
         while (ref != null) {
             if (sink.bufferedMs >= marks.highMs) {
-                while (sink.bufferedMs >= marks.lowMs) delay(WATERMARK_POLL_MS)
+                while (sink.bufferedMs >= marks.lowMs) {
+                    governor.evaluate() // dwell, recovery and the pacing exit advance between bursts
+                    delay(WATERMARK_POLL_MS)
+                }
             }
             if (stopsBefore(ref)) {
                 if (isCurrent(run.epoch)) onEvent(ProducerEvent.SleepLimit(run.epoch))
                 return
             }
-            // §3.5: the level is read here, between segments, so a change never lands mid-sentence.
-            val level = governor.evaluate()
+            // §3.5: the level is read here, between segments, so a change never lands mid-sentence. A better level
+            // waits for a block start, so a restore is never heard in the middle of a paragraph.
+            val wanted = governor.evaluate()
+            val level = if (applied != null && wanted < applied && !atBlockStart) applied else wanted
             if (level != applied) {
                 applied = level
-                onEvent(ProducerEvent.Applied(run.epoch, level))
+                onEvent(ProducerEvent.Applied(run.epoch, level, ref))
             }
-            // LIGHT changes numThreads: EngineHost.synthesize reloads the engine for the new profile (one reload).
-            val profile = ResourceGovernor.profileFor(run.profile, level)
             val params = ResourceGovernor.paramsFor(kind, run.params, level)
             val key = PcmKey(profile, params)
             val item = run.source.item(ref) ?: break
             val text = item.segment.speakText
+            var synthMs = -1L // stays -1 for ring hits and blank text: no sample, no rest
             val pcm = if (text.isBlank()) {
                 ShortArray(0) // nothing to say (a lone symbol): keep the highlight step and the gap
             } else {
                 ring.take(ref, key) ?: run {
-                    // Load (or reload, after a governor step changed numThreads) before the clock starts: a
-                    // multi-second load timed as synthesis made one segment look slow and re-tripped LIGHT.
-                    if (profile != loaded) {
+                    // Load before the clock starts: a multi-second load timed as synthesis would look like starvation.
+                    if (!loaded) {
                         host.acquire(profile)
-                        loaded = profile
+                        loaded = true
                     }
                     val started = clock()
                     // The native generate polls this between steps; a restart makes it return null within one step.
                     val out = host.synthesize(profile, text, params) { !isCurrent(run.epoch) } ?: return
-                    val synthMs = clock() - started
-                    val audioMs = out.size * 1000L / run.sampleRate
-                    if (recordRtf(synthMs, audioMs) != null) {
-                        governor.onSegment(kind, synthMs, audioMs, sink.bufferedMs, marks.lowMs)
-                    }
+                    synthMs = clock() - started
                     out
                 }
             }
@@ -133,6 +151,25 @@ class SynthesisPipeline(
             if (!isCurrent(run.epoch)) return
             ring.put(ref, key, pcm)
             sink.enqueue(PcmChunk(run.epoch, ref, item.segment.start, pcm, item.endsBlock, item.isHeading))
+            val audioMs = pcm.size * 1000L / run.sampleRate
+            if (synthMs >= 0 && audioMs > 0) {
+                recordRtf(synthMs, audioMs)
+                val bufferedAfter = sink.bufferedMs
+                val added = audioMs + GapPolicy.gapMs(item.endsBlock, item.isHeading, run.pauseScale)
+                governor.onSegment(
+                    ResourceGovernor.Sample(kind, params.numSteps, synthMs, added, bufferedAfter, firstOfRun = timed++ == 0),
+                )
+                if (kind == EngineKind.QUALITY) {
+                    val active = governor.pacingActive()
+                    if (active != pacingShown) {
+                        pacingShown = active
+                        onEvent(ProducerEvent.Pacing(run.epoch, active, governor.describe()))
+                    }
+                    val rest = PacingPolicy.restMs(active, synthMs, bufferedAfter, marks.highMs)
+                    if (rest > 0) delay(rest) // a coroutine delay: restartAt and halt cancel it at once
+                }
+            }
+            atBlockStart = item.endsBlock || item.isHeading
             ref = run.source.next(ref)
         }
         if (isCurrent(run.epoch)) onEvent(ProducerEvent.Finished(run.epoch))

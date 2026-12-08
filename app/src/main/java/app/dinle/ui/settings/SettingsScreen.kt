@@ -38,6 +38,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.dinle.AppContainer
 import app.dinle.core.tts.EngineKind
+import app.dinle.data.GovernorMode
 import app.dinle.ui.reader.VoiceList
 import app.dinle.ui.reader.voiceLabel
 import java.util.Locale
@@ -77,9 +78,17 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLicenses: () -
             )
             SwitchRow(
                 "Auto-Eco when hot",
-                "If the phone overheats, switch to Eco at the next sentence. It never switches back on its own.",
+                "If the phone overheats or Quality can't keep up, switch to Eco at the next sentence. " +
+                    "It never switches back on its own.",
                 s.autoEco,
                 vm::setAutoEco,
+            )
+            SwitchRow(
+                "Save battery by lowering quality",
+                "Also lowers voice quality in battery saver, below 20 % battery, or when the phone is warm. " +
+                    "Off: full quality unless the phone overheats or can't keep up.",
+                s.governorMode == GovernorMode.ADAPTIVE,
+                vm::setSaveBattery,
             )
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text("Pause between sentences: ${fmt("%.2f×", s.pauseScale)}")

@@ -46,6 +46,8 @@ data class VoiceTestState(
     val error: String? = null,
     /** What the engine was actually given: [text] after TextCleaner + SpeechNormalizer (§3.2). */
     val speakText: String? = null,
+    /** QUALITY flow steps, so the governor's notches (5 / 4 / 3) can be timed and compared by ear (spec D14). */
+    val numSteps: Int = 5,
 )
 
 data class ModelsUiState(
@@ -114,6 +116,8 @@ class ModelsViewModel(
 
     fun setVoice(id: Int) = voiceTest.update { it.copy(voiceId = id) }
 
+    fun setNumSteps(steps: Int) = voiceTest.update { it.copy(numSteps = steps) }
+
     fun speak() {
         val vt = state.value.voiceTest
         val model = state.value.models.firstOrNull { it.id == vt.modelId } ?: return
@@ -147,7 +151,7 @@ class ModelsViewModel(
         // Same pipeline as a book (§3.2), so the panel hears what playback will: "Dr." → "Doctor", "%50" → "yüzde elli".
         val speakText = SpeechNormalizer.normalize(TextCleaner.clean(vt.text), vt.language)
         voiceTest.update { it.copy(speakText = speakText) }
-        val params = SynthesisParams(language = vt.language, voiceId = vt.voiceId)
+        val params = SynthesisParams(language = vt.language, voiceId = vt.voiceId, numSteps = vt.numSteps)
         val t1 = SystemClock.elapsedRealtime()
         val pcm = engines.withEngine { it.synthesize(speakText, params, isCancelled = { false }) } ?: return
         val synthMs = SystemClock.elapsedRealtime() - t1

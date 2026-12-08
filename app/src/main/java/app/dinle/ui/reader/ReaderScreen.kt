@@ -62,6 +62,7 @@ import app.dinle.core.model.BookId
 import app.dinle.core.model.ChapterText
 import app.dinle.core.model.TextSegment
 import app.dinle.playback.PlaybackEvent
+import app.dinle.playback.ResourceGovernor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
@@ -103,8 +104,14 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(vm) {
         vm.events.collect { event ->
-            if (event == PlaybackEvent.AutoEco) {
-                snackbar.showSnackbar("The phone is hot: switched to Eco. Tap Eco to go back to Quality.")
+            if (event is PlaybackEvent.AutoEco) {
+                snackbar.showSnackbar(
+                    when (event.cause) {
+                        ResourceGovernor.Cause.RUNWAY ->
+                            "Quality can't keep up on this phone right now: switched to Eco. Tap Eco to go back to Quality."
+                        else -> "The phone is very hot: switched to Eco. Tap Eco to go back to Quality."
+                    },
+                )
             }
         }
     }

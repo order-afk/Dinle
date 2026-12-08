@@ -22,7 +22,10 @@ import app.dinle.tts.EspeakPhonemizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import java.io.File
 
 /** Manual DI (PLAN A3): every app-wide singleton is created lazily here, and every edge is explicit. */
@@ -70,7 +73,10 @@ class AppContainer(context: Context) {
     /** §3.5: one governor for the app; PlaybackService feeds it [deviceSignals] while the session exists. */
     val governor: ResourceGovernor by lazy {
         // Monotonic: the 120 s hysteresis must not jump with the wall clock.
-        ResourceGovernor(clock = SystemClock::elapsedRealtime, headroom = { deviceSignals.headroom() })
+        ResourceGovernor(clock = SystemClock::elapsedRealtime, headroom = { deviceSignals.headroom() }).also { g ->
+            // The "Save battery by lowering quality" switch takes effect live, not only at the next play.
+            appScope.launch { settingsRepository.settings.map { it.governorMode }.distinctUntilChanged().collect(g::setMode) }
+        }
     }
     val deviceSignals: DeviceSignals by lazy { DeviceSignals(appContext, governor) }
 

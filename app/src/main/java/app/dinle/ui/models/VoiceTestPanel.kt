@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.dinle.core.model.BookLanguage
+import app.dinle.core.tts.EngineKind
 import app.dinle.data.InstalledModel
 import java.util.Locale
 
@@ -38,6 +39,14 @@ fun VoiceTestPanel(state: VoiceTestState, models: List<InstalledModel>, vm: Mode
                     onClick = { vm.selectModel(model.id) },
                     label = { Text("${model.kind} · ${model.displayName}") },
                 )
+            }
+            if (models.firstOrNull { it.id == state.modelId }?.kind == EngineKind.QUALITY) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // The governor's notches: 5 = FULL, 4 = REDUCED, 3 = MINIMAL (ignored by Eco).
+                    STEP_CHOICES.forEach { steps ->
+                        FilterChip(state.numSteps == steps, { vm.setNumSteps(steps) }, label = { Text("$steps steps") })
+                    }
+                }
             }
             if (state.voiceCount > 1) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -65,9 +74,11 @@ private fun metrics(s: VoiceTestState): String = buildString {
     val p = s.loadedProfile
     appendLine("Loaded: ${p?.let { "${it.kind} ${it.modelId}, ${it.numThreads} thread(s)" } ?: "none"}")
     appendLine("Load: ${s.loadMs?.let { if (it == 0L) "already resident" else "$it ms" } ?: "-"}")
-    appendLine("Synth: ${s.synthMs ?: "-"} ms for ${s.audioMs ?: "-"} ms audio")
+    appendLine("Synth: ${s.synthMs ?: "-"} ms for ${s.audioMs ?: "-"} ms audio (${s.numSteps} steps if Quality)")
     appendLine("RTF: ${fmt(s.rtf)} (mean of last 10: ${fmt(s.meanRtf)})")
     append("Native heap: ${formatMb(s.nativeHeapBytes)}")
 }
+
+private val STEP_CHOICES = listOf(5, 4, 3)
 
 private fun fmt(v: Double?): String = v?.let { String.format(Locale.ROOT, "%.3f", it) } ?: "-"
