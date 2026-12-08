@@ -73,6 +73,7 @@ class PlaybackEngine(
         data class Skip(val delta: Int) : Msg
         data class SwitchEngine(val kind: EngineKind) : Msg
         data class SetSpeed(val speed: Float) : Msg
+        data object VoiceChanged : Msg
         data object Stop : Msg
         data class Audible(val epoch: Int, val ref: SegmentRef, val charStart: Int) : Msg
         data class Drained(val epoch: Int) : Msg
@@ -189,6 +190,15 @@ class PlaybackEngine(
         inbox.trySend(Msg.SetSpeed(speed.coerceIn(0.5f, 2.0f)))
     }
 
+    /**
+     * The voice for an engine and language changed in Settings: re-read it and, if a book is engaged, restart at
+     * the current sentence with it (through [restartAt], like a speed change). Not on [PlaybackController]: the
+     * contract is locked, and only the in-app voice sheet needs it.
+     */
+    fun voiceChanged() {
+        inbox.trySend(Msg.VoiceChanged)
+    }
+
     override fun setSleepTimer(timer: SleepTimer?) {
         inbox.trySend(Msg.SetSleep(timer))
     }
@@ -205,6 +215,7 @@ class PlaybackEngine(
             is Msg.Skip -> onSkip(msg.delta)
             is Msg.SwitchEngine -> onSwitchEngine(msg.kind)
             is Msg.SetSpeed -> onSetSpeed(msg.speed)
+            Msg.VoiceChanged -> onVoiceChanged()
             Msg.Stop -> onStop()
             is Msg.Audible -> onAudible(msg)
             is Msg.Drained -> onDrained(msg.epoch)
@@ -322,6 +333,17 @@ class PlaybackEngine(
         if (engaged() && current != null) restartAt(current, PlaybackStatus.BUFFERING)
     }
 
+    private suspend fun onVoiceChanged() {
+        val book = source?.book ?: return
+        val k = kind ?: return
+        val old = params ?: return
+        val voice = ProfileResolver.params(k, book.language, settings(), speed ?: old.speed).voiceId
+        if (voice == old.voiceId) return
+        params = old.copy(voiceId = voice)
+        val current = _state.value.current
+        if (engaged() && current != null) restartAt(current, PlaybackStatus.BUFFERING)
+    }
+
     private suspend fun onStop() {
         cancelIdleRelease()
         playWhenReady = false
@@ -378,6 +400,8 @@ class PlaybackEngine(
                 fail(event.error)
             }
             is ProducerEvent.Applied -> {
+                // One line per change, so `adb logcat -s PlaybackEngine` shows why Quality was lowered on a device.
+                Log.i(TAG, "governor applied ${event.level}: ${governor.describe()}")
                 val degraded = kind?.let { ResourceGovernor.isDegraded(it, event.level) } ?: false
                 publish { it.copy(degraded = degraded) }
             }

@@ -27,12 +27,29 @@ data class Settings(
     val lineHeight: Float = 1.5f,
     val followAudio: Boolean = true,
     val autoEco: Boolean = true,
-)
+) {
+    fun modelIdFor(kind: EngineKind, language: BookLanguage): String? = when (kind) {
+        EngineKind.QUALITY -> qualityModelIds[language]
+        EngineKind.ECO -> ecoModelIds[language]
+    }
+
+    /** The speaker ("sid") chosen for [kind] and [language]; 0 until one is picked. */
+    fun voiceFor(kind: EngineKind, language: BookLanguage): Int = when (kind) {
+        EngineKind.QUALITY -> qualityVoiceIds[language]
+        EngineKind.ECO -> ecoVoiceIds[language]
+    } ?: 0
+
+    /** Picks speaker [voiceId] for one engine and language only; the other language keeps its own. */
+    fun withVoice(kind: EngineKind, language: BookLanguage, voiceId: Int): Settings = when (kind) {
+        EngineKind.QUALITY -> copy(qualityVoiceIds = qualityVoiceIds + (language to voiceId))
+        EngineKind.ECO -> copy(ecoVoiceIds = ecoVoiceIds + (language to voiceId))
+    }
+}
 
 private val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
-class SettingsRepository(context: Context) {
-    private val store: DataStore<Preferences> = context.settingsStore
+class SettingsRepository(private val store: DataStore<Preferences>) {
+    constructor(context: Context) : this(context.settingsStore)
 
     val settings: Flow<Settings> = store.data.map { it.toSettings() }
 

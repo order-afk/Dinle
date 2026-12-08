@@ -68,4 +68,7 @@ interface ModelDao {
 
     @Query("DELETE FROM installed_models WHERE id = :id")
     suspend fun delete(id: String)
+
+    @Query("UPDATE installed_models SET voiceCount = :voiceCount WHERE id = :id")
+    suspend fun updateVoiceCount(id: String, voiceCount: Int)
 }

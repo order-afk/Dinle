@@ -1,5 +1,6 @@
 package app.dinle.playback
 
+import app.dinle.core.model.BookLanguage
 import app.dinle.core.model.PositionSource
 import app.dinle.core.model.SegmentRef
 import app.dinle.core.tts.EngineKind
@@ -355,6 +356,80 @@ class PlaybackEngineTest {
         assertTrue(engine.state.value.degraded)
         assertEquals(ResourceGovernor.LIGHT_STEPS, host.synthesized.first().second.numSteps)
         assertEquals(1, host.lastProfile!!.numThreads) // the one reload §3.5 allows
+        assertEquals("loaded before its first timed synthesis", 1, host.acquired.last().numThreads)
+    }
+
+    @Test
+    fun aGovernorReloadIsNotTimedAsSynthesis() = runTest {
+        host.audioMs = 4_000 // long enough to count towards the rolling RTF
+        host.loadMs = 10_000 // a slow numThreads reload
+        val engine = engine(6) // segments 1..5 after the skip: all of them stay in the RTF window
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        advanceTimeBy(host.loadMs + 1) // the first load
+        runCurrent()
+        sink.hearNext()
+        runCurrent()
+        governor!!.onSignals(ResourceGovernor.Signals(thermal = ResourceGovernor.Thermal.MODERATE))
+        engine.skip(+1)
+        advanceTimeBy(host.loadMs + 1)
+        runCurrent()
+
+        assertTrue(engine.state.value.degraded)
+        assertTrue("segments synthesized after the reload", host.synthesized.size >= ResourceGovernor.MIN_RTF_SAMPLES)
+        // Synthesis itself takes no virtual time: had the 10 s reload been timed, the RTF would read ≥ 0.8.
+        assertEquals(0.0, governor!!.rollingRtf()!!, 1e-9)
+    }
+
+    // ---- Voice (speaker) selection ----
+
+    @Test
+    fun thePersistedSpeakerForTheBooksLanguageReachesSynthesis() = runTest {
+        settings = settings.copy(qualityVoiceIds = mapOf(BookLanguage.EN to 7, BookLanguage.TR to 2))
+        val engine = engine(4)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        assertTrue(host.synthesized.isNotEmpty())
+        assertTrue("EN book uses the EN speaker", host.synthesized.all { it.second.voiceId == 7 })
+    }
+
+    @Test
+    fun theEcoSpeakerIsKeptApartFromTheQualityOne() = runTest {
+        settings = Settings(engine = EngineKind.ECO, qualityVoiceIds = mapOf(BookLanguage.EN to 7), ecoVoiceIds = mapOf(BookLanguage.EN to 3))
+        val engine = engine(4)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        assertTrue(host.synthesized.all { it.second.voiceId == 3 })
+    }
+
+    @Test
+    fun aVoiceChangeWhilePlayingRestartsTheCurrentSentenceWithIt() = runTest {
+        val engine = engine(8)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        sink.hearNext()
+        sink.hearNext()
+        runCurrent()
+        assertEquals(0, host.synthesized.last().second.voiceId)
+        host.synthesized.clear()
+
+        settings = settings.copy(qualityVoiceIds = mapOf(BookLanguage.EN to 4))
+        engine.voiceChanged()
+        runCurrent()
+
+        assertEquals(SegmentRef(0, 1), sink.queue.first().ref) // the sentence being heard, again
+        assertEquals("c0s1.", host.synthesized.first().first) // not served from the ring at the old voice
+        assertTrue(host.synthesized.all { it.second.voiceId == 4 })
+    }
+
+    @Test
+    fun anUnchangedVoiceDoesNotRestart() = runTest {
+        val engine = engine(8)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        val flushes = sink.flushes
+        engine.voiceChanged()
+        runCurrent()
+        assertEquals(flushes, sink.flushes)
     }
 
     @Test

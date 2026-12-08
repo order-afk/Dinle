@@ -86,6 +86,7 @@ class SynthesisPipeline(
         val kind = run.profile.kind
         val marks = Watermarks.forKind(kind)
         var applied: ResourceGovernor.Level? = null
+        var loaded: EngineProfile? = null
         var ref: SegmentRef? = run.from
         while (ref != null) {
             if (sink.bufferedMs >= marks.highMs) {
@@ -111,11 +112,20 @@ class SynthesisPipeline(
                 ShortArray(0) // nothing to say (a lone symbol): keep the highlight step and the gap
             } else {
                 ring.take(ref, key) ?: run {
+                    // Load (or reload, after a governor step changed numThreads) before the clock starts: a
+                    // multi-second load timed as synthesis made one segment look slow and re-tripped LIGHT.
+                    if (profile != loaded) {
+                        host.acquire(profile)
+                        loaded = profile
+                    }
                     val started = clock()
                     // The native generate polls this between steps; a restart makes it return null within one step.
                     val out = host.synthesize(profile, text, params) { !isCurrent(run.epoch) } ?: return
-                    val rtf = recordRtf(clock() - started, out.size * 1000L / run.sampleRate)
-                    if (rtf != null) governor.onSegment(kind, rtf, sink.bufferedMs, marks.lowMs)
+                    val synthMs = clock() - started
+                    val audioMs = out.size * 1000L / run.sampleRate
+                    if (recordRtf(synthMs, audioMs) != null) {
+                        governor.onSegment(kind, synthMs, audioMs, sink.bufferedMs, marks.lowMs)
+                    }
                     out
                 }
             }

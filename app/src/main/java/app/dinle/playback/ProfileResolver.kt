@@ -9,21 +9,23 @@ import app.dinle.data.Settings
 
 /** Which model and voice play a book: the per-language choice in Settings if still installed, else the newest match. */
 object ProfileResolver {
+    /** The installed models that can play [language] on [kind]. */
+    fun candidates(kind: EngineKind, language: BookLanguage, models: List<InstalledModel>): List<InstalledModel> =
+        models.filter { it.kind == kind && language in it.languages }
+
+    /** The model that plays [language] on [kind]; Settings, the reader's voice sheet and playback all use this. */
+    fun model(kind: EngineKind, language: BookLanguage, settings: Settings, models: List<InstalledModel>): InstalledModel? {
+        val candidates = candidates(kind, language, models)
+        val chosen = settings.modelIdFor(kind, language)
+        return candidates.firstOrNull { it.id == chosen } ?: candidates.maxByOrNull { it.installedAt }
+    }
+
     fun profile(kind: EngineKind, language: BookLanguage, settings: Settings, models: List<InstalledModel>): EngineProfile? {
-        val candidates = models.filter { it.kind == kind && language in it.languages }
-        val chosen = when (kind) {
-            EngineKind.QUALITY -> settings.qualityModelIds[language]
-            EngineKind.ECO -> settings.ecoModelIds[language]
-        }
-        val model = candidates.firstOrNull { it.id == chosen } ?: candidates.maxByOrNull { it.installedAt } ?: return null
+        val model = model(kind, language, settings, models) ?: return null
         return EngineProfile(kind, model.id, numThreads = if (kind == EngineKind.QUALITY) 2 else 1)
     }
 
-    fun params(kind: EngineKind, language: BookLanguage, settings: Settings, speed: Float): SynthesisParams {
-        val voice = when (kind) {
-            EngineKind.QUALITY -> settings.qualityVoiceIds[language]
-            EngineKind.ECO -> settings.ecoVoiceIds[language]
-        } ?: 0
-        return SynthesisParams(language = language, voiceId = voice, speed = speed.coerceIn(0.5f, 2.0f))
-    }
+    /** The persisted speaker for this engine and the book's language (EN and TR are kept apart), default 0. */
+    fun params(kind: EngineKind, language: BookLanguage, settings: Settings, speed: Float): SynthesisParams =
+        SynthesisParams(language = language, voiceId = settings.voiceFor(kind, language), speed = speed.coerceIn(0.5f, 2.0f))
 }

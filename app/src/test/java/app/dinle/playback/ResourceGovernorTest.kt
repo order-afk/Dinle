@@ -9,6 +9,7 @@ import app.dinle.playback.ResourceGovernor.Signals
 import app.dinle.playback.ResourceGovernor.Thermal
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -73,13 +74,20 @@ class ResourceGovernorTest {
 
     @Test
     fun slowQualityWhileTheBufferIsLowIsLight() {
-        governor.onSegment(EngineKind.QUALITY, rtf = 0.7, bufferedMs = 5_000, lowWaterMs = 20_000)
+        repeat(ResourceGovernor.MIN_RTF_SAMPLES - 1) {
+            governor.onSegment(EngineKind.QUALITY, synthMs = 2_800, audioMs = 4_000, bufferedMs = 5_000, lowWaterMs = 20_000)
+        }
+        assertEquals(Level.NORMAL, level()) // too few segments to call the producer slow
+        governor.onSegment(EngineKind.QUALITY, synthMs = 2_800, audioMs = 4_000, bufferedMs = 5_000, lowWaterMs = 20_000)
         assertEquals(Level.LIGHT, level())
     }
 
     @Test
     fun slowQualityWithAFullBufferStaysNormal() {
-        governor.onSegment(EngineKind.QUALITY, rtf = 0.7, bufferedMs = 30_000, lowWaterMs = 20_000)
+        repeat(ResourceGovernor.RTF_WINDOW - 1) {
+            governor.onSegment(EngineKind.QUALITY, synthMs = 2_800, audioMs = 4_000, bufferedMs = 30_000, lowWaterMs = 20_000)
+        }
+        governor.onSegment(EngineKind.QUALITY, synthMs = 2_800, audioMs = 4_000, bufferedMs = 30_000, lowWaterMs = 20_000)
         assertEquals(Level.NORMAL, level())
     }
 
@@ -91,23 +99,23 @@ class ResourceGovernorTest {
 
     @Test
     fun fiveConsecutiveVerySlowSegmentsAreHot() {
-        repeat(4) { governor.onSegment(EngineKind.QUALITY, rtf = 0.95, bufferedMs = 30_000, lowWaterMs = 20_000) }
+        repeat(4) { governor.onSegment(EngineKind.QUALITY, synthMs = 3_800, audioMs = 4_000, bufferedMs = 30_000, lowWaterMs = 20_000) }
         assertEquals(Level.NORMAL, level())
-        governor.onSegment(EngineKind.QUALITY, rtf = 0.95, bufferedMs = 30_000, lowWaterMs = 20_000)
+        governor.onSegment(EngineKind.QUALITY, synthMs = 3_800, audioMs = 4_000, bufferedMs = 30_000, lowWaterMs = 20_000)
         assertEquals(Level.HOT, level())
     }
 
     @Test
     fun aFastSegmentResetsTheSlowCount() {
-        repeat(4) { governor.onSegment(EngineKind.QUALITY, rtf = 0.95, bufferedMs = 30_000, lowWaterMs = 20_000) }
-        governor.onSegment(EngineKind.QUALITY, rtf = 0.3, bufferedMs = 30_000, lowWaterMs = 20_000)
-        governor.onSegment(EngineKind.QUALITY, rtf = 0.95, bufferedMs = 30_000, lowWaterMs = 20_000)
+        repeat(4) { governor.onSegment(EngineKind.QUALITY, synthMs = 3_800, audioMs = 4_000, bufferedMs = 30_000, lowWaterMs = 20_000) }
+        governor.onSegment(EngineKind.QUALITY, synthMs = 1_200, audioMs = 4_000, bufferedMs = 30_000, lowWaterMs = 20_000)
+        governor.onSegment(EngineKind.QUALITY, synthMs = 3_800, audioMs = 4_000, bufferedMs = 30_000, lowWaterMs = 20_000)
         assertEquals(Level.NORMAL, level())
     }
 
     @Test
     fun ecoRtfNeverRaisesTheLevel() {
-        repeat(10) { governor.onSegment(EngineKind.ECO, rtf = 1.5, bufferedMs = 0, lowWaterMs = 8_000) }
+        repeat(10) { governor.onSegment(EngineKind.ECO, synthMs = 6_000, audioMs = 4_000, bufferedMs = 0, lowWaterMs = 8_000) }
         assertEquals(Level.NORMAL, level())
     }
 
@@ -161,5 +169,94 @@ class ResourceGovernorTest {
         assertEquals(p, ResourceGovernor.paramsFor(EngineKind.ECO, p, Level.LIGHT))
         assertTrue(ResourceGovernor.isDegraded(EngineKind.QUALITY, Level.LIGHT))
         assertFalse(ResourceGovernor.isDegraded(EngineKind.ECO, Level.HOT))
+    }
+
+    // ---- Short segments and the cool-device false positive (device: Thermal Status 0, Hamlet stuck on "Quality ↓") ----
+
+    private fun segment(synthMs: Long, audioMs: Long, bufferedMs: Long = 0) =
+        governor.onSegment(EngineKind.QUALITY, synthMs, audioMs, bufferedMs, lowWaterMs = 20_000)
+
+    @Test
+    fun shortCuesWithHighRtfDoNotDegradeACoolPhone() {
+        governor.onSignals(Signals(batteryPercent = 80))
+        // A play: "HAMLET." / "Who's there?" — fixed per-call cost on ~0.5 s of audio, with an empty buffer at start.
+        repeat(50) {
+            segment(synthMs = 480, audioMs = 500)
+            assertEquals(Level.NORMAL, level())
+        }
+        assertNull(governor.rollingRtf())
+    }
+
+    @Test
+    fun shortCuesDoNotDiluteTheRollingRtf() {
+        repeat(3) { segment(synthMs = 2_800, audioMs = 4_000) } // 0.7 with a low buffer
+        assertEquals(Level.LIGHT, level())
+        repeat(20) { segment(synthMs = 50, audioMs = 600) } // very fast cues are not counted either
+        assertEquals(0.7, governor.rollingRtf()!!, 1e-9)
+    }
+
+    @Test
+    fun rollingRtfIsWeightedByAudioLength() {
+        segment(synthMs = 1_800, audioMs = 2_000) // 0.9, short-ish
+        segment(synthMs = 3_000, audioMs = 10_000) // 0.3
+        segment(synthMs = 3_000, audioMs = 10_000) // 0.3
+        // (1.8 + 3 + 3) / (2 + 10 + 10) = 0.3545…, not the plain mean 0.5.
+        assertEquals(7_800.0 / 22_000.0, governor.rollingRtf()!!, 1e-9)
+        assertEquals(Level.NORMAL, level())
+    }
+
+    @Test
+    fun oneSlowSentenceAmongFastOnesStaysNormal() {
+        repeat(5) { segment(synthMs = 1_200, audioMs = 4_000) } // 0.3
+        segment(synthMs = 3_600, audioMs = 4_000) // 0.9 once, buffer empty
+        assertEquals(Level.NORMAL, level())
+    }
+
+    @Test
+    fun theRollingWindowKeepsTheLast10Segments() {
+        repeat(10) { segment(synthMs = 4_000, audioMs = 4_000, bufferedMs = 30_000) } // 1.0
+        repeat(10) { segment(synthMs = 1_000, audioMs = 4_000, bufferedMs = 30_000) } // 0.25
+        assertEquals(0.25, governor.rollingRtf()!!, 1e-9)
+    }
+
+    @Test
+    fun shortCuesNeitherCountNorResetTheHotRun() {
+        repeat(4) { segment(synthMs = 3_800, audioMs = 4_000, bufferedMs = 30_000) }
+        segment(synthMs = 100, audioMs = 500, bufferedMs = 30_000) // a fast cue in between
+        segment(synthMs = 3_800, audioMs = 4_000, bufferedMs = 30_000)
+        assertEquals(Level.HOT, level())
+    }
+
+    @Test
+    fun coolDeviceProseStaysOnFullQualityForAnHour() {
+        headroom = 0.4f
+        governor.onSignals(Signals(thermal = Thermal.NONE, batteryPercent = 80))
+        // Burst-then-idle: the buffer climbs 0→60 s, drains to 20 s, refills; prose at RTF 0.35 with the odd short line.
+        var buffered = 0L
+        repeat(1_000) { i ->
+            val audio = if (i % 7 == 0) 700L else 4_000L
+            segment(synthMs = (audio * 0.35).toLong(), audioMs = audio, bufferedMs = buffered)
+            buffered = if (buffered >= 60_000) 19_000 else buffered + audio
+            now += audio
+            assertEquals("segment $i", Level.NORMAL, level())
+        }
+    }
+
+    @Test
+    fun rtfLightRecoversAfterFastSegmentsAnd120Seconds() {
+        repeat(3) { segment(synthMs = 2_800, audioMs = 4_000) }
+        assertEquals(Level.LIGHT, level())
+        repeat(10) { segment(synthMs = 1_200, audioMs = 4_000) } // at LIGHT settings the producer keeps up
+        now += ResourceGovernor.RECOVERY_MS - 1
+        assertEquals(Level.LIGHT, level())
+        now += 1
+        assertEquals(Level.NORMAL, level())
+    }
+
+    @Test
+    fun ecoSegmentsClearTheQualityWindow() {
+        repeat(3) { segment(synthMs = 2_800, audioMs = 4_000) }
+        governor.onSegment(EngineKind.ECO, synthMs = 400, audioMs = 4_000, bufferedMs = 0, lowWaterMs = 8_000)
+        assertNull(governor.rollingRtf())
     }
 }

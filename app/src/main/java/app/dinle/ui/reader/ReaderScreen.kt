@@ -90,6 +90,7 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
                     bookId, container.bookRepository, container.positionRepository,
                     container.chapterTextCache, container.epubImporter, container.settingsRepository,
                     container.playback, container.playbackEngine.events, container.playbackEngine.sleepTimer,
+                    container.modelRepository.observeModels(), container.playbackEngine::voiceChanged,
                 )
             }
         },
@@ -97,6 +98,7 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val listen by vm.listen.collectAsStateWithLifecycle()
+    val voice by vm.voice.collectAsStateWithLifecycle()
     var sheet by remember { mutableStateOf<ReaderSheet?>(null) }
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(vm) {
@@ -140,6 +142,8 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
                     speed = settings.speed,
                     onSpeed = { sheet = ReaderSheet.Speed },
                     onSleep = { sheet = ReaderSheet.Sleep },
+                    voice = voice?.current,
+                    onVoice = { sheet = ReaderSheet.Voice },
                 )
             }
         },
@@ -190,6 +194,9 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
         ReaderSheet.Speed -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
             SpeedSheet(settings.speed) { sheet = null; vm.setSpeed(it) }
         }
+        ReaderSheet.Voice -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
+            voice?.let { v -> VoiceList(v.count, v.current) { sheet = null; vm.setVoice(it) } }
+        }
         ReaderSheet.Sleep -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
             SleepSheet(listen.sleepTimer) { sheet = null; vm.setSleepTimer(it) }
         }
@@ -197,7 +204,7 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
     }
 }
 
-private enum class ReaderSheet { Contents, Text, Speed, Sleep }
+private enum class ReaderSheet { Contents, Text, Speed, Voice, Sleep }
 
 /** Lets the bottom bar read the list's viewport on demand; set by the chapter list currently shown. */
 class ViewportProbe {
