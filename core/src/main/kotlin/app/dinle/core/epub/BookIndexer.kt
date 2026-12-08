@@ -1,0 +1,74 @@
+package app.dinle.core.epub
+
+import app.dinle.core.model.Block
+import app.dinle.core.model.BlockKind
+import app.dinle.core.model.BookLanguage
+import app.dinle.core.model.Chapter
+import app.dinle.core.model.ChapterText
+import app.dinle.core.model.TextSegment
+import app.dinle.core.text.Segmenter
+import app.dinle.core.text.SpeechNormalizer
+import java.io.File
+
+/** What indexing an EPUB yields; :app adds the id, cover thumbnail and user overrides to make a `Book`. */
+data class IndexedBook(
+    val title: String,
+    val author: String?,
+    val language: BookLanguage?,     // null when dc:language is missing or not EN/TR
+    val chapters: List<Chapter>,
+    val coverHref: String?,          // zip entry path of the cover image
+)
+
+object BookIndexer {
+    fun index(file: File): IndexedBook = EpubArchive(file).use { archive ->
+        val opf = OpfParser.parse(archive)
+        val toc = TocParser.parse(archive, opf)
+        var start = 0
+        val chapters = opf.linearSpine.mapIndexed { i, item ->
+            val blocks = blocks(archive, item.href)
+            val title = toc[item.href]
+                ?: blocks.firstOrNull { it.kind == BlockKind.HEADING }?.text
+                ?: "Chapter ${i + 1}"
+            // Blocks are joined with one '\n' each, exactly as in chapterText().
+            val count = blocks.sumOf { it.text.length } + (blocks.size - 1).coerceAtLeast(0)
+            Chapter(index = i, href = item.href, title = title, charCount = count, startCharInBook = start)
+                .also { start += count }
+        }
+        IndexedBook(
+            title = opf.title ?: file.nameWithoutExtension,
+            author = opf.author,
+            language = BookLanguage.fromTag(opf.languageTag),
+            chapters = chapters,
+            coverHref = opf.coverHref,
+        )
+    }
+
+    fun chapterText(file: File, chapter: Chapter, language: BookLanguage): ChapterText =
+        EpubArchive(file).use { archive -> assemble(chapter.index, blocks(archive, chapter.href), language) }
+
+    private fun blocks(archive: EpubArchive, href: String): List<RawBlock> =
+        archive.readText(href)?.let { XhtmlBlockExtractor.extract(it) }.orEmpty()
+
+    /** Pure: same blocks + language ⇒ same offsets and segments (§3.1 determinism). */
+    fun assemble(chapterIndex: Int, raw: List<RawBlock>, language: BookLanguage): ChapterText {
+        val text = StringBuilder()
+        val blocks = ArrayList<Block>(raw.size)
+        val segments = ArrayList<TextSegment>()
+        raw.forEachIndexed { b, rawBlock ->
+            if (b > 0) text.append('\n')
+            val blockStart = text.length
+            text.append(rawBlock.text)
+            blocks += Block(index = b, kind = rawBlock.kind, start = blockStart, end = text.length)
+            for (span in Segmenter.split(rawBlock.text, language)) {
+                segments += TextSegment(
+                    index = segments.size,
+                    blockIndex = b,
+                    start = blockStart + span.start,
+                    end = blockStart + span.end,
+                    speakText = SpeechNormalizer.normalize(rawBlock.text.substring(span.start, span.end), language),
+                )
+            }
+        }
+        return ChapterText(chapterIndex, text.toString(), blocks, segments)
+    }
+}

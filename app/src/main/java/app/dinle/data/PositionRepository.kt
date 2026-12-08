@@ -30,6 +30,9 @@ class PositionRepository(
 
     fun observe(bookId: BookId): Flow<ReadingPosition?> = dao.observe(bookId.value).map { it?.toPosition() }
 
+    fun observeAll(): Flow<Map<BookId, ReadingPosition>> =
+        dao.observeAll().map { rows -> rows.map { it.toPosition() }.associateBy { it.bookId } }
+
     fun save(position: ReadingPosition) {
         synchronized(lock) {
             pending = position
@@ -38,6 +41,15 @@ class PositionRepository(
                 delay(debounceMillis)
                 flush()
             }
+        }
+    }
+
+    /** Writes without the debounce (MANUAL scroll-idle and JUMP writes are already settled). */
+    fun saveNow(position: ReadingPosition) {
+        synchronized(lock) {
+            pending = position
+            pendingWrite?.cancel()
+            pendingWrite = scope.launch { flush() }
         }
     }
 

@@ -1,0 +1,22 @@
+# Segmenter golden cases (EN). A case starts with "> input"; each following line is one expected segment.
+# Cases are separated by blank lines. Lines starting with "#" are comments.
+
+> Mr. Smith arrived at 5 p.m. on Friday. He left.
+Mr. Smith arrived at 5 p.m. on Friday.
+He left.
+
+> "Stop!" she cried. "Now."
+"Stop!" she cried.
+"Now."
+
+> J. R. R. Tolkien wrote it. It sold well.
+J. R. R. Tolkien wrote it.
+It sold well.
+
+> It was late... Then the door opened.
+It was late...
+Then the door opened.
+
+> He was born in 1990. The war ended.
+He was born in 1990.
+The war ended.

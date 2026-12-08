@@ -1,0 +1,27 @@
+# Segmenter golden cases (TR). Same format as segmenter_en.txt.
+# The NFD "şehir" row lives in TextCleanerTest: a decomposed character does not survive editors reliably.
+
+> Dr. Ayşe geldi. Prof. Dr. Kaya ise gelmedi.
+Dr. Ayşe geldi.
+Prof. Dr. Kaya ise gelmedi.
+
+> 1. Dünya Savaşı 1914'te başladı.
+1. Dünya Savaşı 1914'te başladı.
+
+> — Gel buraya! dedi annem. — Hayır, gelmem.
+— Gel buraya! dedi annem.
+— Hayır, gelmem.
+
+> Kitap, defter vb. şeyler aldık. Sonra döndük.
+Kitap, defter vb. şeyler aldık.
+Sonra döndük.
+
+> Saat 10.30'da buluştuk.
+Saat 10.30'da buluştuk.
+
+> «Neden?» diye sordu.
+«Neden?» diye sordu.
+
+> İstanbul'a gittik... Orada kaldık.
+İstanbul'a gittik...
+Orada kaldık.
