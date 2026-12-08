@@ -17,3 +17,5 @@ en | It was late… Then | It was late... Then
 en | “Stop!” she cried — loudly. | "Stop!" she cried, loudly.
 en | Apples, pears, etc. | Apples, pears, et cetera.
 en | Dr. Jones, i.e. the boss[3]. | Doctor Jones, that is the boss.
+en | Dr. Smith met 3 friends at 5:30 p.m. | Doctor Smith met 3 friends at 5:30 p.m.
+tr | Prof. Dr. Ayşe Kaya 1923'te 3. kez İstanbul'a geldi; %50 indirim vardı. | Profesör Doktor Ayşe Kaya bin dokuz yüz yirmi üçte üçüncü kez İstanbul'a geldi; yüzde elli indirim vardı.

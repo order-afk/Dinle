@@ -54,6 +54,7 @@ fun VoiceTestPanel(state: VoiceTestState, models: List<InstalledModel>, vm: Mode
                     Text("Release")
                 }
             }
+            state.speakText?.let { Text("Engine input: $it", style = MaterialTheme.typography.bodySmall) }
             Text(metrics(state), style = MaterialTheme.typography.bodySmall)
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }

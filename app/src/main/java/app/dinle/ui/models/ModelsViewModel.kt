@@ -6,6 +6,8 @@ import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.dinle.core.model.BookLanguage
+import app.dinle.core.text.SpeechNormalizer
+import app.dinle.core.text.TextCleaner
 import app.dinle.core.tts.EngineKind
 import app.dinle.core.tts.EngineProfile
 import app.dinle.core.tts.SynthesisParams
@@ -42,6 +44,8 @@ data class VoiceTestState(
     val meanRtf: Double? = null,
     val nativeHeapBytes: Long = 0,
     val error: String? = null,
+    /** What the engine was actually given: [text] after TextCleaner + SpeechNormalizer (§3.2). */
+    val speakText: String? = null,
 )
 
 data class ModelsUiState(
@@ -140,9 +144,12 @@ class ModelsViewModel(
         val sampleRate = engine.sampleRate
         voiceTest.update { it.copy(loadedProfile = profile, voiceCount = engine.voiceCount, loadMs = loadMs) }
 
+        // Same pipeline as a book (§3.2), so the panel hears what playback will: "Dr." → "Doctor", "%50" → "yüzde elli".
+        val speakText = SpeechNormalizer.normalize(TextCleaner.clean(vt.text), vt.language)
+        voiceTest.update { it.copy(speakText = speakText) }
         val params = SynthesisParams(language = vt.language, voiceId = vt.voiceId)
         val t1 = SystemClock.elapsedRealtime()
-        val pcm = engines.withEngine { it.synthesize(vt.text, params, isCancelled = { false }) } ?: return
+        val pcm = engines.withEngine { it.synthesize(speakText, params, isCancelled = { false }) } ?: return
         val synthMs = SystemClock.elapsedRealtime() - t1
         val audioMs = pcm.size * 1000L / sampleRate
         val rtf = if (audioMs > 0) synthMs.toDouble() / audioMs else null
