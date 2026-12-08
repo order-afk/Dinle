@@ -1,5 +1,6 @@
 package app.dinle.ui.reader
 
+import android.util.Log
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -17,6 +18,7 @@ import app.dinle.core.tts.PlaybackStatus
 import app.dinle.core.tts.SleepTimer
 import app.dinle.data.BookRepository
 import app.dinle.data.InstalledModel
+import app.dinle.data.ReaderTheme
 import app.dinle.data.ChapterTextCache
 import app.dinle.data.PositionRepository
 import app.dinle.data.Settings
@@ -43,7 +45,7 @@ data class ReaderUiState(
     val selectedSegment: Int? = null,   // the tap anchor (§3.1 play-button rule 1)
     val restore: RestoreTarget? = null, // one-shot scroll request, cleared by restoreDone()
     val follow: Boolean = true,         // §3.1 follow mode; a drag during playback turns it off
-    val error: String? = null,
+    val error: ReaderError? = null,
 )
 
 /** The speaker choice for the book's language on the active engine: [current] of Voice 0..[count]-1. */
@@ -104,11 +106,14 @@ class ReaderViewModel(
     /** Chapter being loaded by auto-advance, so one audible event does not start several loads. */
     private var advancing: Int? = null
 
+    /** Where an unreadable chapter was being opened, so "Try again" returns to that offset. */
+    private var failedOffset: Int = 0
+
     init {
         viewModelScope.launch {
             val stored = books.book(bookId)
             if (stored == null) {
-                _state.update { it.copy(error = "Book not found.") }
+                _state.update { it.copy(error = ReaderError.BookMissing) }
                 return@launch
             }
             val book = importer.reindexIfStale(stored)
@@ -130,8 +135,16 @@ class ReaderViewModel(
     }
 
     fun openChapter(index: Int) {
-        val book = _state.value.book ?: return
-        if (index !in book.chapters.indices || index == _state.value.chapterIndex) return
+        val st = _state.value
+        val book = st.book ?: return
+        if (index !in book.chapters.indices) return
+        if (st.error != null && index == st.chapterIndex) {
+            // "Try again" on an unreadable chapter: the same place again, and nothing is written over the saved one.
+            _state.update { it.copy(error = null) }
+            viewModelScope.launch { load(book, index, failedOffset) }
+            return
+        }
+        if (index == st.chapterIndex) return
         // Browsing to another chapter while listening is a manual departure: stop following.
         if (listen.value.active) _state.update { it.copy(follow = false) } else write(index, 0, PositionSource.JUMP)
         viewModelScope.launch { load(book, index, 0) }
@@ -189,10 +202,12 @@ class ReaderViewModel(
         if (listen.value.engaged) controller.skip(delta)
     }
 
-    fun toggleEngine() {
-        val current = listen.value.engine ?: settings.value.engine
-        controller.switchEngine(if (current == EngineKind.QUALITY) EngineKind.ECO else EngineKind.QUALITY)
+    /** The Listening sheet's engine choice (D5) and Auto-Eco's "Use Quality"; a no-op for the engine in use. */
+    fun useEngine(kind: EngineKind) {
+        if ((listen.value.engine ?: settings.value.engine) != kind) controller.switchEngine(kind)
     }
+
+    fun setReaderTheme(theme: ReaderTheme) = updateSettings { it.copy(readerTheme = theme) }
 
     /** Speed sheet: applies now (restarting the sentence) and becomes the default for later books. */
     fun setSpeed(speed: Float) {
@@ -265,7 +280,10 @@ class ReaderViewModel(
         val chapter = try {
             cache.get(book, index)
         } catch (e: Exception) {
-            _state.update { it.copy(error = "Cannot open chapter: ${e.message}") }
+            // The cause is for the log; the screen shows a localized message and a way back.
+            Log.w(TAG, "Cannot open chapter $index: ${e.message}")
+            failedOffset = charOffset
+            _state.update { it.copy(book = book, chapterIndex = index, chapter = null, restore = null, error = ReaderError.ChapterUnreadable) }
             return
         }
         _state.update {
@@ -283,5 +301,9 @@ class ReaderViewModel(
         val position = ReadingPosition(bookId, chapterIndex, charOffset, source, System.currentTimeMillis())
         saved = position
         positions.saveNow(position)
+    }
+
+    private companion object {
+        const val TAG = "ReaderViewModel"
     }
 }

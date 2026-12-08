@@ -1,0 +1,4 @@
+<resources>
+    <!-- Media3's DefaultMediaNotificationProvider reads this name; app resources override the library's alias. -->
+    <drawable name="media3_notification_small_icon">@drawable/ic_stat_dinle</drawable>
+</resources>

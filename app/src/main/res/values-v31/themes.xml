@@ -1,0 +1,7 @@
+<resources>
+    <!-- API 31+: the system splash shows the adaptive icon on the window colour. -->
+    <style name="Theme.Dinle" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+        <item name="android:windowSplashScreenBackground">@color/window</item>
+    </style>
+</resources>

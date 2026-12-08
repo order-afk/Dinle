@@ -4,19 +4,27 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -27,166 +35,307 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.dinle.AppContainer
+import app.dinle.BuildConfig
+import app.dinle.R
 import app.dinle.core.tts.EngineKind
 import app.dinle.data.GovernorMode
-import app.dinle.ui.reader.VoiceList
-import app.dinle.ui.reader.voiceLabel
+import app.dinle.ui.common.SectionTitle
+import app.dinle.ui.common.SettingsGroup
+import app.dinle.ui.common.ThemeSwatches
+import app.dinle.ui.common.screenMargin
+import app.dinle.ui.library.languageName
+import app.dinle.ui.reader.EngineSegments
+import app.dinle.ui.reader.TextSteppers
+import app.dinle.ui.theme.TABULAR_NUMS
 import java.util.Locale
 
 /**
- * PLAN Phase 5 settings: default engine, model and voice per engine and language, pause length, Auto-Eco,
- * follow-audio default and reading text; plus help on OEM battery settings and the licenses.
+ * Spec §10.7: reading, listening, voices and about, as grouped cards. Writes go straight to DataStore; playback reads
+ * them at the next play or restart.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLicenses: () -> Unit) {
+fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLicenses: () -> Unit, onModels: () -> Unit) {
     val vm: SettingsViewModel = viewModel(
         factory = viewModelFactory { initializer { SettingsViewModel(container.settingsRepository, container.modelRepository, container.playbackEngine::voiceChanged) } },
     )
     val state by vm.state.collectAsStateWithLifecycle()
     val s = state.settings
-    var picking by remember { mutableStateOf<VoiceSlot?>(null) }
-    var pickingVoice by remember { mutableStateOf<VoiceSlot?>(null) }
-    var showBatteryHelp by remember { mutableStateOf(false) }
+    // Slots are keyed by engine and language, so a rotation keeps the open dialog.
+    var picking by rememberSaveable { mutableStateOf<Pair<EngineKind, Int>?>(null) }
+    var pickingVoice by rememberSaveable { mutableStateOf<Pair<EngineKind, Int>?>(null) }
+    var showBatteryHelp by rememberSaveable { mutableStateOf(false) }
+    fun slot(key: Pair<EngineKind, Int>?) = key?.let { (k, l) -> state.slots.firstOrNull { it.kind == k && it.language.ordinal == l } }
 
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("Settings") }, navigationIcon = { TextButton(onClick = onBack) { Text("Back") } })
-        },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
-            Section("Listening")
-            ListItem(
-                headlineContent = { Text("Default engine") },
-                supportingContent = { Text("Quality sounds best; Eco uses less battery and stays cooler.") },
-                trailingContent = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(s.engine == EngineKind.QUALITY, { vm.setEngine(EngineKind.QUALITY) }, { Text("Quality") })
-                        FilterChip(s.engine == EngineKind.ECO, { vm.setEngine(EngineKind.ECO) }, { Text("Eco") })
+            TopAppBar(
+                title = { Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.titleLarge) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.action_back))
                     }
                 },
             )
-            SwitchRow(
-                "Auto-Eco when hot",
-                "If the phone overheats or Quality can't keep up, switch to Eco at the next sentence. " +
-                    "It never switches back on its own.",
-                s.autoEco,
-                vm::setAutoEco,
-            )
-            SwitchRow(
-                "Save battery by lowering quality",
-                "Also lowers voice quality in battery saver, below 20 % battery, or when the phone is warm. " +
-                    "Off: full quality unless the phone overheats or can't keep up.",
-                s.governorMode == GovernorMode.ADAPTIVE,
-                vm::setSaveBattery,
-            )
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text("Pause between sentences: ${fmt("%.2f×", s.pauseScale)}")
-                Slider(value = s.pauseScale, onValueChange = vm::setPauseScale, valueRange = 0.5f..2.0f, steps = 5)
-            }
-
-            Section("Voices")
-            state.slots.forEach { slot ->
-                ListItem(
-                    headlineContent = { Text("${if (slot.kind == EngineKind.QUALITY) "Quality" else "Eco"} · ${slot.language.name}") },
-                    supportingContent = {
-                        val model = slot.model
-                        Text(
-                            when {
-                                model == null -> "No voice installed for this language"
-                                // Import cannot read the speaker count; the first load records it.
-                                model.voiceCount == 0 -> "${model.displayName} · play once to list its voices"
-                                else -> model.displayName
-                            },
-                        )
-                    },
-                    trailingContent = {
-                        if ((slot.model?.voiceCount ?: 0) > 1) {
-                            AssistChip(onClick = { pickingVoice = slot }, label = { Text(voiceLabel(slot.voiceId)) })
+        },
+    ) { padding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = screenMargin())
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(bottom = 24.dp),
+        ) {
+            SectionTitle(stringResource(R.string.settings_reading))
+            SettingsGroup(
+                listOf(
+                    {
+                        Column(Modifier.padding(16.dp)) {
+                            Text(stringResource(R.string.settings_reader_theme), style = MaterialTheme.typography.bodyLarge)
+                            Supporting(stringResource(R.string.theme_auto_help))
+                            ThemeSwatches(s.readerTheme, vm::setReaderTheme, Modifier.padding(top = 12.dp))
                         }
                     },
-                    modifier = Modifier.clickable(enabled = slot.candidates.size > 1) { picking = slot },
-                )
+                    {
+                        Column(Modifier.padding(horizontal = 16.dp)) {
+                            TextSteppers(
+                                fontScale = s.fontScale,
+                                lineHeight = s.lineHeight,
+                                onFontScale = { vm.setFontScale(s.fontScale + it) },
+                                onLineHeight = { vm.setLineHeight(s.lineHeight + it) },
+                            )
+                        }
+                    },
+                    {
+                        SwitchRow(
+                            stringResource(R.string.settings_follow),
+                            stringResource(R.string.settings_follow_help),
+                            s.followAudio,
+                            vm::setFollowAudio,
+                        )
+                    },
+                ),
+            )
+
+            SectionTitle(stringResource(R.string.settings_listening))
+            SettingsGroup(
+                listOf(
+                    {
+                        Column(Modifier.padding(16.dp)) {
+                            Text(stringResource(R.string.settings_default_engine), style = MaterialTheme.typography.bodyLarge)
+                            Supporting(stringResource(R.string.settings_default_engine_help))
+                            EngineSegments(s.engine, vm::setEngine, Modifier.padding(top = 12.dp))
+                        }
+                    },
+                    { SwitchRow(stringResource(R.string.settings_auto_eco), stringResource(R.string.settings_auto_eco_help), s.autoEco, vm::setAutoEco) },
+                    {
+                        SwitchRow(
+                            stringResource(R.string.settings_save_battery),
+                            stringResource(R.string.settings_save_battery_help),
+                            s.governorMode == GovernorMode.ADAPTIVE,
+                            vm::setSaveBattery,
+                        )
+                    },
+                    {
+                        Column(Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(stringResource(R.string.settings_pause), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                                Text(
+                                    // Locale.ROOT for machine-formatted numbers (Turkish decimal-comma safety).
+                                    String.format(Locale.ROOT, "%.2f×", s.pauseScale),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TABULAR_NUMS),
+                                )
+                            }
+                            Slider(value = s.pauseScale, onValueChange = vm::setPauseScale, valueRange = 0.5f..2.0f, steps = 5)
+                        }
+                    },
+                ),
+            )
+
+            SectionTitle(stringResource(R.string.settings_voices))
+            val voiceRows: List<@Composable () -> Unit> = state.slots.map { slot ->
+                {
+                    VoiceSlotRow(
+                        slot,
+                        onPickModel = { picking = slot.kind to slot.language.ordinal },
+                        onPickVoice = { pickingVoice = slot.kind to slot.language.ordinal },
+                    )
+                }
             }
-
-            Section("Reading")
-            SwitchRow("Follow the audio", "Scroll along with the voice when a book opens.", s.followAudio, vm::setFollowAudio)
-            ListItem(
-                headlineContent = { Text("Font size") },
-                trailingContent = {
-                    Stepper(fmt("%.0f%%", s.fontScale * 100), { vm.setFontScale(s.fontScale - 0.1f) }, { vm.setFontScale(s.fontScale + 0.1f) })
-                },
-            )
-            ListItem(
-                headlineContent = { Text("Line height") },
-                trailingContent = {
-                    Stepper(fmt("%.1f", s.lineHeight), { vm.setLineHeight(s.lineHeight - 0.1f) }, { vm.setLineHeight(s.lineHeight + 0.1f) })
-                },
+            SettingsGroup(
+                voiceRows + listOf<@Composable () -> Unit>(
+                    {
+                        LinkRow(stringResource(R.string.settings_manage_voices), stringResource(R.string.settings_manage_voices_help), onModels)
+                    },
+                ),
             )
 
-            Section("Help")
-            ListItem(
-                headlineContent = { Text("Playback stops with the screen off") },
-                supportingContent = { Text("Battery settings on some phones") },
-                modifier = Modifier.clickable { showBatteryHelp = true },
-            )
-            ListItem(
-                headlineContent = { Text("Licenses") },
-                supportingContent = { Text("Dinle is free software (GPL-3.0-or-later)") },
-                modifier = Modifier.clickable(onClick = onLicenses),
+            SectionTitle(stringResource(R.string.settings_about))
+            SettingsGroup(
+                listOf(
+                    {
+                        LinkRow(stringResource(R.string.settings_battery_help), stringResource(R.string.settings_battery_help_sub)) {
+                            showBatteryHelp = true
+                        }
+                    },
+                    { LinkRow(stringResource(R.string.settings_licenses), stringResource(R.string.settings_licenses_help), onLicenses) },
+                    {
+                        Column(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(16.dp)) {
+                            Text(stringResource(R.string.settings_version, BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodyLarge)
+                            Supporting(stringResource(R.string.settings_offline))
+                        }
+                    },
+                ),
             )
         }
     }
 
-    picking?.let { slot ->
+    slot(picking)?.let { slot ->
         AlertDialog(
             onDismissRequest = { picking = null },
-            confirmButton = { TextButton(onClick = { picking = null }) { Text("Close") } },
-            title = { Text("${if (slot.kind == EngineKind.QUALITY) "Quality" else "Eco"} voice for ${slot.language.name}") },
+            confirmButton = { TextButton(onClick = { picking = null }) { Text(stringResource(R.string.action_close)) } },
+            title = { Text(stringResource(R.string.settings_pick_model, engineName(slot.kind), stringResource(languageName(slot.language)))) },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             text = {
-                Column {
+                Column(Modifier.selectableGroup()) {
                     slot.candidates.forEach { model ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().clickable { vm.setModel(slot, model); picking = null },
-                        ) {
-                            RadioButton(selected = model.id == slot.model?.id, onClick = { vm.setModel(slot, model); picking = null })
-                            Text(model.displayName)
-                        }
+                        RadioRow(model.displayName, model.id == slot.model?.id) { vm.setModel(slot, model); picking = null }
                     }
                 }
             },
         )
     }
 
-    pickingVoice?.let { slot ->
+    slot(pickingVoice)?.let { slot ->
         AlertDialog(
             onDismissRequest = { pickingVoice = null },
-            confirmButton = { TextButton(onClick = { pickingVoice = null }) { Text("Close") } },
-            title = { Text("${if (slot.kind == EngineKind.QUALITY) "Quality" else "Eco"} speaker for ${slot.language.name}") },
+            confirmButton = { TextButton(onClick = { pickingVoice = null }) { Text(stringResource(R.string.action_close)) } },
+            title = { Text(stringResource(R.string.settings_pick_speaker, engineName(slot.kind), stringResource(languageName(slot.language)))) },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             text = {
-                VoiceList(slot.model?.voiceCount ?: 0, slot.voiceId) { vm.setVoice(slot, it); pickingVoice = null }
+                LazyColumn(Modifier.selectableGroup()) {
+                    items((0 until (slot.model?.voiceCount ?: 0)).toList()) { id ->
+                        RadioRow(stringResource(R.string.voice_number, id), id == slot.voiceId) { vm.setVoice(slot, id); pickingVoice = null }
+                    }
+                }
             },
         )
     }
 
-    if (showBatteryHelp) {
-        AlertDialog(
-            onDismissRequest = { showBatteryHelp = false },
-            confirmButton = { TextButton(onClick = { showBatteryHelp = false }) { Text("OK") } },
-            title = { Text("Keep playing with the screen off") },
-            text = { Text(BATTERY_HELP) },
-        )
+    if (showBatteryHelp) BatteryHelpDialog { showBatteryHelp = false }
+}
+
+@Composable
+private fun engineName(kind: EngineKind): String =
+    stringResource(if (kind == EngineKind.QUALITY) R.string.engine_quality else R.string.engine_eco)
+
+@Composable
+private fun Supporting(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 2.dp),
+    )
+}
+
+@Composable
+private fun VoiceSlotRow(slot: VoiceSlot, onPickModel: () -> Unit, onPickVoice: () -> Unit) {
+    val model = slot.model
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 72.dp)
+            .clickable(enabled = slot.candidates.size > 1, onClick = onPickModel)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                stringResource(R.string.settings_voice_slot, engineName(slot.kind), stringResource(languageName(slot.language))),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Supporting(
+                when {
+                    model == null -> stringResource(R.string.settings_no_voice)
+                    // Import cannot read the speaker count; the first load records it.
+                    model.voiceCount == 0 -> stringResource(R.string.settings_play_once, model.displayName)
+                    else -> model.displayName
+                },
+            )
+        }
+        if ((model?.voiceCount ?: 0) > 1) {
+            AssistChip(
+                onClick = onPickVoice,
+                label = { Text(stringResource(R.string.voice_number, slot.voiceId)) },
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 72.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Supporting(detail)
+        }
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+@Composable
+private fun LinkRow(title: String, detail: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 72.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Supporting(detail)
+        }
+        Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun RadioRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 12.dp))
     }
 }
 
@@ -194,45 +343,31 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLicenses: () -
  * PLAN §3.3 "OEM killers": documented, not worked around. Dinle already runs as a media foreground service, which
  * stock Android leaves alone; some vendors stop it anyway unless the app is exempted by hand.
  */
-private const val BATTERY_HELP =
-    "Dinle plays as a media service, which Android keeps running with the screen off. Some phones stop it anyway " +
-        "to save battery. If playback stops by itself:\n\n" +
-        "• Xiaomi / Poco / Redmi (HyperOS, MIUI): Settings › Apps › Dinle › Battery saver › No restrictions, and turn on Autostart.\n" +
-        "• Samsung (One UI): Settings › Apps › Dinle › Battery › Unrestricted; remove Dinle from Sleeping apps.\n" +
-        "• Huawei / Honor: Settings › Battery › App launch › Dinle › Manage manually, all switches on.\n" +
-        "• OnePlus / Oppo / Realme: Settings › Battery › Dinle › Allow background activity.\n" +
-        "• Other phones: Settings › Apps › Dinle › Battery › Unrestricted (or \"Don't optimise\").\n\n" +
-        "dontkillmyapp.com lists more vendors."
-
 @Composable
-private fun Section(title: String) {
-    HorizontalDivider()
-    Text(
-        title,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+private fun BatteryHelpDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_ok)) } },
+        title = { Text(stringResource(R.string.settings_battery_dialog_title)) },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.settings_battery_intro))
+                listOf(
+                    R.string.settings_battery_xiaomi,
+                    R.string.settings_battery_samsung,
+                    R.string.settings_battery_huawei,
+                    R.string.settings_battery_oneplus,
+                    R.string.settings_battery_other,
+                ).forEach { id ->
+                    // A hanging indent: wrapped lines align with the text, not the bullet.
+                    Row {
+                        Text("•", Modifier.width(16.dp))
+                        Text(stringResource(id), Modifier.weight(1f))
+                    }
+                }
+                Text(stringResource(R.string.settings_battery_more))
+            }
+        },
     )
 }
-
-@Composable
-private fun SwitchRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = { Text(detail) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
-        modifier = Modifier.clickable { onChange(!checked) },
-    )
-}
-
-@Composable
-private fun Stepper(value: String, onMinus: () -> Unit, onPlus: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(onClick = onMinus) { Text("−") }
-        Text(value, Modifier.padding(horizontal = 8.dp))
-        OutlinedButton(onClick = onPlus) { Text("+") }
-    }
-}
-
-// Locale.ROOT for machine-formatted numbers (CLAUDE.md: Turkish-I and decimal-comma safety).
-private fun fmt(pattern: String, value: Float): String = String.format(Locale.ROOT, pattern, value)

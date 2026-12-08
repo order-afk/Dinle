@@ -3,6 +3,7 @@ package app.dinle.importer
 import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.util.Log
 import app.dinle.core.tts.EngineKind
 import app.dinle.data.InstalledModel
 import app.dinle.data.ModelRepository
@@ -15,7 +16,7 @@ import java.util.UUID
 sealed interface ModelImportResult {
     /** [licenseText] is shown to the user before the model is used (PLAN Phase 3). */
     data class Imported(val model: InstalledModel, val licenseText: String) : ModelImportResult
-    data class Rejected(val message: String) : ModelImportResult
+    data class Rejected(val reason: Rejection) : ModelImportResult
 }
 
 /**
@@ -28,7 +29,7 @@ class ModelImporter(
     private val models: ModelRepository,
 ) {
     suspend fun importArchive(uri: Uri): ModelImportResult = withStaging { staging ->
-        val input = contentResolver.openInputStream(uri) ?: return@withStaging ModelImportResult.Rejected("Cannot open the file.")
+        val input = contentResolver.openInputStream(uri) ?: return@withStaging ModelImportResult.Rejected(Rejection.CannotOpen)
         input.use { ArchiveExtractor.extract(it, staging) }
         install(staging)
     }
@@ -51,8 +52,12 @@ class ModelImporter(
             val staging = File(modelsDir, "$STAGING_PREFIX${UUID.randomUUID()}").apply { mkdirs() }
             try {
                 block(staging)
+            } catch (_: UnsupportedArchiveException) {
+                ModelImportResult.Rejected(Rejection.NotAnArchive)
             } catch (e: IOException) {
-                ModelImportResult.Rejected(e.message ?: "Could not read the model.")
+                // Includes "Archive entry escapes the destination": still rejected, the detail only goes to the log.
+                Log.w(TAG, "Model import failed: ${e.message}")
+                ModelImportResult.Rejected(Rejection.Unreadable)
             } finally {
                 staging.deleteRecursively()
             }
@@ -61,13 +66,13 @@ class ModelImporter(
     private suspend fun install(staging: File): ModelImportResult {
         val manifest = when (val r = ModelManifest.detect(staging)) {
             is ManifestResult.Valid -> r.manifest
-            is ManifestResult.Rejected -> return ModelImportResult.Rejected(r.reason.message())
+            is ManifestResult.Rejected -> return ModelImportResult.Rejected(r.reason)
         }
         val id = modelId(manifest, staging)
         val target = File(modelsDir, id)
-        if (target.exists()) return ModelImportResult.Rejected("“$id” is already installed. Delete it first to re-import.")
+        if (target.exists()) return ModelImportResult.Rejected(Rejection.AlreadyInstalled(id))
         // Same filesystem, so this is an atomic move: a model directory is either complete or absent.
-        if (!manifest.dir.renameTo(target)) return ModelImportResult.Rejected("Could not move the model into place.")
+        if (!manifest.dir.renameTo(target)) return ModelImportResult.Rejected(Rejection.CannotMove)
 
         val modelCard = File(target, MODEL_CARD).takeIf { it.isFile }?.readText()?.take(MAX_LICENSE_CHARS)
         val model = InstalledModel(
@@ -139,6 +144,7 @@ class ModelImporter(
 
     companion object {
         const val STAGING_PREFIX: String = ".staging-"
+        private const val TAG = "ModelImporter"
         private const val MODEL_CARD = "MODEL_CARD"
         private const val MAX_LICENSE_CHARS = 8_000
 

@@ -1,0 +1,57 @@
+package app.dinle
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.w3c.dom.Element
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+
+/** D2: English and Turkish ship the same keys with the same placeholders (the unit-test working directory is app/). */
+class StringResourcesTest {
+    private class Entry(val translatable: Boolean, val values: List<String>)
+
+    private fun read(path: String): Map<String, Entry> {
+        val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File(path))
+        val out = linkedMapOf<String, Entry>()
+        val root = doc.documentElement
+        for (tag in listOf("string", "plurals")) {
+            val nodes = root.getElementsByTagName(tag)
+            for (i in 0 until nodes.length) {
+                val e = nodes.item(i) as Element
+                val values = if (tag == "string") {
+                    listOf(e.textContent)
+                } else {
+                    val items = e.getElementsByTagName("item")
+                    (0 until items.length).map { items.item(it).textContent }
+                }
+                out[e.getAttribute("name")] = Entry(e.getAttribute("translatable") != "false", values)
+            }
+        }
+        return out
+    }
+
+    private val en = read("src/main/res/values/strings.xml")
+    private val tr = read("src/main/res/values-tr/strings.xml")
+
+    private fun placeholders(values: List<String>): Set<String> =
+        values.flatMap { v -> Regex("%(\\d+)\\$[a-z]").findAll(v.replace("%%", "")).map { it.value } }.toSet()
+
+    @Test fun translatableKeysMatch() {
+        assertEquals(en.filterValues { it.translatable }.keys, tr.keys)
+    }
+
+    @Test fun placeholdersMatch() {
+        tr.forEach { (key, entry) ->
+            assertEquals(key, placeholders(en.getValue(key).values), placeholders(entry.values))
+        }
+    }
+
+    @Test fun noThreeDotEllipsis() {
+        (en.values + tr.values).flatMap { it.values }.forEach { assertTrue(it, "..." !in it) }
+    }
+
+    @Test fun untranslatableKeysStayInEnglishOnly() {
+        en.filterValues { !it.translatable }.keys.forEach { assertTrue(it, it !in tr) }
+    }
+}

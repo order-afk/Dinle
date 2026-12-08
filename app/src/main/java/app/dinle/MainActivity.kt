@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.session.MediaController
@@ -25,6 +26,7 @@ import app.dinle.ui.reader.ReaderScreen
 import app.dinle.ui.settings.LicensesScreen
 import app.dinle.ui.settings.SettingsScreen
 import app.dinle.ui.theme.DinleTheme
+import app.dinle.ui.theme.Palette
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.launch
 
@@ -47,14 +49,24 @@ class MainActivity : ComponentActivity() {
             container.playback.state.collect { if (it.status == PlaybackStatus.PREPARING) askForNotificationsOnce() }
         }
         setContent {
-            DinleTheme {
+            DinleTheme(if (isSystemInDarkTheme()) Palette.NIGHT else Palette.PAPER) {
                 val navigator = rememberNavigator()
                 NavHost(navigator) { route ->
                     when (route) {
                         Route.Library -> LibraryScreen(container, navigator)
-                        Route.Settings -> SettingsScreen(container, onBack = navigator::pop, onLicenses = { navigator.push(Route.Licenses) })
+                        Route.Settings -> SettingsScreen(
+                            container,
+                            onBack = navigator::pop,
+                            onLicenses = { navigator.push(Route.Licenses) },
+                            onModels = { navigator.push(Route.Models) },
+                        )
                         Route.Licenses -> LicensesScreen(onBack = navigator::pop)
-                        is Route.Reader -> ReaderScreen(container, route.bookId, onBack = navigator::pop)
+                        is Route.Reader -> ReaderScreen(
+                            container,
+                            route.bookId,
+                            onBack = navigator::pop,
+                            onOpenModels = { navigator.push(Route.Models) },
+                        )
                         Route.Models -> ModelsScreen(container, onBack = navigator::pop)
                     }
                 }

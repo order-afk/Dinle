@@ -101,4 +101,28 @@ class SettingsRepositoryTest {
         val s = withRepository(file) { it.settings.first() }
         assertEquals(GovernorMode.PREFER_QUALITY, s.governorMode)
     }
+
+    // ---- UI polish v1 §12.1: reader theme ----
+
+    @Test
+    fun readerThemeRoundTrips() {
+        val file = File(tmp.root, "settings.preferences_pb")
+        withRepository(file) { repo -> repo.update { it.copy(readerTheme = ReaderTheme.SEPIA) } }
+        assertEquals(ReaderTheme.SEPIA, withRepository(file) { it.settings.first() }.readerTheme)
+        withRepository(file) { repo -> repo.update { it.copy(readerTheme = ReaderTheme.BLACK) } }
+        assertEquals(ReaderTheme.BLACK, withRepository(file) { it.settings.first() }.readerTheme)
+    }
+
+    @Test
+    fun aMissingReaderThemeIsAuto() {
+        val file = File(tmp.root, "settings.preferences_pb")
+        assertEquals(ReaderTheme.AUTO, withRepository(file) { it.settings.first() }.readerTheme)
+    }
+
+    @Test
+    fun anUnknownReaderThemeIsAuto() {
+        val file = File(tmp.root, "settings.preferences_pb")
+        withStore(file) { store -> store.edit { it[stringPreferencesKey("reader_theme")] = "SPACE" } }
+        assertEquals(ReaderTheme.AUTO, withRepository(file) { it.settings.first() }.readerTheme)
+    }
 }

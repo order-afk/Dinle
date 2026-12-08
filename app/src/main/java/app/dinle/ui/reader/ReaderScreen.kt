@@ -1,34 +1,50 @@
 package app.dinle.ui.reader
 
-import androidx.compose.foundation.clickable
+import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AssistChip
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -38,17 +54,28 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -57,19 +84,31 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.dinle.AppContainer
+import app.dinle.R
+import app.dinle.core.model.BlockKind
 import app.dinle.core.model.Book
 import app.dinle.core.model.BookId
 import app.dinle.core.model.ChapterText
 import app.dinle.core.model.TextSegment
+import app.dinle.core.tts.EngineKind
 import app.dinle.playback.PlaybackEvent
 import app.dinle.playback.ResourceGovernor
+import app.dinle.ui.theme.CardShape
+import app.dinle.ui.theme.DinleTheme
+import app.dinle.ui.theme.DurationMedium
+import app.dinle.ui.theme.DurationShort
+import app.dinle.ui.theme.EmphasizedEasing
+import app.dinle.ui.theme.LocalPalette
+import app.dinle.ui.theme.Palette
+import app.dinle.ui.theme.TABULAR_NUMS
+import app.dinle.ui.theme.bookTextStyle
+import app.dinle.ui.theme.resolve
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.Locale
 
 /** LazyColumn item 0 is the "previous chapter" row, so block b is item b + 1. */
 private const val FIRST_BLOCK_ITEM = 1
@@ -82,7 +121,7 @@ private val RESTORE_TOP_GAP = 48.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
+fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit, onOpenModels: () -> Unit) {
     val vm: ReaderViewModel = viewModel(
         key = "reader-${bookId.value}",
         factory = viewModelFactory {
@@ -96,22 +135,53 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
             }
         },
     )
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val systemDark = isSystemInDarkTheme()
+    // §4.6: the whole reader (bars, sheets, dialogs) takes the reader theme's palette.
+    val palette = settings.readerTheme.resolve(systemDark)
+    SystemBarsFor(palette, systemDark)
+    DinleTheme(palette) {
+        ReaderContent(vm, onBack, onOpenModels)
+    }
+}
+
+/** Status- and navigation-bar icons follow the reader's palette, and go back to the system's on leaving. */
+@Composable
+private fun SystemBarsFor(palette: Palette, systemDark: Boolean) {
+    val window = LocalActivity.current?.window ?: return
+    val view = LocalView.current
+    DisposableEffect(palette, systemDark) {
+        val bars = WindowCompat.getInsetsController(window, view)
+        bars.isAppearanceLightStatusBars = palette.isLight
+        bars.isAppearanceLightNavigationBars = palette.isLight
+        onDispose {
+            bars.isAppearanceLightStatusBars = !systemDark
+            bars.isAppearanceLightNavigationBars = !systemDark
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReaderContent(vm: ReaderViewModel, onBack: () -> Unit, onOpenModels: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val listen by vm.listen.collectAsStateWithLifecycle()
     val voice by vm.voice.collectAsStateWithLifecycle()
-    var sheet by remember { mutableStateOf<ReaderSheet?>(null) }
+    var sheet by rememberSaveable { mutableStateOf<ReaderSheet?>(null) }
     val snackbar = remember { SnackbarHostState() }
+    val resources = LocalResources.current
     LaunchedEffect(vm) {
         vm.events.collect { event ->
             if (event is PlaybackEvent.AutoEco) {
-                snackbar.showSnackbar(
-                    when (event.cause) {
-                        ResourceGovernor.Cause.RUNWAY ->
-                            "Quality can't keep up on this phone right now: switched to Eco. Tap Eco to go back to Quality."
-                        else -> "The phone is very hot: switched to Eco. Tap Eco to go back to Quality."
-                    },
+                val result = snackbar.showSnackbar(
+                    message = resources.getString(
+                        if (event.cause == ResourceGovernor.Cause.RUNWAY) R.string.autoeco_runway else R.string.autoeco_hot,
+                    ),
+                    actionLabel = resources.getString(R.string.autoeco_use_quality),
+                    duration = SnackbarDuration.Long,
                 )
+                if (result == SnackbarResult.ActionPerformed) vm.useEngine(EngineKind.QUALITY)
             }
         }
     }
@@ -119,99 +189,183 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
     val probe = remember { ViewportProbe() }
     val book = state.book
     val chapter = state.chapter
+    val engine = listen.engine ?: settings.engine
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        book?.chapters?.getOrNull(state.chapterIndex)?.title ?: book?.title.orEmpty(),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
-                actions = {
-                    TextButton(onClick = { sheet = ReaderSheet.Contents }, enabled = book != null) { Text("Contents") }
-                    TextButton(onClick = { sheet = ReaderSheet.Text }) { Text("Aa") }
-                },
-            )
-        },
+        topBar = { ReaderTopBar(book, state.chapterIndex, onBack, onContents = { sheet = ReaderSheet.Contents }, onText = { sheet = ReaderSheet.Text }) },
         bottomBar = {
             if (book != null) {
+                // The audible (or last spoken) sentence's place in the displayed chapter.
+                val progressRef = chapter?.let { if (listen.active) listen.current else vm.lastSpoken(it) }
+                val chapterProgress = if (chapter != null && progressRef?.chapterIndex == chapter.chapterIndex && chapter.segments.isNotEmpty()) {
+                    (progressRef.segmentIndex + 1f) / chapter.segments.size
+                } else {
+                    null
+                }
                 ListenBar(
                     listen = listen,
-                    engine = listen.engine ?: settings.engine,
+                    engine = engine,
+                    speed = settings.speed,
+                    chapterProgress = chapterProgress,
                     onPlayPause = { vm.onPlayPause(probe.read()) },
                     onSkip = vm::skip,
-                    onToggleEngine = vm::toggleEngine,
-                    speed = settings.speed,
-                    onSpeed = { sheet = ReaderSheet.Speed },
-                    onSleep = { sheet = ReaderSheet.Sleep },
-                    voice = voice?.current,
-                    onVoice = { sheet = ReaderSheet.Voice },
+                    onOpenListening = { sheet = ReaderSheet.Listening },
+                    onOpenModels = onOpenModels,
                 )
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            val error = state.error
             when {
-                state.error != null -> Text(state.error.orEmpty(), Modifier.align(Alignment.Center))
-                book == null || chapter == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                error != null -> ReaderErrorView(
+                    error,
+                    onRetry = { vm.openChapter(state.chapterIndex) },
+                    onBack = onBack,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                book == null || chapter == null -> Loading(Modifier.align(Alignment.Center))
                 else -> {
-                    val baseStyle = MaterialTheme.typography.bodyLarge.let {
-                        val size = 18.sp * settings.fontScale
-                        it.copy(fontSize = size, lineHeight = size * settings.lineHeight)
-                    }
+                    val bookStyle = bookTextStyle(settings.fontScale, settings.lineHeight, book.language, MaterialTheme.colorScheme.onSurface)
                     // key: a new chapter gets a fresh list state and layout cache.
                     key(state.chapterIndex) {
-                        ChapterList(book, state, chapter, listen, baseStyle, vm, probe)
+                        ChapterList(book, state, chapter, listen, bookStyle, vm, probe, onBack)
                     }
-                    if (listen.active && !state.follow) {
-                        AssistChip(
-                            onClick = vm::returnToAudio,
-                            label = { Text("Return to audio") },
-                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
-                        )
-                    }
+                    ReturnPill(
+                        visible = listen.active && !state.follow,
+                        onClick = vm::returnToAudio,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+                    )
                 }
             }
         }
     }
 
     when (sheet) {
-        ReaderSheet.Contents -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
-            LazyColumn {
-                itemsIndexed(book?.chapters.orEmpty()) { i, ch ->
-                    ListItem(
-                        headlineContent = { Text(ch.title) },
-                        trailingContent = { if (i == state.chapterIndex) Text("•") },
-                        modifier = Modifier.fillMaxWidth().clickable { sheet = null; vm.openChapter(i) },
-                    )
-                }
-            }
+        ReaderSheet.Contents -> book?.let {
+            ContentsSheet(it, state.chapterIndex, listen, onPick = { i -> sheet = null; vm.openChapter(i) }, onDismiss = { sheet = null })
         }
-        ReaderSheet.Text -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Stepper("Font size", String.format(Locale.ROOT, "%.0f%%", settings.fontScale * 100), { vm.setFontScale(-0.1f) }, { vm.setFontScale(0.1f) })
-                Stepper("Line height", String.format(Locale.ROOT, "%.1f", settings.lineHeight), { vm.setLineHeight(-0.1f) }, { vm.setLineHeight(0.1f) })
-            }
-        }
-        ReaderSheet.Speed -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
-            SpeedSheet(settings.speed) { sheet = null; vm.setSpeed(it) }
-        }
-        ReaderSheet.Voice -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
-            voice?.let { v -> VoiceList(v.count, v.current) { sheet = null; vm.setVoice(it) } }
-        }
-        ReaderSheet.Sleep -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
-            SleepSheet(listen.sleepTimer) { sheet = null; vm.setSleepTimer(it) }
-        }
+        ReaderSheet.Text -> TextThemeSheet(settings, vm, onDismiss = { sheet = null })
+        ReaderSheet.Listening -> ListeningSheet(listen, engine, settings.speed, voice, vm, onDismiss = { sheet = null })
         null -> Unit
     }
 }
 
-private enum class ReaderSheet { Contents, Text, Speed, Voice, Sleep }
+private enum class ReaderSheet { Contents, Text, Listening }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReaderTopBar(book: Book?, chapterIndex: Int, onBack: () -> Unit, onContents: () -> Unit, onText: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    // Pinned (D14): the viewport height must not change while a chapter is shown.
+    TopAppBar(
+        title = {
+            Column {
+                Text(book?.title.orEmpty(), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val chapterTitle = book?.chapters?.getOrNull(chapterIndex)?.title.orEmpty()
+                Text(
+                    when {
+                        book == null -> ""
+                        chapterTitle.isBlank() -> stringResource(R.string.chapter_number, chapterIndex + 1)
+                        else -> chapterTitle
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+        navigationIcon = {
+            IconButton(onClick = onBack) {
+                Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.action_back))
+            }
+        },
+        actions = {
+            IconButton(onClick = onContents, enabled = book != null) {
+                Icon(painterResource(R.drawable.ic_toc), contentDescription = stringResource(R.string.reader_contents))
+            }
+            IconButton(onClick = onText) {
+                Icon(painterResource(R.drawable.ic_text_format), contentDescription = stringResource(R.string.reader_text_and_theme))
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.surface, scrolledContainerColor = colors.surface),
+        modifier = Modifier.drawBehind {
+            val y = size.height - 0.5.dp.toPx()
+            drawLine(colors.outlineVariant, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+        },
+    )
+}
+
+@Composable
+private fun Loading(modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 3.dp)
+        Text(
+            stringResource(R.string.reader_opening),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+    }
+}
+
+@Composable
+private fun ReaderErrorView(error: ReaderError, onRetry: () -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.widthIn(max = 360.dp).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(
+            painterResource(R.drawable.ic_info),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(32.dp),
+        )
+        Text(
+            stringResource(
+                when (error) {
+                    ReaderError.BookMissing -> R.string.reader_error_book_missing
+                    ReaderError.ChapterUnreadable -> R.string.reader_error_chapter
+                },
+            ),
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 12.dp, bottom = 16.dp),
+        )
+        if (error == ReaderError.ChapterUnreadable) {
+            OutlinedButton(onClick = onRetry) { Text(stringResource(R.string.action_try_again)) }
+        }
+        TextButton(onClick = onBack) { Text(stringResource(R.string.action_back_to_library)) }
+    }
+}
+
+/** Overlays the list (it never resizes the viewport); only while listening and not following. */
+@Composable
+private fun ReturnPill(visible: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn(tween(DurationMedium, easing = EmphasizedEasing)) + slideInVertically(tween(DurationMedium)) { it / 2 },
+        exit = fadeOut(tween(DurationShort)),
+    ) {
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.inverseSurface,
+            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            shadowElevation = if (LocalPalette.current.isLight) 3.dp else 0.dp,
+            modifier = Modifier.minimumInteractiveComponentSize(),
+        ) {
+            Row(
+                Modifier.height(40.dp).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_graphic_eq), contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(stringResource(R.string.reader_return_to_audio), style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
 
 /** Lets the bottom bar read the list's viewport on demand; set by the chapter list currently shown. */
 class ViewportProbe {
@@ -221,29 +375,22 @@ class ViewportProbe {
 }
 
 @Composable
-private fun Stepper(label: String, value: String, onMinus: () -> Unit, onPlus: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Text(label, Modifier.weight(1f))
-        OutlinedButton(onClick = onMinus) { Text("−") }
-        Text(value, Modifier.padding(horizontal = 12.dp))
-        OutlinedButton(onClick = onPlus) { Text("+") }
-    }
-}
-
-@Composable
 private fun ChapterList(
     book: Book,
     state: ReaderUiState,
     chapter: ChapterText,
     listen: ListenState,
-    baseStyle: TextStyle,
+    bookStyle: TextStyle,
     vm: ReaderViewModel,
     probe: ViewportProbe,
+    onBack: () -> Unit,
 ) {
     val listState = rememberLazyListState()
     // Cached per visible block (§3.1 viewport anchor); entries leave with their items.
     val layouts = remember { mutableStateMapOf<Int, TextLayoutResult>() }
     val topGapPx = with(LocalDensity.current) { RESTORE_TOP_GAP.toPx() }
+    // Half a line between blocks (spec §5.3); spacing goes between items, never above a block's text.
+    val blockGap = with(LocalDensity.current) { (bookStyle.lineHeight * 0.5f).toDp() }
     val selected = state.selectedSegment?.let { chapter.segments.getOrNull(it) }
     // Audible segment while active; the last spoken one (dim underline) otherwise. Only if it is in this chapter.
     val spokenRef = if (listen.active) listen.current else vm.lastSpoken(chapter)
@@ -261,20 +408,22 @@ private fun ChapterList(
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.widthIn(max = 640.dp).fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(blockGap),
     ) {
         item(key = "prev") {
-            val prev = book.chapters.getOrNull(state.chapterIndex - 1)
-            if (prev != null) {
-                TextButton(onClick = { vm.openChapter(prev.index) }) { Text("← ${prev.title}") }
-            } else {
-                Box(Modifier.padding(top = 8.dp))
-            }
+            ChapterHeader(book, chapter, state.chapterIndex, onPrevious = vm::openChapter)
         }
         if (chapter.blocks.isEmpty()) {
-            item(key = "empty") { Text("This chapter has no text.") }
+            item(key = "empty") {
+                Text(
+                    stringResource(R.string.reader_empty_chapter),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 24.dp),
+                )
+            }
         }
         items(count = chapter.blocks.size, key = { "b$it" }) { b ->
             val block = chapter.blocks[b]
@@ -294,19 +443,89 @@ private fun ChapterList(
                 text = text,
                 kind = block.kind,
                 marks = marks,
-                baseStyle = baseStyle,
+                bookStyle = bookStyle,
                 onLayout = { layouts[b] = it },
                 onTap = { vm.onTap(b, it) },
             )
         }
         item(key = "next") {
             val next = book.chapters.getOrNull(state.chapterIndex + 1)
-            if (next != null) {
-                TextButton(onClick = { vm.openChapter(next.index) }, modifier = Modifier.padding(vertical = 24.dp)) {
-                    Text("${next.title} →")
-                }
+            if (next != null) NextChapterCard(next.title, next.index, onOpen = { vm.openChapter(next.index) }) else TheEnd(onBack)
+        }
+    }
+}
+
+/** Item 0, the only place for the chapter header (I2): previous link, "Chapter n of m", the title and a rule. */
+@Composable
+private fun ChapterHeader(book: Book, chapter: ChapterText, index: Int, onPrevious: (Int) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp)) {
+        val prev = book.chapters.getOrNull(index - 1)
+        if (prev != null) {
+            TextButton(onClick = { onPrevious(prev.index) }) {
+                Text(stringResource(R.string.reader_previous_chapter), style = MaterialTheme.typography.labelLarge, color = colors.primary)
             }
         }
+        Spacer(Modifier.height(if (prev != null) 16.dp else 32.dp))
+        Text(
+            stringResource(R.string.chapter_of, index + 1, book.chapters.size),
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = TABULAR_NUMS),
+            color = colors.onSurfaceVariant,
+        )
+        val title = book.chapters.getOrNull(index)?.title.orEmpty()
+        if (title.isNotBlank() && !firstBlockRepeats(chapter, title)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = colors.onSurface,
+                modifier = Modifier.padding(top = 4.dp).semantics { heading() },
+            )
+        }
+        Box(Modifier.padding(top = 16.dp).width(48.dp).height(1.dp).drawBehind { drawRect(colors.outlineVariant) })
+    }
+}
+
+/** The chapter's first block is a HEADING saying the title already: don't print it twice. */
+private fun firstBlockRepeats(chapter: ChapterText, title: String): Boolean {
+    val first = chapter.blocks.firstOrNull()?.takeIf { it.kind == BlockKind.HEADING } ?: return false
+    fun norm(s: String) = s.trim().replace(Regex("\\s+"), " ").lowercase()
+    return norm(chapter.text.substring(first.start, first.end)) == norm(title)
+}
+
+@Composable
+private fun NextChapterCard(title: String, index: Int, onOpen: () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(top = 32.dp, bottom = 48.dp)) {
+        Surface(onClick = onOpen, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = CardShape, modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.reader_next_chapter),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        title.ifBlank { stringResource(R.string.chapter_number, index + 1) },
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TheEnd(onBack: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            stringResource(R.string.reader_the_end),
+            style = MaterialTheme.typography.headlineSmall.copy(fontStyle = FontStyle.Italic),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        HorizontalDivider(Modifier.padding(vertical = 16.dp).width(48.dp), thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+        TextButton(onClick = onBack) { Text(stringResource(R.string.action_back_to_library)) }
     }
 }
 

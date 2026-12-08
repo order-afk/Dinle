@@ -21,6 +21,9 @@ import kotlinx.coroutines.flow.map
  */
 enum class GovernorMode { PREFER_QUALITY, ADAPTIVE }
 
+/** UI polish v1 §12.1: the reader's palette. AUTO follows the phone's light or dark setting. */
+enum class ReaderTheme { AUTO, PAPER, SEPIA, NIGHT, BLACK }
+
 data class Settings(
     val engine: EngineKind = EngineKind.QUALITY,
     val qualityModelIds: Map<BookLanguage, String> = emptyMap(),
@@ -34,6 +37,7 @@ data class Settings(
     val followAudio: Boolean = true,
     val autoEco: Boolean = true,
     val governorMode: GovernorMode = GovernorMode.PREFER_QUALITY,
+    val readerTheme: ReaderTheme = ReaderTheme.AUTO,
 ) {
     fun modelIdFor(kind: EngineKind, language: BookLanguage): String? = when (kind) {
         EngineKind.QUALITY -> qualityModelIds[language]
@@ -75,6 +79,7 @@ private object Keys {
     val followAudio = booleanPreferencesKey("follow_audio")
     val autoEco = booleanPreferencesKey("auto_eco")
     val governorMode = stringPreferencesKey("governor_mode")
+    val readerTheme = stringPreferencesKey("reader_theme")
     fun qualityModel(l: BookLanguage) = stringPreferencesKey("quality_model_${l.tag}")
     fun ecoModel(l: BookLanguage) = stringPreferencesKey("eco_model_${l.tag}")
     fun qualityVoice(l: BookLanguage) = intPreferencesKey("quality_voice_${l.tag}")
@@ -104,6 +109,7 @@ private fun Preferences.toSettings(): Settings {
         autoEco = this[Keys.autoEco] ?: d.autoEco,
         // A missing or unknown value reads as the default: no migration for existing installs.
         governorMode = GovernorMode.entries.firstOrNull { it.name == this[Keys.governorMode] } ?: d.governorMode,
+        readerTheme = this[Keys.readerTheme]?.let { runCatching { ReaderTheme.valueOf(it) }.getOrNull() } ?: d.readerTheme,
     )
 }
 
@@ -120,4 +126,5 @@ private fun MutablePreferences.write(s: Settings) {
     this[Keys.followAudio] = s.followAudio
     this[Keys.autoEco] = s.autoEco
     this[Keys.governorMode] = s.governorMode.name
+    this[Keys.readerTheme] = s.readerTheme.name
 }

@@ -1,0 +1,199 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Turkish UI (spec Appendix A): formal "siz" in sentences, bare imperative on buttons; no suffix on a format argument. -->
+<resources>
+    <!-- A.1 Common -->
+    <string name="action_back">Geri</string>
+    <string name="action_close">Kapat</string>
+    <string name="action_cancel">Vazgeç</string>
+    <string name="action_ok">Tamam</string>
+    <string name="action_remove">Kaldır</string>
+    <string name="action_try_again">Tekrar dene</string>
+    <string name="action_get_voices">Ses ekle</string>
+    <string name="action_back_to_library">Kitaplığa dön</string>
+    <string name="cd_settings">Ayarlar</string>
+    <string name="cd_voices">Sesler</string>
+    <string name="percent_value">%%%1$d</string>
+    <string name="chapter_of">Bölüm %1$d / %2$d</string>
+    <string name="chapter_number">Bölüm %1$d</string>
+    <string name="dialog_remove_title">“%1$s” kaldırılsın mı?</string>
+    <string name="engine_quality">Kalite</string>
+    <string name="engine_eco">Eko</string>
+    <string name="engine_quality_lowered">Kalite ↓</string>
+    <string name="voice_number">Ses %1$d</string>
+
+    <!-- A.2 Library -->
+    <string name="library_title">Kitaplık</string>
+    <string name="library_add_book">Kitap ekle</string>
+    <string name="library_adding">Ekleniyor…</string>
+    <string name="library_continue">Kaldığınız yer</string>
+    <string name="library_now_listening">Şu an dinleniyor</string>
+    <string name="library_paused">Duraklatıldı</string>
+    <string name="library_new">Yeni</string>
+    <string name="library_read_percent">%%%1$d okundu</string>
+    <string name="cd_book">%1$s. %2$s</string>
+    <string name="cd_book_with_author">%1$s, %2$s. %3$s</string>
+    <string name="cd_book_options">%1$s için seçenekler</string>
+    <string name="library_book_language">Kitabın dili</string>
+    <string name="library_remove_book">Kitaplıktan kaldır</string>
+    <string name="library_remove_body">Kitap ve kaldığınız yer bu telefondan silinir. Yüklü sesleriniz silinmez.</string>
+    <string name="library_empty_title">Rafınız boş</string>
+    <string name="library_empty_body">Okumaya ve dinlemeye başlamak için telefonunuzdan bir EPUB ekleyin.</string>
+    <string name="library_no_voices_title">Henüz ses yok</string>
+    <string name="library_no_voices_body">Şimdi okuyabilirsiniz. Dinlemek için bir ses paketi ekleyin.</string>
+    <string name="library_duplicate">Bu kitap zaten kitaplığınızda.</string>
+    <string name="library_import_failed">Bu kitap eklenemedi (%1$s).</string>
+
+    <!-- A.3 Reader and contents -->
+    <string name="reader_opening">Açılıyor…</string>
+    <string name="reader_contents">İçindekiler</string>
+    <string name="reader_text_and_theme">Yazı ve tema</string>
+    <string name="reader_previous_chapter">Önceki bölüm</string>
+    <string name="reader_next_chapter">Sonraki bölüm</string>
+    <string name="reader_the_end">Son</string>
+    <string name="reader_empty_chapter">Bu bölümde metin yok.</string>
+    <string name="reader_error_book_missing">Bu kitap artık bu telefonda yok.</string>
+    <string name="reader_error_chapter">Bu bölüm açılamadı.</string>
+    <string name="reader_return_to_audio">Sese dön</string>
+    <string name="contents_current">Şu anki bölüm</string>
+    <string name="contents_playing">Sesli okunuyor</string>
+
+    <!-- A.4 Dock and playback -->
+    <string name="cd_previous_sentence">Önceki cümle</string>
+    <string name="cd_next_sentence">Sonraki cümle</string>
+    <string name="cd_play">Oynat</string>
+    <string name="cd_pause">Duraklat</string>
+    <string name="cd_resume">Sürdür</string>
+    <string name="state_preparing_audio">Ses hazırlanıyor</string>
+    <string name="cd_engine">Ses motoru: %1$s</string>
+    <string name="cd_engine_lowered">Ses motoru: Kalite, oynatma akıcı kalsın diye düşürüldü</string>
+    <string name="cd_speed">Hız %1$s</string>
+    <string name="dock_sleep">Uyku</string>
+    <string name="dock_sleep_at">Uyku %1$s</string>
+    <string name="dock_sleep_chapter_end">Uyku: bölüm sonu</string>
+    <string name="cd_sleep_off">Uyku zamanlayıcısı kapalı</string>
+    <string name="cd_sleep_on">Uyku zamanlayıcısı: %1$s</string>
+    <string name="error_no_model">Bu kitabın dili için yüklü ses yok.</string>
+    <string name="error_model_load">Ses yüklenemedi.</string>
+    <string name="error_low_memory">Bu ses için bellek yetmiyor. Eko\'yu deneyin.</string>
+    <string name="error_synthesis">Ses bu cümlede durdu. Yeniden denemek için Oynat\'a basın.</string>
+    <string name="error_audio_output">Ses çıkışı başarısız oldu. Kulaklığınızı veya hoparlörünüzü kontrol edin.</string>
+    <string name="error_unknown">Oynatma durdu.</string>
+    <string name="engine_switch_failed">Ses motoru değiştirilemedi. %1$s</string>
+    <string name="autoeco_runway">Kalite şu an bu telefonda yetişemiyor; Eko devraldı.</string>
+    <string name="autoeco_hot">Telefon çok ısındı; Eko devraldı.</string>
+    <string name="autoeco_use_quality">Kaliteye dön</string>
+
+    <!-- A.5 Listening sheet -->
+    <string name="listening_title">Dinleme</string>
+    <string name="listening_engine">Ses motoru</string>
+    <string name="listening_quality_help">En doğal ses. Daha çok pil harcar ve telefonu ısıtır.</string>
+    <string name="listening_eco_help">Daha hafif bir ses. Daha az pil harcar, telefon serin kalır.</string>
+    <string name="listening_lowered_help">Oynatma akıcı kalsın diye kalite şimdilik düşürüldü.</string>
+    <string name="listening_voice">Ses</string>
+    <string name="cd_previous_voice">Önceki ses</string>
+    <string name="cd_next_voice">Sonraki ses</string>
+    <string name="listening_speed">Hız</string>
+    <string name="listening_sleep">Uyku zamanlayıcısı</string>
+    <string name="sleep_off">Kapalı</string>
+    <string name="sleep_end_of_chapter">Bölüm sonunda</string>
+    <string name="sleep_stops_at">Durma saati: %1$s</string>
+
+    <!-- A.6 Text & theme -->
+    <string name="theme_title">Tema</string>
+    <string name="theme_auto">Otomatik</string>
+    <string name="theme_paper">Kâğıt</string>
+    <string name="theme_sepia">Sepya</string>
+    <string name="theme_night">Gece</string>
+    <string name="theme_black">Siyah</string>
+    <string name="theme_auto_help">Otomatik, telefonun açık veya koyu ayarını izler.</string>
+    <string name="text_size">Yazı boyutu</string>
+    <string name="line_spacing">Satır aralığı</string>
+    <string name="cd_text_smaller">Yazıyı küçült</string>
+    <string name="cd_text_larger">Yazıyı büyüt</string>
+    <string name="cd_spacing_less">Satır aralığını azalt</string>
+    <string name="cd_spacing_more">Satır aralığını artır</string>
+
+    <!-- A.7 Settings -->
+    <string name="settings_title">Ayarlar</string>
+    <string name="settings_reading">Okuma</string>
+    <string name="settings_listening">Dinleme</string>
+    <string name="settings_voices">Sesler</string>
+    <string name="settings_about">Hakkında</string>
+    <string name="settings_reader_theme">Okuma teması</string>
+    <string name="settings_follow">Sesi takip et</string>
+    <string name="settings_follow_help">Kitap açıldığında metin sesle birlikte kayar.</string>
+    <string name="settings_default_engine">Varsayılan ses motoru</string>
+    <string name="settings_default_engine_help">Kalite en iyi sesi verir; Eko daha az pil harcar ve daha serin kalır.</string>
+    <string name="settings_auto_eco">Isınınca Eko\'ya geç</string>
+    <string name="settings_auto_eco_help">Telefon aşırı ısınırsa ya da Kalite yetişemezse Dinle bir sonraki cümlede Eko\'ya geçer. Kendiliğinden geri dönmez.</string>
+    <string name="settings_save_battery">Kaliteyi düşürerek pil tasarrufu yap</string>
+    <string name="settings_save_battery_help" formatted="false">Pil tasarrufu modunda, pil %20\'nin altındayken veya telefon ısındığında da ses kalitesini düşürür. Kapalıyken, telefon aşırı ısınmadıkça ya da yetişemedikçe kalite tam kalır.</string>
+    <string name="settings_pause">Cümleler arası duraklama</string>
+    <string name="settings_no_voice">Bu dil için yüklü ses yok</string>
+    <string name="settings_play_once">%1$s · seslerini görmek için bir kez oynatın</string>
+    <string name="settings_pick_model">%2$s için %1$s sesi</string>
+    <string name="settings_pick_speaker">%2$s için %1$s konuşmacısı</string>
+    <string name="settings_manage_voices">Ses paketlerini yönet</string>
+    <string name="settings_manage_voices_help">Ses ekleyin, inceleyin veya kaldırın</string>
+    <string name="settings_battery_help">Ekran kapanınca oynatma duruyor</string>
+    <string name="settings_battery_help_sub">Bazı telefonlarda pil ayarları</string>
+    <string name="settings_battery_dialog_title">Ekran kapalıyken oynatmaya devam</string>
+    <string name="settings_battery_intro">Dinle, Android\'in ekran kapalıyken de çalışır tuttuğu bir medya hizmeti olarak oynatır. Bazı telefonlar pil tasarrufu için onu yine de durdurur. Oynatma kendiliğinden duruyorsa:</string>
+    <string name="settings_battery_xiaomi">Xiaomi / Poco / Redmi (HyperOS, MIUI): Ayarlar › Uygulamalar › Dinle › Pil tasarrufu › Kısıtlama yok; ayrıca Otomatik başlatma seçeneğini açın.</string>
+    <string name="settings_battery_samsung">Samsung (One UI): Ayarlar › Uygulamalar › Dinle › Pil › Kısıtlanmamış; Dinle\'yi Uyuyan uygulamalar listesinden çıkarın.</string>
+    <string name="settings_battery_huawei">Huawei / Honor: Ayarlar › Pil › Uygulama başlatma › Dinle › Manuel olarak yönet; tüm anahtarları açın.</string>
+    <string name="settings_battery_oneplus">OnePlus / Oppo / Realme: Ayarlar › Pil › Dinle › Arka plan etkinliğine izin ver.</string>
+    <string name="settings_battery_other">Diğer telefonlar: Ayarlar › Uygulamalar › Dinle › Pil › Kısıtlanmamış (veya “Optimize etme”).</string>
+    <string name="settings_battery_more">Diğer üreticiler için: dontkillmyapp.com</string>
+    <string name="settings_licenses">Lisanslar</string>
+    <string name="settings_licenses_help">Dinle özgür yazılımdır (GPL-3.0-or-later)</string>
+    <string name="settings_version">Sürüm %1$s</string>
+    <string name="settings_offline">Çevrimdışı çalışır: ağ erişimi, analiz ve hesap yok.</string>
+
+    <!-- A.8 Voices -->
+    <string name="voices_title">Sesler</string>
+    <string name="voices_empty">Henüz yüklü ses yok</string>
+    <string name="voices_intro_title">Ses nasıl eklenir</string>
+    <string name="voices_step_1">Tarayıcınızda bir Supertonic 3 veya Piper ses paketi indirin.</string>
+    <string name="voices_step_2">“Ses ekle” düğmesine dokunun ve .tar.bz2 dosyasını ya da açılmış klasörünü seçin.</string>
+    <string name="voices_step_3">Lisansını okuyun, ardından her dil için sesi Ayarlar bölümünden seçin.</string>
+    <string name="voices_open_download">İndirme sayfasını aç</string>
+    <string name="voices_no_browser">İndirme sayfasını açacak bir tarayıcı yüklü değil.</string>
+    <string name="voices_add">Ses ekle</string>
+    <string name="voices_adding">Ses ekleniyor…</string>
+    <string name="voices_add_file">Ses paketi dosyası</string>
+    <string name="voices_add_file_help">.tar.bz2 veya .zip</string>
+    <string name="voices_add_folder">Açılmış klasör</string>
+    <string name="voices_add_folder_help">Model dosyalarını içeren bir klasör</string>
+    <string name="voices_group_quality">Kalite · Supertonic 3</string>
+    <string name="voices_group_eco">Eko · Piper</string>
+    <string name="cd_remove_voice">%1$s sesini kaldır</string>
+    <string name="voices_remove_body">Bu telefonda %1$s yer açılır. Daha sonra aynı dosyadan yeniden ekleyebilirsiniz.</string>
+    <string name="voices_licence_title">Lisans: %1$s</string>
+    <string name="voices_not_added">Eklenmedi: %1$s</string>
+    <string name="reject_missing_files">Eksik model dosyaları: %1$s</string>
+    <string name="reject_empty_files">Boş model dosyaları: %1$s</string>
+    <string name="reject_multiple_onnx">Bir Piper sesi tam olarak bir .onnx dosyası içermelidir. Bulunanlar: %1$s</string>
+    <string name="reject_unknown_language">Yalnızca İngilizce (en_*) ve Türkçe (tr_*) Piper sesleri desteklenir.</string>
+    <string name="reject_unrecognized">Bu bir Supertonic 3 veya Piper (sherpa-onnx) sesi değil.</string>
+    <string name="reject_cannot_open">Dosya açılamadı.</string>
+    <string name="reject_not_archive">.tar.bz2 veya .zip arşivi değil.</string>
+    <string name="reject_unreadable">Ses paketi okunamadı.</string>
+    <string name="reject_already_installed">“%1$s” zaten yüklü. Yeniden eklemek için önce kaldırın.</string>
+    <string name="reject_cannot_move">Ses kaydedilemedi.</string>
+
+    <!-- A.9 Licenses -->
+    <string name="licenses_title">Lisanslar</string>
+    <string name="licenses_intro">Dinle, GPL-3.0-or-later lisanslı özgür yazılımdır. Aşağıda listelenen projeler, yazı tipleri ve sesler üzerine kuruludur.</string>
+    <string name="licenses_english_note">Lisans metinleri yayımlandıkları dilde, İngilizce olarak gösterilir.</string>
+
+    <!-- A.10 Plurals -->
+    <plurals name="sleep_minutes">
+        <item quantity="one">%1$d dakika</item>
+        <item quantity="other">%1$d dakika</item>
+    </plurals>
+    <plurals name="voices_speakers">
+        <item quantity="one">%1$d konuşmacı</item>
+        <item quantity="other">%1$d konuşmacı</item>
+    </plurals>
+</resources>
