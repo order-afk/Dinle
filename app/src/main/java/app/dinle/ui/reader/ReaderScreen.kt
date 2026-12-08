@@ -227,7 +227,7 @@ private fun ReaderContent(vm: ReaderViewModel, onBack: () -> Unit, onOpenModels:
                 )
                 book == null || chapter == null -> Loading(Modifier.align(Alignment.Center))
                 else -> {
-                    val bookStyle = bookTextStyle(settings.fontScale, settings.lineHeight, book.language, MaterialTheme.colorScheme.onSurface)
+                    val bookStyle = bookTextStyle(settings.fontScale, settings.lineHeight, rememberReaderTextShaping(book.language), MaterialTheme.colorScheme.onSurface)
                     // key: a new chapter gets a fresh list state and layout cache.
                     key(state.chapterIndex) {
                         ChapterList(book, state, chapter, listen, bookStyle, vm, probe, onBack)
@@ -262,7 +262,7 @@ private fun ReaderTopBar(book: Book?, chapterIndex: Int, onBack: () -> Unit, onC
     TopAppBar(
         title = {
             Column {
-                Text(book?.title.orEmpty(), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(book?.title.orEmpty(), style = rememberReaderTextShaping(book?.language).applyTo(MaterialTheme.typography.titleMedium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val chapterTitle = book?.chapters?.getOrNull(chapterIndex)?.title.orEmpty()
                 Text(
                     when {
@@ -386,6 +386,8 @@ private fun ChapterList(
     onBack: () -> Unit,
 ) {
     val listState = rememberLazyListState()
+    // Book-derived titles are set in Literata too: they get the same shaping as the body (N8).
+    val shaping = rememberReaderTextShaping(book.language)
     // Cached per visible block (§3.1 viewport anchor); entries leave with their items.
     val layouts = remember { mutableStateMapOf<Int, TextLayoutResult>() }
     val topGapPx = with(LocalDensity.current) { RESTORE_TOP_GAP.toPx() }
@@ -413,7 +415,7 @@ private fun ChapterList(
         verticalArrangement = Arrangement.spacedBy(blockGap),
     ) {
         item(key = "prev") {
-            ChapterHeader(book, chapter, state.chapterIndex, onPrevious = vm::openChapter)
+            ChapterHeader(book, chapter, state.chapterIndex, shaping, onPrevious = vm::openChapter)
         }
         if (chapter.blocks.isEmpty()) {
             item(key = "empty") {
@@ -450,14 +452,14 @@ private fun ChapterList(
         }
         item(key = "next") {
             val next = book.chapters.getOrNull(state.chapterIndex + 1)
-            if (next != null) NextChapterCard(next.title, next.index, onOpen = { vm.openChapter(next.index) }) else TheEnd(onBack)
+            if (next != null) NextChapterCard(next.title, next.index, shaping, onOpen = { vm.openChapter(next.index) }) else TheEnd(onBack)
         }
     }
 }
 
 /** Item 0, the only place for the chapter header (I2): previous link, "Chapter n of m", the title and a rule. */
 @Composable
-private fun ChapterHeader(book: Book, chapter: ChapterText, index: Int, onPrevious: (Int) -> Unit) {
+private fun ChapterHeader(book: Book, chapter: ChapterText, index: Int, shaping: ReaderTextShaping, onPrevious: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp)) {
         val prev = book.chapters.getOrNull(index - 1)
@@ -476,7 +478,7 @@ private fun ChapterHeader(book: Book, chapter: ChapterText, index: Int, onPrevio
         if (title.isNotBlank() && !firstBlockRepeats(chapter, title)) {
             Text(
                 title,
-                style = MaterialTheme.typography.headlineSmall,
+                style = shaping.applyTo(MaterialTheme.typography.headlineSmall),
                 color = colors.onSurface,
                 modifier = Modifier.padding(top = 4.dp).semantics { heading() },
             )
@@ -493,7 +495,7 @@ private fun firstBlockRepeats(chapter: ChapterText, title: String): Boolean {
 }
 
 @Composable
-private fun NextChapterCard(title: String, index: Int, onOpen: () -> Unit) {
+private fun NextChapterCard(title: String, index: Int, shaping: ReaderTextShaping, onOpen: () -> Unit) {
     Box(Modifier.fillMaxWidth().padding(top = 32.dp, bottom = 48.dp)) {
         Surface(onClick = onOpen, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = CardShape, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -505,7 +507,7 @@ private fun NextChapterCard(title: String, index: Int, onOpen: () -> Unit) {
                     )
                     Text(
                         title.ifBlank { stringResource(R.string.chapter_number, index + 1) },
-                        style = MaterialTheme.typography.titleMedium,
+                        style = shaping.applyTo(MaterialTheme.typography.titleMedium),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )

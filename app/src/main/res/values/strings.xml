@@ -122,6 +122,9 @@
     <string name="settings_listening">Listening</string>
     <string name="settings_voices">Voices</string>
     <string name="settings_about">About</string>
+    <string name="settings_general">General</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_language_system">System default</string>
     <string name="settings_reader_theme">Reader theme</string>
     <string name="settings_follow">Follow the voice</string>
     <string name="settings_follow_help">Scroll along with the voice when a book opens.</string>

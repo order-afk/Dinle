@@ -13,6 +13,7 @@ import app.dinle.data.SettingsRepository
 import app.dinle.data.db.DinleDatabase
 import app.dinle.importer.EpubImporter
 import app.dinle.importer.ModelImporter
+import app.dinle.locale.AppLocaleController
 import app.dinle.playback.AudioTrackSink
 import app.dinle.playback.DeviceSignals
 import app.dinle.playback.PlaybackEngine
@@ -42,6 +43,7 @@ class AppContainer(context: Context) {
     val bookRepository: BookRepository by lazy { BookRepository(database.bookDao()) }
     val positionRepository: PositionRepository by lazy { PositionRepository(database.positionDao(), appScope) }
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(appContext) }
+    val appLocaleController: AppLocaleController by lazy { AppLocaleController.create(appContext) }
     val modelRepository: ModelRepository by lazy { ModelRepository(database.modelDao()) }
     val chapterTextCache: ChapterTextCache by lazy { ChapterTextCache(bookRepository) }
     val epubImporter: EpubImporter by lazy {
