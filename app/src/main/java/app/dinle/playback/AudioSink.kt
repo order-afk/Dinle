@@ -24,6 +24,9 @@ interface AudioSink {
 
     fun setPauseScale(scale: Float)
 
+    /** Output gain 0..1 (the sleep timer's fade); kept across a recreated output. */
+    fun setVolume(volume: Float)
+
     /** Queues a chunk; one whose epoch is not the one given to the last [pauseAndFlush] is dropped. */
     fun enqueue(chunk: PcmChunk)
 

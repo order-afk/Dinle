@@ -12,6 +12,7 @@ import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
 import app.dinle.core.model.Book
 import app.dinle.core.model.BookId
+import app.dinle.core.model.SegmentRef
 import app.dinle.core.tts.PlaybackController
 import app.dinle.core.tts.PlaybackStatus
 import com.google.common.util.concurrent.Futures
@@ -40,6 +41,12 @@ class TtsPlayer(
     private var plainPlaylist: List<MediaItemData> = emptyList()
     private var playlist: List<MediaItemData> = emptyList()
     private var artworkIndex = -1
+
+    /** Set by onPlaybackResumption just before Media3 calls setMediaItems + play on this player. */
+    var resumeTarget: Pair<BookId, SegmentRef>? = null
+
+    /** Items set by a controller while idle; the play that follows starts them (playback resumption). */
+    private var pendingPlay: Pair<BookId, SegmentRef>? = null
 
     init {
         scope.launch {
@@ -80,7 +87,33 @@ class TtsPlayer(
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-        if (playWhenReady) controller.resume() else controller.pause()
+        val pending = pendingPlay
+        pendingPlay = null
+        when {
+            playWhenReady && pending != null -> controller.play(pending.first, pending.second)
+            playWhenReady -> controller.resume()
+            else -> controller.pause()
+        }
+        return Futures.immediateVoidFuture()
+    }
+
+    /**
+     * Phase 5 playback resumption: with the app swiped away, a headset Play makes Media3 ask the session callback
+     * for items, set them here and press play. Our own mediaIds are "<bookId>/<chapter>"; the exact sentence comes
+     * from [resumeTarget], so the media position (meaningless for TTS) is not used.
+     */
+    override fun handleSetMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<*> {
+        val item = mediaItems.getOrNull(startIndex.coerceAtLeast(0)) ?: mediaItems.firstOrNull()
+        val parts = item?.mediaId?.split('/')
+        val bookId = parts?.getOrNull(0)?.takeIf { it.isNotEmpty() }?.let(::BookId)
+        val chapter = parts?.getOrNull(1)?.toIntOrNull()
+        val target = resumeTarget
+        resumeTarget = null
+        pendingPlay = when {
+            target != null && target.first == bookId -> target
+            bookId != null && chapter != null -> bookId to SegmentRef(chapter, 0)
+            else -> null
+        }
         return Futures.immediateVoidFuture()
     }
 
@@ -145,6 +178,8 @@ class TtsPlayer(
             .addAll(
                 Player.COMMAND_PLAY_PAUSE,
                 Player.COMMAND_STOP,
+                // Only for playback resumption: Media3 offers it when the player is idle with no current item.
+                Player.COMMAND_SET_MEDIA_ITEM,
                 Player.COMMAND_SEEK_TO_NEXT,
                 Player.COMMAND_SEEK_TO_PREVIOUS,
                 Player.COMMAND_GET_CURRENT_MEDIA_ITEM,

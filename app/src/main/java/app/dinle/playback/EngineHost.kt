@@ -17,4 +17,7 @@ interface EngineHost {
      * Returns null if [isCancelled] turned true during generation.
      */
     suspend fun synthesize(profile: EngineProfile, text: String, params: SynthesisParams, isCancelled: () -> Boolean): ShortArray?
+
+    /** Frees the resident engine (§3.4 release triggers); the next synthesize loads it again. */
+    suspend fun release()
 }

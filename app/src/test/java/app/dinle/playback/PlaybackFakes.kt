@@ -49,7 +49,13 @@ class FakeHost : EngineHost {
     var acquireGate: CompletableDeferred<Unit>? = null
     var honorCancel = true
     var cancelledCalls = 0
+    var releases = 0
+    var lastProfile: EngineProfile? = null
     private var calls = 0
+
+    override suspend fun release() {
+        releases++
+    }
 
     override suspend fun acquire(profile: EngineProfile): TtsEngine {
         acquireGate?.await()
@@ -64,6 +70,7 @@ class FakeHost : EngineHost {
         params: SynthesisParams,
         isCancelled: () -> Boolean,
     ): ShortArray? {
+        lastProfile = profile
         val call = calls++
         if (call >= blockFrom) {
             while (!gate.isCompleted) {
@@ -99,6 +106,12 @@ class FakeSink : AudioSink {
     }
 
     override fun setPauseScale(scale: Float) = Unit
+
+    val volumes = mutableListOf<Float>()
+
+    override fun setVolume(volume: Float) {
+        volumes += volume
+    }
 
     override fun enqueue(chunk: PcmChunk) {
         offered += chunk

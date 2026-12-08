@@ -30,17 +30,29 @@ sealed interface ProducerEvent {
     data class Finished(override val epoch: Int) : ProducerEvent
 
     data class Failed(override val epoch: Int, val error: PlaybackError, val cause: Throwable) : ProducerEvent
+
+    /** From the next segment on, the run synthesizes at governor [level] (§3.5); sent when it changes. */
+    data class Applied(override val epoch: Int, val level: ResourceGovernor.Level) : ProducerEvent
+
+    /** An end-of-chapter sleep timer stopped the run before the next chapter. */
+    data class SleepLimit(override val epoch: Int) : ProducerEvent
 }
 
 /**
  * The producer (§3.3): synthesizes segments ahead of the sink until [Watermarks.highMs] is buffered, then sleeps
  * until the buffer falls below [Watermarks.lowMs]. Bursts let the CPU idle (and cool) between them.
  * Inference itself runs on the tts-synth thread inside [EngineHost.synthesize]; this loop only orchestrates.
+ *
+ * Phase 5: before each segment it reads the [governor] level (so quality changes only between sentences) and
+ * looks in [ring] for PCM already made with the same settings; [stopsBefore] is the end-of-chapter sleep timer.
  */
 class SynthesisPipeline(
     private val host: EngineHost,
     private val sink: AudioSink,
     private val clock: () -> Long,
+    private val governor: ResourceGovernor,
+    private val ring: PlayedRing,
+    private val stopsBefore: (SegmentRef) -> Boolean = { false },
 ) {
     /** One producer run's fixed inputs. A change to any of them goes through PlaybackEngine.restartAt. */
     data class Run(
@@ -71,35 +83,57 @@ class SynthesisPipeline(
         }
 
     private suspend fun produce(run: Run, isCurrent: (Int) -> Boolean, onEvent: (ProducerEvent) -> Unit) {
-        val marks = Watermarks.forKind(run.profile.kind)
+        val kind = run.profile.kind
+        val marks = Watermarks.forKind(kind)
+        var applied: ResourceGovernor.Level? = null
         var ref: SegmentRef? = run.from
         while (ref != null) {
             if (sink.bufferedMs >= marks.highMs) {
                 while (sink.bufferedMs >= marks.lowMs) delay(WATERMARK_POLL_MS)
             }
+            if (stopsBefore(ref)) {
+                if (isCurrent(run.epoch)) onEvent(ProducerEvent.SleepLimit(run.epoch))
+                return
+            }
+            // §3.5: the level is read here, between segments, so a change never lands mid-sentence.
+            val level = governor.evaluate()
+            if (level != applied) {
+                applied = level
+                onEvent(ProducerEvent.Applied(run.epoch, level))
+            }
+            // LIGHT changes numThreads: EngineHost.synthesize reloads the engine for the new profile (one reload).
+            val profile = ResourceGovernor.profileFor(run.profile, level)
+            val params = ResourceGovernor.paramsFor(kind, run.params, level)
+            val key = PcmKey(profile, params)
             val item = run.source.item(ref) ?: break
             val text = item.segment.speakText
             val pcm = if (text.isBlank()) {
                 ShortArray(0) // nothing to say (a lone symbol): keep the highlight step and the gap
             } else {
-                val started = clock()
-                // The native generate polls this between steps; a restart makes it return null within one step.
-                val out = host.synthesize(run.profile, text, run.params) { !isCurrent(run.epoch) } ?: return
-                recordRtf(clock() - started, out.size * 1000L / run.sampleRate)
-                out
+                ring.take(ref, key) ?: run {
+                    val started = clock()
+                    // The native generate polls this between steps; a restart makes it return null within one step.
+                    val out = host.synthesize(profile, text, params) { !isCurrent(run.epoch) } ?: return
+                    val rtf = recordRtf(clock() - started, out.size * 1000L / run.sampleRate)
+                    if (rtf != null) governor.onSegment(kind, rtf, sink.bufferedMs, marks.lowMs)
+                    out
+                }
             }
             // A late result of a superseded run must never reach the sink (it also drops stale epochs itself).
             if (!isCurrent(run.epoch)) return
+            ring.put(ref, key, pcm)
             sink.enqueue(PcmChunk(run.epoch, ref, item.segment.start, pcm, item.endsBlock, item.isHeading))
             ref = run.source.next(ref)
         }
         if (isCurrent(run.epoch)) onEvent(ProducerEvent.Finished(run.epoch))
     }
 
-    private fun recordRtf(synthMs: Long, audioMs: Long) {
-        if (audioMs <= 0) return
+    /** Updates the rolling mean and returns this segment's RTF (null for an empty result). */
+    private fun recordRtf(synthMs: Long, audioMs: Long): Double? {
+        if (audioMs <= 0) return null
         val rtf = synthMs.toDouble() / audioMs
         meanRtf = if (meanRtf == 0.0) rtf else meanRtf * (1 - RTF_WEIGHT) + rtf * RTF_WEIGHT
+        return rtf
     }
 
     companion object {

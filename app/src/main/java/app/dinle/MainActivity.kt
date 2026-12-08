@@ -22,6 +22,7 @@ import app.dinle.ui.nav.NavHost
 import app.dinle.ui.nav.Route
 import app.dinle.ui.nav.rememberNavigator
 import app.dinle.ui.reader.ReaderScreen
+import app.dinle.ui.settings.LicensesScreen
 import app.dinle.ui.settings.SettingsScreen
 import app.dinle.ui.theme.DinleTheme
 import com.google.common.util.concurrent.ListenableFuture
@@ -51,7 +52,8 @@ class MainActivity : ComponentActivity() {
                 NavHost(navigator) { route ->
                     when (route) {
                         Route.Library -> LibraryScreen(container, navigator)
-                        Route.Settings -> SettingsScreen(onBack = navigator::pop)
+                        Route.Settings -> SettingsScreen(container, onBack = navigator::pop, onLicenses = { navigator.push(Route.Licenses) })
+                        Route.Licenses -> LicensesScreen(onBack = navigator::pop)
                         is Route.Reader -> ReaderScreen(container, route.bookId, onBack = navigator::pop)
                         Route.Models -> ModelsScreen(container, onBack = navigator::pop)
                     }

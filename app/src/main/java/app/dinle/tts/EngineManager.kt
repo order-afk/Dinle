@@ -98,7 +98,7 @@ class EngineManager(
     suspend fun loadedProfile(): EngineProfile? = mutex.withLock { withContext(dispatcher) { current?.profile } }
 
     /** Frees native memory. Safe to call when nothing is loaded. */
-    suspend fun release(): Unit = mutex.withLock { withContext(dispatcher) { closeCurrent() } }
+    override suspend fun release(): Unit = mutex.withLock { withContext(dispatcher) { closeCurrent() } }
 
     private fun closeCurrent() {
         val engine = current ?: return
