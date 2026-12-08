@@ -1,6 +1,7 @@
 package app.dinle.ui.reader
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
@@ -56,16 +58,22 @@ import app.dinle.AppContainer
 import app.dinle.core.model.Book
 import app.dinle.core.model.BookId
 import app.dinle.core.model.ChapterText
+import app.dinle.core.model.TextSegment
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 
 /** LazyColumn item 0 is the "previous chapter" row, so block b is item b + 1. */
 private const val FIRST_BLOCK_ITEM = 1
 private const val MANUAL_SAVE_IDLE_MS = 800L
+private const val FOLLOW_BAND_TOP = 0.15f
+private const val FOLLOW_BAND_BOTTOM = 0.75f
+private const val FOLLOW_TARGET = 0.30f
+private const val LAYOUT_WAIT_MS = 1_000L
 private val RESTORE_TOP_GAP = 48.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,13 +86,17 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
                 ReaderViewModel(
                     bookId, container.bookRepository, container.positionRepository,
                     container.chapterTextCache, container.epubImporter, container.settingsRepository,
+                    container.playback,
                 )
             }
         },
     )
     val state by vm.state.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val listen by vm.listen.collectAsStateWithLifecycle()
     var sheet by remember { mutableStateOf<ReaderSheet?>(null) }
+    // The list registers how to read its viewport; Play asks it at press time (§3.1 resolution).
+    val probe = remember { ViewportProbe() }
     val book = state.book
     val chapter = state.chapter
 
@@ -105,6 +117,17 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
                 },
             )
         },
+        bottomBar = {
+            if (book != null) {
+                ListenBar(
+                    listen = listen,
+                    engine = listen.engine ?: settings.engine,
+                    onPlayPause = { vm.onPlayPause(probe.read()) },
+                    onSkip = vm::skip,
+                    onToggleEngine = vm::toggleEngine,
+                )
+            }
+        },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
@@ -117,7 +140,14 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
                     }
                     // key: a new chapter gets a fresh list state and layout cache.
                     key(state.chapterIndex) {
-                        ChapterList(book, state, chapter, baseStyle, vm)
+                        ChapterList(book, state, chapter, listen, baseStyle, vm, probe)
+                    }
+                    if (listen.active && !state.follow) {
+                        AssistChip(
+                            onClick = vm::returnToAudio,
+                            label = { Text("Return to audio") },
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+                        )
                     }
                 }
             }
@@ -148,6 +178,13 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit) {
 
 private enum class ReaderSheet { Contents, Text }
 
+/** Lets the bottom bar read the list's viewport on demand; set by the chapter list currently shown. */
+class ViewportProbe {
+    var reader: (() -> Viewport?)? = null
+
+    fun read(): Viewport? = reader?.invoke()
+}
+
 @Composable
 private fun Stepper(label: String, value: String, onMinus: () -> Unit, onPlus: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -159,16 +196,33 @@ private fun Stepper(label: String, value: String, onMinus: () -> Unit, onPlus: (
 }
 
 @Composable
-private fun ChapterList(book: Book, state: ReaderUiState, chapter: ChapterText, baseStyle: TextStyle, vm: ReaderViewModel) {
+private fun ChapterList(
+    book: Book,
+    state: ReaderUiState,
+    chapter: ChapterText,
+    listen: ListenState,
+    baseStyle: TextStyle,
+    vm: ReaderViewModel,
+    probe: ViewportProbe,
+) {
     val listState = rememberLazyListState()
     // Cached per visible block (§3.1 viewport anchor); entries leave with their items.
     val layouts = remember { mutableStateMapOf<Int, TextLayoutResult>() }
     val topGapPx = with(LocalDensity.current) { RESTORE_TOP_GAP.toPx() }
     val selected = state.selectedSegment?.let { chapter.segments.getOrNull(it) }
+    // Audible segment while active; the last spoken one (dim underline) otherwise. Only if it is in this chapter.
+    val spokenRef = if (listen.active) listen.current else vm.lastSpoken(chapter)
+    val spoken = spokenRef?.takeIf { it.chapterIndex == chapter.chapterIndex }?.let { chapter.segments.getOrNull(it.segmentIndex) }
     var unsavedScroll by remember { mutableStateOf(false) }
 
+    val currentChapter by rememberUpdatedState(chapter)
+    DisposableEffect(listState, probe) {
+        probe.reader = { readViewport(listState, currentChapter, layouts) }
+        onDispose { probe.reader = null }
+    }
     RestoreEffect(state.restore, listState, layouts, topGapPx, vm)
     ManualSaveEffect(listState, chapter, layouts, vm, onDirty = { unsavedScroll = it }, isDirty = { unsavedScroll })
+    FollowEffect(listState, layouts, chapter, spoken.takeIf { listen.active && state.follow && state.restore == null })
 
     LazyColumn(
         state = listState,
@@ -190,12 +244,21 @@ private fun ChapterList(book: Book, state: ReaderUiState, chapter: ChapterText, 
         items(count = chapter.blocks.size, key = { "b$it" }) { b ->
             val block = chapter.blocks[b]
             val text = remember(chapter, b) { chapter.text.substring(block.start, block.end) }
-            val highlight = selected?.takeIf { it.blockIndex == b }?.let { (it.start - block.start) until (it.end - block.start) }
+            fun local(seg: TextSegment?) = seg?.takeIf { it.blockIndex == b }?.let { (it.start - block.start) until (it.end - block.start) }
+            val marks = if (selected?.blockIndex != b && spoken?.blockIndex != b) {
+                BlockMarks.NONE
+            } else {
+                BlockMarks(
+                    playing = local(spoken).takeIf { listen.active },
+                    spoken = local(spoken).takeIf { !listen.active },
+                    selected = local(selected),
+                )
+            }
             DisposableEffect(b) { onDispose { layouts.remove(b) } }
             ReaderBlock(
                 text = text,
                 kind = block.kind,
-                highlight = highlight,
+                marks = marks,
                 baseStyle = baseStyle,
                 onLayout = { layouts[b] = it },
                 onTap = { vm.onTap(b, it) },
@@ -249,23 +312,16 @@ private fun ManualSaveEffect(
     isDirty: () -> Boolean,
 ) {
     val currentChapter by rememberUpdatedState(chapter)
-    fun viewport(): Viewport? {
-        val blocks = currentChapter.blocks.size
-        val visible = listState.layoutInfo.visibleItemsInfo
-            .filter { it.index >= FIRST_BLOCK_ITEM && it.index < FIRST_BLOCK_ITEM + blocks }
-        val first = visible.firstOrNull { it.offset + it.size > 0 } ?: return null
-        val firstBlock = first.index - FIRST_BLOCK_ITEM
-        return Viewport(
-            firstBlock = firstBlock,
-            scrollOffsetInBlock = (-first.offset).coerceAtLeast(0),
-            layout = layouts[firstBlock],
-            visibleBlocks = (visible.first().index - FIRST_BLOCK_ITEM)..(visible.last().index - FIRST_BLOCK_ITEM),
-        )
-    }
+    fun viewport(): Viewport? = readViewport(listState, currentChapter, layouts)
 
     LaunchedEffect(listState) {
         launch {
-            listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) onDirty(true) }
+            listState.interactionSource.interactions.collect {
+                if (it is DragInteraction.Start) {
+                    onDirty(true)
+                    vm.onUserDrag()
+                }
+            }
         }
         snapshotFlow { listState.isScrollInProgress }.collectLatest { scrolling ->
             if (!scrolling && isDirty()) {
@@ -289,6 +345,49 @@ private fun ManualSaveEffect(
             lifecycleOwner.lifecycle.removeObserver(observer)
             // Leaving the reader (Back, chapter switch) within the idle window must not lose the scroll.
             if (isDirty()) viewport()?.let(vm::onViewportSettled)
+        }
+    }
+}
+
+/** The list's viewport in block terms, or null before the first layout. */
+private fun readViewport(listState: LazyListState, chapter: ChapterText, layouts: Map<Int, TextLayoutResult>): Viewport? {
+    val blocks = chapter.blocks.size
+    val visible = listState.layoutInfo.visibleItemsInfo
+        .filter { it.index >= FIRST_BLOCK_ITEM && it.index < FIRST_BLOCK_ITEM + blocks }
+    val first = visible.firstOrNull { it.offset + it.size > 0 } ?: return null
+    val firstBlock = first.index - FIRST_BLOCK_ITEM
+    return Viewport(
+        firstBlock = firstBlock,
+        scrollOffsetInBlock = (-first.offset).coerceAtLeast(0),
+        layout = layouts[firstBlock],
+        visibleBlocks = (visible.first().index - FIRST_BLOCK_ITEM)..(visible.last().index - FIRST_BLOCK_ITEM),
+    )
+}
+
+/**
+ * §3.1 follow mode: when the audible segment's line leaves the band from 15 % to 75 % of the viewport, scroll so
+ * that it sits at 30 %. Programmatic scrolls never count as user drags, so following never turns itself off.
+ */
+@Composable
+private fun FollowEffect(
+    listState: LazyListState,
+    layouts: SnapshotStateMap<Int, TextLayoutResult>,
+    chapter: ChapterText,
+    segment: TextSegment?,
+) {
+    LaunchedEffect(segment) {
+        val seg = segment ?: return@LaunchedEffect
+        val item = seg.blockIndex + FIRST_BLOCK_ITEM
+        val viewport = listState.layoutInfo.let { it.viewportEndOffset - it.viewportStartOffset }.toFloat()
+        if (viewport <= 0f) return@LaunchedEffect
+        if (listState.layoutInfo.visibleItemsInfo.none { it.index == item }) listState.animateScrollToItem(item)
+        val layout = withTimeoutOrNull(LAYOUT_WAIT_MS) { snapshotFlow { layouts[seg.blockIndex] }.filterNotNull().first() }
+            ?: return@LaunchedEffect
+        val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == item } ?: return@LaunchedEffect
+        val localOffset = (seg.start - chapter.blocks[seg.blockIndex].start).coerceAtLeast(0)
+        val lineY = info.offset + layout.getLineTop(layout.getLineForOffset(localOffset))
+        if (lineY < FOLLOW_BAND_TOP * viewport || lineY > FOLLOW_BAND_BOTTOM * viewport) {
+            listState.animateScrollBy(lineY - FOLLOW_TARGET * viewport)
         }
     }
 }

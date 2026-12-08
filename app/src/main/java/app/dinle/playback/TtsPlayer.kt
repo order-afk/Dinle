@@ -1,0 +1,148 @@
+package app.dinle.playback
+
+import android.net.Uri
+import android.os.Looper
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.SimpleBasePlayer
+import androidx.media3.common.util.UnstableApi
+import app.dinle.core.model.Book
+import app.dinle.core.model.BookId
+import app.dinle.core.tts.PlaybackController
+import app.dinle.core.tts.PlaybackStatus
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import java.io.File
+
+/**
+ * The MediaSession's view of [PlaybackController] (§3.3): mirrors its state, forwards commands to it, and holds
+ * no playback logic of its own. One media item per chapter with an unknown duration (no fake seek bar), so the
+ * notification's metadata changes per chapter, not per sentence.
+ */
+// SimpleBasePlayer and its State/MediaItemData builders are @UnstableApi in Media3 1.11; the version is pinned.
+@OptIn(UnstableApi::class)
+class TtsPlayer(
+    private val controller: PlaybackController,
+    private val findBook: suspend (BookId) -> Book?,
+) : SimpleBasePlayer(Looper.getMainLooper()) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var book: Book? = null
+    private var playlist: List<MediaItemData> = emptyList()
+
+    init {
+        scope.launch {
+            controller.state.collect { s ->
+                if (s.bookId != book?.id) {
+                    book = s.bookId?.let { findBook(it) }
+                    playlist = book?.let(::playlistOf).orEmpty()
+                }
+                invalidateState()
+            }
+        }
+    }
+
+    override fun getState(): State {
+        val s = controller.state.value
+        val (playbackState, playWhenReady) = mapStatus(s.status)
+        val builder = State.Builder()
+            .setAvailableCommands(COMMANDS)
+            .setPlaybackState(playbackState)
+            .setPlayWhenReady(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlaylist(playlist)
+        if (playlist.isNotEmpty()) {
+            builder.setCurrentMediaItemIndex((s.current?.chapterIndex ?: 0).coerceIn(0, playlist.lastIndex))
+            builder.setContentPositionMs(0)
+        }
+        if (s.status == PlaybackStatus.ERROR) {
+            builder.setPlayerError(
+                PlaybackException("playback failed: ${s.error}", null, PlaybackException.ERROR_CODE_UNSPECIFIED),
+            )
+        }
+        return builder.build()
+    }
+
+    override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+        if (playWhenReady) controller.resume() else controller.pause()
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+        if (seekCommand == Player.COMMAND_SEEK_TO_NEXT || seekCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) {
+            controller.skip(+1)
+        } else if (seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS || seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) {
+            controller.skip(-1)
+        }
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleStop(): ListenableFuture<*> {
+        controller.stop()
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleRelease(): ListenableFuture<*> {
+        scope.cancel()
+        return Futures.immediateVoidFuture()
+    }
+
+    /**
+     * What the MediaSession gets. BasePlayer ignores seekToNext on the last media item (the book's last chapter),
+     * but "next" here means the next sentence, so next/previous go straight to the controller.
+     */
+    fun forSession(): Player = object : ForwardingPlayer(this) {
+        override fun seekToNext() = controller.skip(+1)
+
+        override fun seekToPrevious() = controller.skip(-1)
+    }
+
+    private fun playlistOf(book: Book): List<MediaItemData> = book.chapters.map { chapter ->
+        val metadata = MediaMetadata.Builder()
+            .setTitle(chapter.title)
+            .setAlbumTitle(book.title)
+            .setArtist(book.author)
+            .setArtworkUri(book.coverPath?.let { Uri.fromFile(File(it)) })
+            .build()
+        MediaItemData.Builder(chapter.index)
+            .setMediaItem(MediaItem.Builder().setMediaId("${book.id.value}/${chapter.index}").setMediaMetadata(metadata).build())
+            .setDurationUs(C.TIME_UNSET)
+            .setIsSeekable(false)
+            .build()
+    }
+
+    companion object {
+        private val COMMANDS: Player.Commands = Player.Commands.Builder()
+            .addAll(
+                Player.COMMAND_PLAY_PAUSE,
+                Player.COMMAND_STOP,
+                Player.COMMAND_SEEK_TO_NEXT,
+                Player.COMMAND_SEEK_TO_PREVIOUS,
+                Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                Player.COMMAND_GET_TIMELINE,
+                Player.COMMAND_GET_METADATA,
+                Player.COMMAND_RELEASE,
+            )
+            .build()
+
+        /**
+         * §3.3 state map. PREPARING counts as BUFFERING with playWhenReady: Media3 only runs the service in the
+         * foreground for READY/BUFFERING + playWhenReady, and the engine load must not be frozen.
+         */
+        fun mapStatus(status: PlaybackStatus): Pair<Int, Boolean> = when (status) {
+            PlaybackStatus.PREPARING, PlaybackStatus.BUFFERING -> Player.STATE_BUFFERING to true
+            PlaybackStatus.PLAYING -> Player.STATE_READY to true
+            PlaybackStatus.PAUSED -> Player.STATE_READY to false
+            PlaybackStatus.ENDED -> Player.STATE_ENDED to false
+            PlaybackStatus.IDLE, PlaybackStatus.ERROR -> Player.STATE_IDLE to false
+        }
+    }
+}

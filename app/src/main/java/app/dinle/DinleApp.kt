@@ -2,6 +2,7 @@ package app.dinle
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import app.dinle.playback.PlaybackEngine
 import kotlinx.coroutines.launch
 
 class DinleApp : Application() {
@@ -15,11 +16,12 @@ class DinleApp : Application() {
         container.appScope.launch { container.modelImporter.cleanStaging() }
     }
 
-    /** PLAN §3.4 release trigger. Nothing plays yet (Phase 4 adds the "not playing" check), so always release. */
+    /** PLAN §3.4 release trigger: free the native model under real memory pressure, unless it is speaking. */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         @Suppress("DEPRECATION") // still delivered to apps targeting 36 under real memory pressure
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+        val speaking = container.playback.state.value.status in PlaybackEngine.ACTIVE
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL && !speaking) {
             container.appScope.launch { container.engineManager.release() }
         }
     }

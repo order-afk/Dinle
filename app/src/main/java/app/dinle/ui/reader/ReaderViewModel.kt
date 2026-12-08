@@ -8,17 +8,24 @@ import app.dinle.core.model.BookId
 import app.dinle.core.model.ChapterText
 import app.dinle.core.model.PositionSource
 import app.dinle.core.model.ReadingPosition
+import app.dinle.core.model.SegmentRef
+import app.dinle.core.tts.EngineKind
+import app.dinle.core.tts.PlaybackController
+import app.dinle.core.tts.PlaybackState
+import app.dinle.core.tts.PlaybackStatus
 import app.dinle.data.BookRepository
 import app.dinle.data.ChapterTextCache
 import app.dinle.data.PositionRepository
 import app.dinle.data.Settings
 import app.dinle.data.SettingsRepository
 import app.dinle.importer.EpubImporter
+import app.dinle.playback.PlaybackEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -27,13 +34,25 @@ data class ReaderUiState(
     val book: Book? = null,
     val chapterIndex: Int = 0,
     val chapter: ChapterText? = null,
-    val selectedSegment: Int? = null,   // the tap anchor (§3.1 play-button rule 1, used from Phase 4)
+    val selectedSegment: Int? = null,   // the tap anchor (§3.1 play-button rule 1)
     val restore: RestoreTarget? = null, // one-shot scroll request, cleared by restoreDone()
+    val follow: Boolean = true,         // §3.1 follow mode; a drag during playback turns it off
     val error: String? = null,
 )
 
-/** What the screen reports about the list when scrolling settles. */
+/** What the screen reports about the list (when scrolling settles, and when Play is pressed). */
 data class Viewport(val firstBlock: Int, val scrollOffsetInBlock: Int, val layout: TextLayoutResult?, val visibleBlocks: IntRange)
+
+/** This book's slice of the playback state; null fields when the controller is busy with another book (or idle). */
+data class ListenState(
+    val status: PlaybackStatus = PlaybackStatus.IDLE,
+    val current: SegmentRef? = null,
+    val engine: EngineKind? = null,
+    val error: String? = null,
+) {
+    val active: Boolean get() = status in PlaybackEngine.ACTIVE
+    val engaged: Boolean get() = active || status == PlaybackStatus.PAUSED
+}
 
 class ReaderViewModel(
     private val bookId: BookId,
@@ -42,6 +61,7 @@ class ReaderViewModel(
     private val cache: ChapterTextCache,
     private val importer: EpubImporter,
     private val settingsRepository: SettingsRepository,
+    private val controller: PlaybackController,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReaderUiState())
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
@@ -49,8 +69,15 @@ class ReaderViewModel(
     val settings: StateFlow<Settings> = settingsRepository.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Settings())
 
-    /** Last persisted position: decides whether a manual scroll may overwrite a TTS position. */
+    val listen: StateFlow<ListenState> = controller.state
+        .map(::listenState)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, listenState(controller.state.value))
+
+    /** Last persisted position: a saved TTS one is "last spoken" when nothing has played in this session. */
     private var saved: ReadingPosition? = null
+
+    /** Chapter being loaded by auto-advance, so one audible event does not start several loads. */
+    private var advancing: Int? = null
 
     init {
         viewModelScope.launch {
@@ -61,15 +88,24 @@ class ReaderViewModel(
             }
             val book = importer.reindexIfStale(stored)
             saved = positions.observe(bookId).first()
-            val position = saved?.takeIf { it.chapterIndex in book.chapters.indices }
-            load(book, position?.chapterIndex ?: 0, position?.charOffset ?: 0)
+            // While this book plays, the reader opens where the voice is, not where the last debounced write was.
+            val playing = listen.value.current?.takeIf { listen.value.engaged }
+            if (playing != null && playing.chapterIndex in book.chapters.indices) {
+                loadAt(book, playing)
+            } else {
+                val position = saved?.takeIf { it.chapterIndex in book.chapters.indices }
+                load(book, position?.chapterIndex ?: 0, position?.charOffset ?: 0)
+            }
+            launch { positions.observe(bookId).collect { saved = it } }
+            launch { listen.collect { followChapter(it) } }
         }
     }
 
     fun openChapter(index: Int) {
         val book = _state.value.book ?: return
         if (index !in book.chapters.indices || index == _state.value.chapterIndex) return
-        write(index, 0, PositionSource.JUMP)
+        // Browsing to another chapter while listening is a manual departure: stop following.
+        if (listen.value.active) _state.update { it.copy(follow = false) } else write(index, 0, PositionSource.JUMP)
         viewModelScope.launch { load(book, index, 0) }
     }
 
@@ -85,12 +121,49 @@ class ReaderViewModel(
     /** Called 800 ms after a user scroll settles, and on Activity stop if a scroll is still unsaved (§3.1). */
     fun onViewportSettled(viewport: Viewport) {
         val chapter = _state.value.chapter ?: return
-        val lineStart = viewport.layout?.let { it.getLineStart(it.getLineForVerticalPosition(viewport.scrollOffsetInBlock.toFloat())) }
-        val anchor = viewportAnchorOffset(chapter, viewport.firstBlock, lineStart)
+        if (listen.value.active) return // while playing, TTS owns the position
         // A small nudge must not overwrite the listening position: wait until the last spoken segment left the viewport.
-        val spoken = saved?.takeIf { it.source == PositionSource.TTS && it.chapterIndex == _state.value.chapterIndex }
-        if (spoken != null && blockIndexAt(chapter, spoken.charOffset) in viewport.visibleBlocks) return
-        write(_state.value.chapterIndex, anchor, PositionSource.MANUAL)
+        val spoken = lastSpoken(chapter)
+        if (spoken != null && spoken in VisibleBlocks(chapter, viewport.visibleBlocks)) return
+        write(_state.value.chapterIndex, anchorOffset(chapter, viewport), PositionSource.MANUAL)
+    }
+
+    /** A user drag (never a programmatic scroll) during playback stops following the voice. */
+    fun onUserDrag() {
+        if (listen.value.active) _state.update { it.copy(follow = false) }
+    }
+
+    /** The "Return to audio" chip: follow again, loading the voice's chapter if the reader is elsewhere. */
+    fun returnToAudio() {
+        _state.update { it.copy(follow = true) }
+        followChapter(listen.value)
+    }
+
+    /** ListenBar's big button: pause while active, otherwise resolve where to start (§3.1) and play. */
+    fun onPlayPause(viewport: Viewport?) {
+        if (listen.value.active) {
+            controller.pause()
+            return
+        }
+        val st = _state.value
+        val chapter = st.chapter ?: return
+        val anchor = st.selectedSegment?.let { SegmentRef(st.chapterIndex, it) }
+        val viewportAnchor = SegmentRef(
+            st.chapterIndex,
+            viewport?.let { chapter.segmentIndexAt(anchorOffset(chapter, it)) }?.coerceAtLeast(0) ?: 0,
+        )
+        val from = resolvePlayStart(anchor, lastSpoken(chapter), viewport?.let { VisibleBlocks(chapter, it.visibleBlocks) }, viewportAnchor)
+        _state.update { it.copy(selectedSegment = null, follow = true) }
+        controller.play(bookId, from)
+    }
+
+    fun skip(delta: Int) {
+        if (listen.value.engaged) controller.skip(delta)
+    }
+
+    fun toggleEngine() {
+        val current = listen.value.engine ?: settings.value.engine
+        controller.switchEngine(if (current == EngineKind.QUALITY) EngineKind.ECO else EngineKind.QUALITY)
     }
 
     fun restoreDone() = _state.update { it.copy(restore = null) }
@@ -99,8 +172,44 @@ class ReaderViewModel(
 
     fun setLineHeight(delta: Float) = updateSettings { it.copy(lineHeight = (it.lineHeight + delta).coerceIn(1.0f, 2.2f)) }
 
+    /**
+     * §3.1 lastSpoken = state.current ?: savedPosition.takeIf { source == TTS }, as a ref in [chapter] when it is
+     * the displayed one (a saved offset in another chapter cannot be visible, so it does not matter there).
+     */
+    fun lastSpoken(chapter: ChapterText): SegmentRef? {
+        listen.value.current?.let { return it }
+        val p = saved?.takeIf { it.source == PositionSource.TTS && it.chapterIndex == chapter.chapterIndex } ?: return null
+        return chapter.segmentIndexAt(p.charOffset).takeIf { it >= 0 }?.let { SegmentRef(chapter.chapterIndex, it) }
+    }
+
+    private fun listenState(s: PlaybackState): ListenState =
+        if (s.bookId != bookId) ListenState(engine = s.engine) else ListenState(s.status, s.current, s.engine, s.error?.name)
+
+    /** §3.1: when playback crosses into another chapter, the reader loads it if follow is on. */
+    private fun followChapter(s: ListenState) {
+        val st = _state.value
+        val book = st.book ?: return
+        val current = s.current ?: return
+        if (!s.active || !st.follow || current.chapterIndex == st.chapterIndex || advancing == current.chapterIndex) return
+        advancing = current.chapterIndex
+        viewModelScope.launch {
+            loadAt(book, current)
+            advancing = null
+        }
+    }
+
+    private fun anchorOffset(chapter: ChapterText, viewport: Viewport): Int {
+        val lineStart = viewport.layout?.let { it.getLineStart(it.getLineForVerticalPosition(viewport.scrollOffsetInBlock.toFloat())) }
+        return viewportAnchorOffset(chapter, viewport.firstBlock, lineStart)
+    }
+
     private fun updateSettings(transform: (Settings) -> Settings) {
         viewModelScope.launch { settingsRepository.update(transform) }
+    }
+
+    private suspend fun loadAt(book: Book, ref: SegmentRef) {
+        val offset = runCatching { cache.get(book, ref.chapterIndex).segments.getOrNull(ref.segmentIndex)?.start }.getOrNull()
+        load(book, ref.chapterIndex, offset ?: 0)
     }
 
     private suspend fun load(book: Book, index: Int, charOffset: Int) {
@@ -110,12 +219,15 @@ class ReaderViewModel(
             _state.update { it.copy(error = "Cannot open chapter: ${e.message}") }
             return
         }
-        _state.value = ReaderUiState(
-            book = book,
-            chapterIndex = index,
-            chapter = chapter,
-            restore = restoreTarget(chapter, charOffset),
-        )
+        _state.update {
+            ReaderUiState(
+                book = book,
+                chapterIndex = index,
+                chapter = chapter,
+                restore = restoreTarget(chapter, charOffset),
+                follow = it.follow,
+            )
+        }
     }
 
     private fun write(chapterIndex: Int, charOffset: Int, source: PositionSource) {

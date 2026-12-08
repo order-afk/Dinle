@@ -5,6 +5,7 @@ import app.dinle.core.model.ReadingPosition
 import app.dinle.data.db.PositionDao
 import app.dinle.data.db.toEntity
 import app.dinle.data.db.toPosition
+import app.dinle.playback.PositionWriter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -23,7 +24,7 @@ class PositionRepository(
     private val dao: PositionDao,
     private val scope: CoroutineScope,
     private val debounceMillis: Long = DEFAULT_DEBOUNCE_MS,
-) {
+) : PositionWriter {
     private val lock = Any()
     private var pending: ReadingPosition? = null
     private var pendingWrite: Job? = null
@@ -33,7 +34,7 @@ class PositionRepository(
     fun observeAll(): Flow<Map<BookId, ReadingPosition>> =
         dao.observeAll().map { rows -> rows.map { it.toPosition() }.associateBy { it.bookId } }
 
-    fun save(position: ReadingPosition) {
+    override fun save(position: ReadingPosition) {
         synchronized(lock) {
             pending = position
             pendingWrite?.cancel()
@@ -53,7 +54,7 @@ class PositionRepository(
         }
     }
 
-    suspend fun flush() {
+    override suspend fun flush() {
         val position = synchronized(lock) { pending.also { pending = null } } ?: return
         // Once taken from `pending`, the write must finish even if a newer save cancels this job.
         withContext(NonCancellable) { dao.upsert(position.toEntity()) }
