@@ -50,17 +50,20 @@ class SherpaPiperEngine(
     override fun synthesize(text: String, params: SynthesisParams, isCancelled: () -> Boolean): ShortArray? {
         check(!closed) { "engine closed" }
         require(params.language == language) { "this voice speaks ${language.tag}, not ${params.language.tag}" }
-        val phonemes = phonemizer.phonemize(text, espeakVoice)
-        if (phonemes.all { it.isEmpty() }) return ShortArray(0)
-        val config = GenerationConfig(
-            speed = params.speed, // sherpa applies it as length_scale / speed
-            sid = params.voiceId.coerceIn(0, voiceCount - 1),
-            phonemeCodepoints = phonemes,
-        )
-        // Text is already phonemized; sherpa wants "" when phonemeCodepoints is set.
-        val audio = tts.generateWithConfigAndCallback("", config, SherpaProgressCallback(isCancelled))
-        if (isCancelled()) return null
-        return Pcm.toTrimmedPcm16(audio.samples, audio.sampleRate)
+        val sentences = PiperSentences.prepare(phonemizer.phonemize(text, espeakVoice))
+        if (sentences.isEmpty()) return ShortArray(0)
+        val sid = params.voiceId.coerceIn(0, voiceCount - 1)
+        // One sherpa call per sentence (see PiperSentences): every sentence is spoken, cancel checked between them.
+        val samples = PiperSentences.synthesizeAll(sentences, isCancelled) { sentence ->
+            val config = GenerationConfig(
+                speed = params.speed, // sherpa applies it as length_scale / speed
+                sid = sid,
+                phonemeCodepoints = arrayOf(sentence),
+            )
+            // Text is already phonemized; sherpa wants "" when phonemeCodepoints is set.
+            tts.generateWithConfigAndCallback("", config, SherpaProgressCallback(isCancelled)).samples
+        } ?: return null
+        return Pcm.toTrimmedPcm16(samples, sampleRate)
     }
 
     override fun close() {
