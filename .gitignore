@@ -9,3 +9,6 @@ core/build/
 .idea/
 *.iml
 .kotlin/
+*.jks
+*.keystore
+*.apk

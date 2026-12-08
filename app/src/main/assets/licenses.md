@@ -10,10 +10,15 @@ Dinle works offline. It has no network permission, no analytics and no accounts.
 
 # Libraries
 
-- sherpa-onnx (k2-fsa): Apache License 2.0
-- ONNX Runtime (Microsoft), bundled with sherpa-onnx: MIT License
-- piper-phonemize (rhasspy): GPL-3.0, as built here with espeak-ng
-- espeak-ng: GNU GPL version 3 or later
+Native code, vendored as AARs in app/libs/:
+
+- sherpa-onnx 2.0.3 (k2-fsa): Apache License 2.0. AAR: https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar (SHA-256 4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50). Source: https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.3
+- ONNX Runtime 1.28.2 (Microsoft), bundled inside the sherpa-onnx AAR: MIT License. Source: https://github.com/microsoft/onnxruntime
+- piper-phonemize 1.6.1 (csukuangfj fork of rhasspy/piper-phonemize): GNU GPL version 3. AAR: https://jitpack.io/com/github/csukuangfj/piper-phonemize/piper-phonemize/v1.6.1/piper-phonemize-v1.6.1.aar (SHA-256 e8cf1b31c85a199f3258144bc5c4c23b1ce942c3e5ed7fea7dd0d4227980e285). Source: https://github.com/csukuangfj/piper-phonemize/tree/v1.6.1
+- espeak-ng, statically linked into piper-phonemize: GNU GPL version 3 or later. Source used by the AAR build: https://github.com/csukuangfj/espeak-ng/archive/ed530aa113046142eb5115cf2fc9157854d0ffe1.zip (commit ed530aa113046142eb5115cf2fc9157854d0ffe1)
+
+Java and Kotlin libraries, from Maven:
+
 - AndroidX (Core, Activity, Lifecycle, Room, DataStore), Jetpack Compose and Material 3: Apache License 2.0
 - AndroidX Media3 (session, common): Apache License 2.0
 - Guava (Google), used by Media3: Apache License 2.0
@@ -23,7 +28,7 @@ Dinle works offline. It has no network permission, no analytics and no accounts.
 
 # Voices
 
-Voice models are not part of the app. You import them, and each keeps its own license, shown when it is imported.
+Voice models are not part of the app and are not covered by its GPL license. You download and import them yourself, and each is governed by its own license, which the app shows when it is imported. You are responsible for following the license of every voice you use.
 
 ## Quality: Supertonic 3
 
