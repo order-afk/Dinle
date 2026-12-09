@@ -90,6 +90,21 @@ class BackupViewModelTest {
         assertTrue(vm.state.value.export is ExportPhase.Done)
     }
 
+    /**
+     * Audit regression: the format came from the toggle, not from the document the user created. With the process
+     * killed while the picker was open, a fresh ViewModel has the toggle off, so a .dinle.zip got plain JSON.
+     */
+    @Test fun exportFollowsTheCreatedDocumentsFormat() = runTest {
+        val vm = newVm()
+        vm.exportWith(includeEpubs = true) { include ->
+            service.exportedWith = include
+            service.exportResult
+        }
+        advanceUntilIdle()
+        assertEquals(true, service.exportedWith)
+        assertEquals(true, vm.state.value.includeEpubs)
+    }
+
     @Test fun exportThatThrowsIsAnExportError() = runTest {
         val vm = newVm()
         vm.exportWith { error("disk full") }

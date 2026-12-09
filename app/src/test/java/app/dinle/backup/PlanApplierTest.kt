@@ -54,6 +54,23 @@ class PlanApplierTest {
         return plan to PlanApplier.apply(plan, writer)
     }
 
+    /**
+     * Audit regression: a paused session on a book whose saved place the restore replaced would write its own, older
+     * place back on Resume. BackupRepository ends such a session; this names the books it applies to.
+     */
+    @Test
+    fun replacedPlacesAreTheBooksWhosePlaceTheBackupWins() = runTest {
+        val (plan, _) = planAndApply(FakeRestoreWriter(local()))
+        assertEquals(setOf(HASH_A), PlanApplier.replacedPlaces(plan))
+    }
+
+    @Test
+    fun anOlderBackupReplacesNoPlace() {
+        val newer = local().copy(positions = listOf(position(ID_A, chapter = 2, offset = 0, updatedAt = 99_000)))
+        val plan = BackupMerge.plan(BackupSnapshot.toLocalSnapshot(newer), incoming)
+        assertEquals(emptySet<String>(), PlanApplier.replacedPlaces(plan))
+    }
+
     @Test
     fun pendingBookInsertFields() = runTest {
         val writer = FakeRestoreWriter(local())

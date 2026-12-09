@@ -1,5 +1,6 @@
 package app.dinle.data.repository
 
+import android.database.sqlite.SQLiteConstraintException
 import app.dinle.data.db.BreakdownRow
 import app.dinle.data.db.ReadingSessionDao
 import app.dinle.data.db.ReadingSessionEntity
@@ -33,18 +34,24 @@ class ReadingStatsRepository(private val dao: ReadingSessionDao) {
 
     suspend fun record(sessions: List<PendingSession>) {
         if (sessions.isEmpty()) return
-        dao.insertAll(
-            sessions.filter { it.durationSec > 0 }.map {
-                ReadingSessionEntity(
-                    bookId = it.key.bookId,
-                    localDate = it.localDate.toString(),
-                    startedAtEpochMs = it.startedAtEpochMs,
-                    durationSec = it.durationSec,
-                    mode = it.key.mode.name,
-                    bookLanguage = it.key.bookLanguage,
-                )
-            },
-        )
+        val rows = sessions.filter { it.durationSec > 0 }.map {
+            ReadingSessionEntity(
+                bookId = it.key.bookId,
+                localDate = it.localDate.toString(),
+                startedAtEpochMs = it.startedAtEpochMs,
+                durationSec = it.durationSec,
+                mode = it.key.mode.name,
+                bookLanguage = it.key.bookLanguage,
+            )
+        }
+        try {
+            dao.insertAll(rows)
+        } catch (e: SQLiteConstraintException) {
+            // A book deleted while its time was being counted: its minutes stay in the Journal without it, as the
+            // foreign key's ON DELETE SET NULL keeps the rows written before the delete. Never thrown into appScope.
+            val present = dao.existingBookIds(rows.mapNotNull { it.bookId }.distinct()).toSet()
+            dao.insertAll(rows.map { if (it.bookId != null && it.bookId !in present) it.copy(bookId = null) else it })
+        }
     }
 
     private fun toBreakdown(rows: List<BreakdownRow>): StatsBreakdown {

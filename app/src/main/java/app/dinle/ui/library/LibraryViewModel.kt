@@ -7,6 +7,7 @@ import app.dinle.core.model.Book
 import app.dinle.core.model.BookId
 import app.dinle.core.model.BookLanguage
 import app.dinle.core.model.ReadingPosition
+import app.dinle.core.tts.PlaybackController
 import app.dinle.data.BookRepository
 import app.dinle.data.ChapterTextCache
 import app.dinle.data.InstalledModel
@@ -24,6 +25,7 @@ import app.dinle.domain.library.ShelfStatus
 import app.dinle.domain.library.StatusFilter
 import app.dinle.importer.EpubImporter
 import app.dinle.importer.ImportResult
+import app.dinle.playback.endSessionFor
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -104,6 +106,8 @@ class LibraryViewModel(
     private val importer: EpubImporter,
     private val cache: ChapterTextCache,
     models: Flow<List<InstalledModel>>,
+    /** Deleting the book being listened to ends its session first ([delete]). */
+    private val playback: PlaybackController,
 ) : ViewModel() {
     private val importing = MutableStateFlow(false)
     private val message = MutableStateFlow<LibraryMessage?>(null)
@@ -217,7 +221,12 @@ class LibraryViewModel(
     }
 
     fun delete(id: BookId) {
-        viewModelScope.launch { importer.delete(id) }
+        viewModelScope.launch {
+            // The book being listened to (or paused): stop it first, or the engine keeps speaking a book that is gone
+            // and its next saved place fails the foreign key.
+            playback.endSessionFor(id)
+            importer.delete(id)
+        }
     }
 
     fun setLanguage(id: BookId, language: BookLanguage) {

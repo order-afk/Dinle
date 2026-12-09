@@ -341,6 +341,7 @@
     <string name="quotes_export_save">Dosyaya kaydet</string>
     <string name="quotes_export_saved">Kaydedildi</string>
     <string name="quotes_export_failed">Dosya kaydedilemedi</string>
+    <string name="quotes_share_failed">Paylaşılamadı. Dosyaya kaydetmeyi deneyin.</string>
     <string name="quotes_item_title">Kaydedilen cümle</string>
     <string name="quotes_open_in_book">Kitapta aç</string>
     <string name="quotes_edit_note">Notu düzenle</string>

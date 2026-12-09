@@ -2,6 +2,7 @@ package app.dinle.backup
 
 import app.dinle.core.backup.BackupArchiveRules
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.time.Instant
 import java.time.ZoneOffset
@@ -38,6 +39,14 @@ object BackupIo {
             input.reset()
         }
         return buf.copyOf(read)
+    }
+
+    /**
+     * Deletes every entry of the restore staging [root] whose name is not in [live] (the dirs of previews still
+     * waiting for an answer). At app start nothing is live: a preview never outlives its process.
+     */
+    fun removeStagingExcept(root: File, live: Set<String>) {
+        root.listFiles()?.filter { it.name !in live }?.forEach { it.deleteRecursively() }
     }
 
     /** UTF-8 text of [input], refusing more than [maxBytes] bytes as it reads (never trusts a declared size). */

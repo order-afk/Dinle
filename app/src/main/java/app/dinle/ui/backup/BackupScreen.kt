@@ -82,9 +82,14 @@ fun BackupScreen(container: AppContainer, onBack: () -> Unit) {
     }
     BackHandler(enabled = true, onBack = leave)
 
-    // One launcher per format: CreateDocument fixes its MIME type when it is built.
-    val saveJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_JSON_MIME)) { uri -> uri?.let(vm::export) }
-    val saveZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_ZIP_MIME)) { uri -> uri?.let(vm::export) }
+    // One launcher per format: CreateDocument fixes its MIME type when it is built, and the launcher that returned
+    // decides what is written (the toggle may have been reset if the process died while the picker was open).
+    val saveJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_JSON_MIME)) { uri ->
+        uri?.let { vm.export(it, includeEpubs = false) }
+    }
+    val saveZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_ZIP_MIME)) { uri ->
+        uri?.let { vm.export(it, includeEpubs = true) }
+    }
     val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::prepareRestore) }
     val resources = LocalResources.current
 

@@ -1,5 +1,7 @@
 package app.dinle.data
 
+import android.database.sqlite.SQLiteConstraintException
+import android.util.Log
 import app.dinle.core.model.BookId
 import app.dinle.core.model.ReadingPosition
 import app.dinle.data.db.PositionDao
@@ -57,10 +59,19 @@ class PositionRepository(
     override suspend fun flush() {
         val position = synchronized(lock) { pending.also { pending = null } } ?: return
         // Once taken from `pending`, the write must finish even if a newer save cancels this job.
-        withContext(NonCancellable) { dao.upsert(position.toEntity()) }
+        withContext(NonCancellable) {
+            try {
+                dao.upsert(position.toEntity())
+            } catch (e: SQLiteConstraintException) {
+                // The book was deleted after this place was taken (its foreign key is gone): nothing to keep it for,
+                // and the exception must not escape into the app scope the debounced write runs in.
+                Log.w(TAG, "place for a deleted book dropped")
+            }
+        }
     }
 
     companion object {
+        private const val TAG = "PositionRepository"
         const val DEFAULT_DEBOUNCE_MS: Long = 2_000
     }
 }

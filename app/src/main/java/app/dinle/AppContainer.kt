@@ -85,7 +85,10 @@ class AppContainer(context: Context) {
     val contentHashBackfill: ContentHashBackfill by lazy { ContentHashBackfill(bookRepository) }
 
     /** v1.3: export and restore (spec §5–§7). The Backup screen sees only the [BackupService] interface. */
-    val backupService: BackupService by lazy {
+    val backupService: BackupService get() = backupRepository
+
+    /** The implementation, for the app-start staging cleanup (DinleApp). */
+    val backupRepository: BackupRepository by lazy {
         BackupRepository(
             contentResolver = appContext.contentResolver,
             cacheDir = appContext.cacheDir,
