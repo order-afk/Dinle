@@ -12,6 +12,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.session.MediaController
@@ -19,11 +24,13 @@ import androidx.media3.session.SessionToken
 import app.dinle.core.tts.PlaybackStatus
 import app.dinle.locale.AppLocaleController
 import app.dinle.playback.PlaybackService
-import app.dinle.ui.library.LibraryScreen
 import app.dinle.ui.models.ModelsScreen
 import app.dinle.ui.nav.NavHost
 import app.dinle.ui.nav.Route
 import app.dinle.ui.nav.rememberNavigator
+import app.dinle.ui.navigation.MainShell
+import app.dinle.ui.navigation.MainTab
+import app.dinle.ui.navigation.TrackedReader
 import app.dinle.ui.reader.ReaderScreen
 import app.dinle.ui.settings.LicensesScreen
 import app.dinle.ui.settings.SettingsScreen
@@ -58,9 +65,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             DinleTheme(if (isSystemInDarkTheme()) Palette.NIGHT else Palette.PAPER) {
                 val navigator = rememberNavigator()
+                // Above the NavHost, so a trip to the reader (or Settings) and back keeps the tab and its scroll.
+                var tab by rememberSaveable { mutableStateOf(MainTab.NOW) }
+                val tabStates = rememberSaveableStateHolder()
                 NavHost(navigator) { route ->
                     when (route) {
-                        Route.Library -> LibraryScreen(container, navigator)
+                        Route.Main -> MainShell(container, navigator, tab, onTab = { tab = it }, tabStates = tabStates)
                         Route.Settings -> SettingsScreen(
                             container,
                             onBack = navigator::pop,
@@ -68,12 +78,14 @@ class MainActivity : ComponentActivity() {
                             onModels = { navigator.push(Route.Models) },
                         )
                         Route.Licenses -> LicensesScreen(onBack = navigator::pop)
-                        is Route.Reader -> ReaderScreen(
-                            container,
-                            route.bookId,
-                            onBack = navigator::pop,
-                            onOpenModels = { navigator.push(Route.Models) },
-                        )
+                        is Route.Reader -> TrackedReader(container.readingSessionTracker, route.bookId) {
+                            ReaderScreen(
+                                container,
+                                route.bookId,
+                                onBack = navigator::pop,
+                                onOpenModels = { navigator.push(Route.Models) },
+                            )
+                        }
                         Route.Models -> ModelsScreen(container, onBack = navigator::pop)
                     }
                 }
@@ -90,11 +102,19 @@ class MainActivity : ComponentActivity() {
         if (!granted) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    /** §3.1: positions are flushed when the Activity stops, so a kill right after never loses one. */
+    /** v1.1 §3.6: the reader only counts as READ time while the Activity is visible. */
+    override fun onStart() {
+        super.onStart()
+        (application as DinleApp).container.readingSessionTracker.setForeground(true)
+    }
+
+    /** §3.1: positions are flushed when the Activity stops, so a kill right after never loses one. Same for v1.1 time. */
     override fun onStop() {
         super.onStop()
         val container = (application as DinleApp).container
+        container.readingSessionTracker.setForeground(false)
         container.appScope.launch { container.positionRepository.flush() }
+        container.appScope.launch { container.readingSessionTracker.flush() }
     }
 
     override fun onDestroy() {

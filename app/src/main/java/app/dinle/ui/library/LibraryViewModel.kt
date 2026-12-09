@@ -7,13 +7,21 @@ import app.dinle.core.model.Book
 import app.dinle.core.model.BookId
 import app.dinle.core.model.BookLanguage
 import app.dinle.core.model.ReadingPosition
-import app.dinle.core.tts.PlaybackController
-import app.dinle.core.tts.PlaybackState
-import app.dinle.core.tts.PlaybackStatus
 import app.dinle.data.BookRepository
 import app.dinle.data.ChapterTextCache
 import app.dinle.data.InstalledModel
+import app.dinle.data.LibraryViewMode
 import app.dinle.data.PositionRepository
+import app.dinle.data.SettingsRepository
+import app.dinle.data.repository.LibraryBook
+import app.dinle.data.repository.Shelf
+import app.dinle.data.repository.ShelfRepository
+import app.dinle.data.repository.ShelfResult
+import app.dinle.domain.library.BookProgress
+import app.dinle.domain.library.ShelfFilter
+import app.dinle.domain.library.ShelfQuery
+import app.dinle.domain.library.ShelfStatus
+import app.dinle.domain.library.StatusFilter
 import app.dinle.importer.EpubImporter
 import app.dinle.importer.ImportResult
 import kotlinx.coroutines.flow.Flow
@@ -24,10 +32,18 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** [started]: the book has a saved position, so its label is a percent rather than "New". */
-data class LibraryItem(val book: Book, val progressPercent: Int, val started: Boolean)
+data class LibraryItem(
+    val book: Book,
+    val progressPercent: Int,
+    val started: Boolean,
+    val status: ShelfStatus,
+    val shelfIds: Set<Long>,
+    val estimatedChars: Long,
+)
 
 /** A snackbar to show, resolved to text by the screen. */
 sealed interface LibraryMessage {
@@ -36,41 +52,151 @@ sealed interface LibraryMessage {
     data class ImportFailed(val detail: String) : LibraryMessage
 }
 
-/** The Continue card. [status] is the player's status while it holds this book, else null. */
-data class ContinueItem(val book: Book, val chapterIndex: Int, val percent: Int, val status: PlaybackStatus?)
+enum class ShelfNameError { BLANK, DUPLICATE }
+
+/** A rejected shelf name. [shelfId] is the shelf being renamed, or null for the create field. */
+data class ShelfEditError(val shelfId: Long?, val error: ShelfNameError)
 
 data class LibraryUiState(
+    /** What the chips and search leave visible. */
     val items: List<LibraryItem> = emptyList(),
+    /** Every book, unfiltered: sheets look books up here so a status change never closes them. */
+    val library: List<LibraryItem> = emptyList(),
+    val shelves: List<Shelf> = emptyList(),
+    /** Books per shelf id, over the whole library. */
+    val shelfCounts: Map<Long, Int> = emptyMap(),
+    val query: ShelfQuery = ShelfQuery(),
+    val viewMode: LibraryViewMode = LibraryViewMode.COVERS,
     val importing: Boolean = false,
     val message: LibraryMessage? = null,
-    val continueItem: ContinueItem? = null,
     val hasVoices: Boolean = true,
+    val shelfError: ShelfEditError? = null,
+) {
+    /** Tells "empty library" from "no results". */
+    val totalBooks: Int get() = library.size
+}
+
+private data class LibraryData(
+    val items: List<LibraryItem>,
+    val library: List<LibraryItem>,
+    val shelves: List<Shelf>,
+    val query: ShelfQuery,
+    val viewMode: LibraryViewMode,
+)
+
+private data class LibraryFlags(
+    val importing: Boolean,
+    val message: LibraryMessage?,
+    val hasVoices: Boolean,
+    val shelfError: ShelfEditError?,
 )
 
 class LibraryViewModel(
     private val books: BookRepository,
-    positionRepository: PositionRepository,
+    positions: PositionRepository,
+    private val shelves: ShelfRepository,
+    private val settings: SettingsRepository,
     private val importer: EpubImporter,
     private val cache: ChapterTextCache,
-    private val controller: PlaybackController,
     models: Flow<List<InstalledModel>>,
 ) : ViewModel() {
     private val importing = MutableStateFlow(false)
     private val message = MutableStateFlow<LibraryMessage?>(null)
+    private val query = MutableStateFlow(ShelfQuery())
+    private val shelfError = MutableStateFlow<ShelfEditError?>(null)
 
-    private val library = combine(books.observeBooks(), positionRepository.observeAll(), controller.state) { list, positions, player ->
-        val items = list.map { LibraryItem(it, progress(it, positions[it.id]), positions[it.id] != null) }
-        items to continueItem(items, positions, player)
+    private val library: Flow<List<LibraryItem>> =
+        combine(books.observeLibrary(shelves.observeMemberships()), positions.observeAll()) { list, saved ->
+            list.map { it.toItem(saved[it.book.id]) }
+        }
+
+    private val data: Flow<LibraryData> = combine(
+        library,
+        shelves.observeShelves(),
+        query,
+        settings.settings.map { it.libraryViewMode }.distinctUntilChanged(),
+    ) { all, shelfList, q, mode ->
+        val visible = ShelfFilter.apply(
+            all, q,
+            title = { it.book.title },
+            author = { it.book.author },
+            status = { it.status },
+            shelfIds = { it.shelfIds },
+        )
+        LibraryData(visible, all, shelfList, q, mode)
     }
 
-    val state: StateFlow<LibraryUiState> = combine(
-        library,
+    private val flags: Flow<LibraryFlags> = combine(
         importing,
         message,
         models.map { it.isNotEmpty() }.distinctUntilChanged(),
-    ) { (items, cont), busy, msg, hasVoices ->
-        LibraryUiState(items, busy, msg, cont, hasVoices)
+        shelfError,
+    ) { busy, msg, hasVoices, error -> LibraryFlags(busy, msg, hasVoices, error) }
+
+    val state: StateFlow<LibraryUiState> = combine(data, flags) { d, f ->
+        LibraryUiState(
+            items = d.items,
+            library = d.library,
+            shelves = d.shelves,
+            shelfCounts = d.library.flatMap { it.shelfIds }.groupingBy { it }.eachCount(),
+            query = d.query,
+            viewMode = d.viewMode,
+            importing = f.importing,
+            message = f.message,
+            hasVoices = f.hasVoices,
+            shelfError = f.shelfError,
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryUiState())
+
+    fun setSearchText(text: String) {
+        query.update { it.copy(text = text) }
+    }
+
+    fun setStatusFilter(status: StatusFilter) {
+        query.update { it.copy(status = status) }
+    }
+
+    /** "All" means the whole library: no status and no shelf. */
+    fun showAll() {
+        query.update { it.copy(status = StatusFilter.ALL, shelfId = null) }
+    }
+
+    /** One shelf at a time: tapping the selected shelf clears it. */
+    fun toggleShelfFilter(id: Long) {
+        query.update { it.copy(shelfId = if (it.shelfId == id) null else id) }
+    }
+
+    fun setViewMode(mode: LibraryViewMode) {
+        viewModelScope.launch { settings.update { it.copy(libraryViewMode = mode) } }
+    }
+
+    fun setStatus(id: BookId, status: ShelfStatus) {
+        viewModelScope.launch { books.setStatus(id, status) }
+    }
+
+    fun setBookShelves(id: BookId, shelfIds: Set<Long>) {
+        viewModelScope.launch { shelves.setBookShelves(id, shelfIds) }
+    }
+
+    /** [onDone] runs only when the shelf was created, so the screen can empty its field. */
+    fun createShelf(name: String, onDone: () -> Unit) {
+        viewModelScope.launch { handle(shelves.create(name), shelfId = null, onDone) }
+    }
+
+    fun renameShelf(id: Long, name: String, onDone: () -> Unit) {
+        viewModelScope.launch { handle(shelves.rename(id, name), shelfId = id, onDone) }
+    }
+
+    fun deleteShelf(id: Long) {
+        // A filter on a shelf that no longer exists would show an empty library with no chip to undo it.
+        query.update { if (it.shelfId == id) it.copy(shelfId = null) else it }
+        shelfError.update { if (it?.shelfId == id) null else it }
+        viewModelScope.launch { shelves.delete(id) }
+    }
+
+    fun clearShelfError() {
+        shelfError.value = null
+    }
 
     fun import(uri: Uri) {
         if (importing.value) return
@@ -96,34 +222,33 @@ class LibraryViewModel(
         }
     }
 
-    fun pause() = controller.pause()
-
-    fun resume() = controller.resume()
-
     fun messageShown() {
         message.value = null
     }
 
-    /** The book in the player while it is playing or paused; otherwise the one read most recently. */
-    private fun continueItem(items: List<LibraryItem>, positions: Map<BookId, ReadingPosition>, player: PlaybackState): ContinueItem? {
-        val inPlayer = player.bookId?.takeIf { player.status !in NOT_HELD }?.let { id -> items.firstOrNull { it.book.id == id } }
-        val item = inPlayer ?: items
-            .filter { it.started }
-            .maxByOrNull { positions[it.book.id]?.updatedAtMillis ?: Long.MIN_VALUE }
-            ?: return null
-        val position = positions[item.book.id]
-        val chapter = (if (inPlayer != null) player.current?.chapterIndex else null) ?: position?.chapterIndex ?: 0
-        return ContinueItem(item.book, chapter, item.progressPercent, if (inPlayer != null) player.status else null)
+    private fun handle(result: ShelfResult, shelfId: Long?, onDone: () -> Unit) {
+        shelfError.value = when (result) {
+            is ShelfResult.Ok -> null
+            ShelfResult.Blank -> ShelfEditError(shelfId, ShelfNameError.BLANK)
+            ShelfResult.Duplicate -> ShelfEditError(shelfId, ShelfNameError.DUPLICATE)
+        }
+        if (result is ShelfResult.Ok) onDone()
     }
+
+    private fun LibraryBook.toItem(position: ReadingPosition?): LibraryItem = LibraryItem(
+        book = book,
+        progressPercent = BookProgress.displayPercent(progress(book, position), status),
+        // A book marked finished before it was opened has no position but still reads 100%, not "New".
+        started = position != null || status == ShelfStatus.FINISHED,
+        status = status,
+        shelfIds = shelfIds,
+        estimatedChars = estimatedChars,
+    )
 
     private fun progress(book: Book, position: ReadingPosition?): Int {
         val total = book.totalChars
         val chapter = position?.let { book.chapters.getOrNull(it.chapterIndex) }
         if (total == 0 || chapter == null) return 0
         return ((chapter.startCharInBook + position.charOffset).toLong() * 100 / total).toInt().coerceIn(0, 100)
-    }
-
-    private companion object {
-        val NOT_HELD = setOf(PlaybackStatus.IDLE, PlaybackStatus.ENDED, PlaybackStatus.ERROR)
     }
 }

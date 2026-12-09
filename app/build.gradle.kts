@@ -17,8 +17,8 @@ android {
         applicationId = "app.dinle"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -67,6 +67,11 @@ android {
         error += "DefaultLocale"
         warningsAsErrors = false
     }
+}
+
+// v1.1 spec §3.3: Room writes each schema version to app/schemas/; DinleMigrationsTest checks MIGRATION_1_2 against it.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {

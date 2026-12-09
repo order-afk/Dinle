@@ -1,0 +1,41 @@
+package app.dinle.data.db
+
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+/**
+ * v1.0.0 (DB 1) → v1.1 (DB 2), spec §3.3. Never destructive: every v1 row survives. The CREATE statements are Room's
+ * own (schemas/app.dinle.data.db.DinleDatabase/2.json); DinleMigrationsTest keeps the two in step.
+ */
+val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_1_2_SQL.forEach(db::execSQL)
+    }
+}
+
+/** Exposed for DinleMigrationsTest. Order matters: columns first, then the backfills that read them. */
+val MIGRATION_1_2_SQL: List<String> = listOf(
+    "ALTER TABLE `books` ADD COLUMN `estimatedChars` INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE `books` ADD COLUMN `finishedAtEpochMs` INTEGER",
+    "ALTER TABLE `books` ADD COLUMN `shelfStatus` TEXT NOT NULL DEFAULT 'UNREAD'",
+    // Spine width and time left need a length; every v1 book already has its chapters indexed.
+    "UPDATE `books` SET `estimatedChars` = " +
+        "(SELECT COALESCE(SUM(`charCount`), 0) FROM `chapters` WHERE `chapters`.`bookId` = `books`.`id`)",
+    // A saved place past the very start means the book was being read.
+    "UPDATE `books` SET `shelfStatus` = 'READING' WHERE `id` IN " +
+        "(SELECT `bookId` FROM `positions` WHERE `chapterIndex` > 0 OR `charOffset` > 0)",
+    "CREATE TABLE IF NOT EXISTS `reading_sessions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+        "`bookId` TEXT, `localDate` TEXT NOT NULL, `startedAtEpochMs` INTEGER NOT NULL, `durationSec` INTEGER NOT NULL, " +
+        "`mode` TEXT NOT NULL, `bookLanguage` TEXT, " +
+        "FOREIGN KEY(`bookId`) REFERENCES `books`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
+    "CREATE INDEX IF NOT EXISTS `index_reading_sessions_localDate` ON `reading_sessions` (`localDate`)",
+    "CREATE INDEX IF NOT EXISTS `index_reading_sessions_bookId` ON `reading_sessions` (`bookId`)",
+    "CREATE TABLE IF NOT EXISTS `shelves` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+        "`name` TEXT NOT NULL COLLATE NOCASE, `sortOrder` INTEGER NOT NULL, `createdAtEpochMs` INTEGER NOT NULL)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS `index_shelves_name` ON `shelves` (`name`)",
+    "CREATE TABLE IF NOT EXISTS `book_shelf_cross_ref` (`bookId` TEXT NOT NULL, `shelfId` INTEGER NOT NULL, " +
+        "PRIMARY KEY(`bookId`, `shelfId`), " +
+        "FOREIGN KEY(`bookId`) REFERENCES `books`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , " +
+        "FOREIGN KEY(`shelfId`) REFERENCES `shelves`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+    "CREATE INDEX IF NOT EXISTS `index_book_shelf_cross_ref_shelfId` ON `book_shelf_cross_ref` (`shelfId`)",
+)

@@ -144,4 +144,16 @@ class SettingsRepositoryTest {
         withStore(file) { store -> store.edit { it[stringPreferencesKey("app_language")] = "KLINGON" } }
         assertEquals(AppLanguage.SYSTEM, withRepository(file) { it.settings.first() }.appLanguage)
     }
+
+    @Test
+    fun dailyGoalIsClampedAndViewModeIsPersisted() {
+        val file = File(tmp.root, "settings.preferences_pb")
+        assertEquals(20, withRepository(file) { it.settings.first() }.dailyGoalMinutes) // default for old installs
+        withRepository(file) { repo -> repo.update { it.copy(dailyGoalMinutes = 1, libraryViewMode = LibraryViewMode.SPINES) } }
+        val low = withRepository(file) { it.settings.first() }
+        assertEquals(5, low.dailyGoalMinutes)
+        assertEquals(LibraryViewMode.SPINES, low.libraryViewMode)
+        withRepository(file) { repo -> repo.update { it.copy(dailyGoalMinutes = 999) } }
+        assertEquals(180, withRepository(file) { it.settings.first() }.dailyGoalMinutes)
+    }
 }

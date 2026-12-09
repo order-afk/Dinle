@@ -1,6 +1,8 @@
 package app.dinle.data.db
 
 import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
@@ -41,6 +43,66 @@ interface BookDao {
 
     @Query("UPDATE books SET languageTag = :languageTag WHERE id = :id")
     suspend fun updateLanguage(id: String, languageTag: String)
+
+    @Query("UPDATE books SET shelfStatus = :status, finishedAtEpochMs = :finishedAt WHERE id = :id")
+    suspend fun updateStatus(id: String, status: String, finishedAt: Long?)
+}
+
+@Dao
+interface ShelfDao {
+    @Query("SELECT * FROM shelves ORDER BY sortOrder, id")
+    fun observeAll(): Flow<List<ShelfEntity>>
+
+    @Query("SELECT * FROM shelves ORDER BY sortOrder, id")
+    suspend fun all(): List<ShelfEntity>
+
+    /** -1 when the name is taken (the unique NOCASE index). */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(shelf: ShelfEntity): Long
+
+    @Query("UPDATE shelves SET name = :name WHERE id = :id")
+    suspend fun rename(id: Long, name: String)
+
+    @Query("DELETE FROM shelves WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM shelves")
+    suspend fun nextSortOrder(): Int
+
+    @Query("SELECT * FROM book_shelf_cross_ref")
+    fun observeMemberships(): Flow<List<BookShelfCrossRef>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addToShelves(refs: List<BookShelfCrossRef>)
+
+    @Query("DELETE FROM book_shelf_cross_ref WHERE bookId = :bookId")
+    suspend fun clearBook(bookId: String)
+
+    /** Replaces a book's shelves in one transaction. */
+    @Transaction
+    suspend fun setBookShelves(bookId: String, shelfIds: Set<Long>) {
+        clearBook(bookId)
+        addToShelves(shelfIds.map { BookShelfCrossRef(bookId, it) })
+    }
+}
+
+@Dao
+interface ReadingSessionDao {
+    @Insert
+    suspend fun insertAll(sessions: List<ReadingSessionEntity>)
+
+    @Query("SELECT localDate, SUM(durationSec) AS seconds FROM reading_sessions GROUP BY localDate ORDER BY localDate")
+    fun observeDailyTotals(): Flow<List<DayTotalRow>>
+
+    /** [from] and [to] are inclusive ISO dates; ISO strings sort like dates. */
+    @Query(
+        "SELECT mode, bookLanguage, SUM(durationSec) AS seconds FROM reading_sessions " +
+            "WHERE localDate BETWEEN :from AND :to GROUP BY mode, bookLanguage",
+    )
+    fun observeBreakdown(from: String, to: String): Flow<List<BreakdownRow>>
+
+    @Query("SELECT mode, bookLanguage, SUM(durationSec) AS seconds FROM reading_sessions GROUP BY mode, bookLanguage")
+    fun observeAllTimeBreakdown(): Flow<List<BreakdownRow>>
 }
 
 @Dao
