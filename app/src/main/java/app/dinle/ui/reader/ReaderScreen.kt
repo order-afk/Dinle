@@ -91,8 +91,11 @@ import app.dinle.core.model.BookId
 import app.dinle.core.model.ChapterText
 import app.dinle.core.model.TextSegment
 import app.dinle.core.tts.EngineKind
+import app.dinle.data.db.BookmarkKind
 import app.dinle.playback.PlaybackEvent
 import app.dinle.playback.ResourceGovernor
+import app.dinle.ui.nav.ReaderJump
+import app.dinle.ui.pronunciation.BookPronunciationSheet
 import app.dinle.ui.theme.CardShape
 import app.dinle.ui.theme.DinleTheme
 import app.dinle.ui.theme.DurationMedium
@@ -121,7 +124,14 @@ private val RESTORE_TOP_GAP = 48.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit, onOpenModels: () -> Unit) {
+fun ReaderScreen(
+    container: AppContainer,
+    bookId: BookId,
+    onBack: () -> Unit,
+    onOpenModels: () -> Unit,
+    /** v1.2: open at a saved sentence (from Bookmarks & Quotes) instead of the saved place; applied once. */
+    jump: ReaderJump? = null,
+) {
     val vm: ReaderViewModel = viewModel(
         key = "reader-${bookId.value}",
         factory = viewModelFactory {
@@ -131,17 +141,26 @@ fun ReaderScreen(container: AppContainer, bookId: BookId, onBack: () -> Unit, on
                     container.chapterTextCache, container.epubImporter, container.settingsRepository,
                     container.playback, container.playbackEngine.events, container.playbackEngine.sleepTimer,
                     container.modelRepository.observeModels(), container.playbackEngine::voiceChanged,
+                    container.bookmarkRepository, container.pronunciationRepository,
                 )
             }
         },
     )
+    // The VM outlives this route (Activity-scoped), so the jump is a one-shot per visit, not a constructor argument.
+    var jumpDone by rememberSaveable(jump) { mutableStateOf(false) }
+    LaunchedEffect(jump) {
+        if (jump != null && !jumpDone) {
+            jumpDone = true
+            vm.jumpTo(jump)
+        }
+    }
     val settings by vm.settings.collectAsStateWithLifecycle()
     val systemDark = isSystemInDarkTheme()
     // §4.6: the whole reader (bars, sheets, dialogs) takes the reader theme's palette.
     val palette = settings.readerTheme.resolve(systemDark)
     SystemBarsFor(palette, systemDark)
     DinleTheme(palette) {
-        ReaderContent(vm, onBack, onOpenModels)
+        ReaderContent(container, vm, onBack, onOpenModels)
     }
 }
 
@@ -163,8 +182,12 @@ private fun SystemBarsFor(palette: Palette, systemDark: Boolean) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ReaderContent(vm: ReaderViewModel, onBack: () -> Unit, onOpenModels: () -> Unit) {
+private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: () -> Unit, onOpenModels: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val bookmarks by vm.bookmarks.collectAsStateWithLifecycle()
+    val ruleCount by vm.pronunciationRuleCount.collectAsStateWithLifecycle()
+    // The sentence the pronunciation sheet previews (the long-pressed one), or null when opened from Listening.
+    var pronunciationSample by rememberSaveable { mutableStateOf<String?>(null) }
     val settings by vm.settings.collectAsStateWithLifecycle()
     val listen by vm.listen.collectAsStateWithLifecycle()
     val voice by vm.voice.collectAsStateWithLifecycle()
@@ -230,7 +253,7 @@ private fun ReaderContent(vm: ReaderViewModel, onBack: () -> Unit, onOpenModels:
                     val bookStyle = bookTextStyle(settings.fontScale, settings.lineHeight, rememberReaderTextShaping(book.language), MaterialTheme.colorScheme.onSurface)
                     // key: a new chapter gets a fresh list state and layout cache.
                     key(state.chapterIndex) {
-                        ChapterList(book, state, chapter, listen, bookStyle, vm, probe, onBack)
+                        ChapterList(book, state, chapter, listen, bookStyle, vm, probe, onBack, savedOffsets(bookmarks, state.chapterIndex))
                     }
                     ReturnPill(
                         visible = listen.active && !state.follow,
@@ -244,15 +267,68 @@ private fun ReaderContent(vm: ReaderViewModel, onBack: () -> Unit, onOpenModels:
 
     when (sheet) {
         ReaderSheet.Contents -> book?.let {
-            ContentsSheet(it, state.chapterIndex, listen, onPick = { i -> sheet = null; vm.openChapter(i) }, onDismiss = { sheet = null })
+            ContentsSheet(
+                it,
+                state.chapterIndex,
+                listen,
+                bookmarks = bookmarks,
+                onPick = { i -> sheet = null; vm.openChapter(i) },
+                onOpenBookmark = { b -> sheet = null; vm.jumpTo(ReaderJump(b.chapterIndex, b.charOffset)) },
+                onDeleteBookmark = { b -> vm.deleteBookmark(b.id) },
+                onDismiss = { sheet = null },
+            )
         }
         ReaderSheet.Text -> TextThemeSheet(settings, vm, onDismiss = { sheet = null })
-        ReaderSheet.Listening -> ListeningSheet(listen, engine, settings.speed, voice, vm, onDismiss = { sheet = null })
+        ReaderSheet.Listening -> ListeningSheet(
+            listen, engine, settings.speed, voice, vm,
+            pronunciationRuleCount = ruleCount,
+            onOpenPronunciation = {
+                pronunciationSample = null
+                sheet = ReaderSheet.Pronunciation
+            },
+            onDismiss = { sheet = null },
+        )
+        ReaderSheet.Pronunciation -> book?.let {
+            BookPronunciationSheet(container, it, pronunciationSample, onDismiss = { sheet = null })
+        }
         null -> Unit
+    }
+
+    // v1.2: long-press actions on one sentence. Saved rows are matched by offset, like every persisted position.
+    val actionSegment = state.actionSegment
+    val actionText = actionSegment?.let(vm::sentenceText)
+    if (actionSegment != null && actionText != null && sheet == null) {
+        // Reads vm.bookmarks.value; `bookmarks` above is collected here, so a change recomposes this.
+        val bookmark = vm.savedOn(actionSegment, BookmarkKind.BOOKMARK)
+        val quote = vm.savedOn(actionSegment, BookmarkKind.QUOTE)
+        SentenceActionSheet(
+            sentenceText = actionText,
+            bookmarked = bookmark != null,
+            quote = quote,
+            onToggleBookmark = { vm.toggleBookmark(actionSegment) },
+            onSaveQuote = { note ->
+                vm.saveQuote(actionSegment, note)
+                vm.closeSentenceActions()
+            },
+            onRemoveQuote = {
+                quote?.let { vm.deleteBookmark(it.id) }
+                vm.closeSentenceActions()
+            },
+            onFixPronunciation = {
+                pronunciationSample = actionText
+                vm.closeSentenceActions()
+                sheet = ReaderSheet.Pronunciation
+            },
+            onDismiss = vm::closeSentenceActions,
+        )
     }
 }
 
-private enum class ReaderSheet { Contents, Text, Listening }
+private enum class ReaderSheet { Contents, Text, Listening, Pronunciation }
+
+/** Start offsets of the saved sentences in [chapterIndex] (bookmarks and quotes alike). */
+private fun savedOffsets(bookmarks: List<app.dinle.data.db.BookmarkEntity>, chapterIndex: Int): Set<Int> =
+    bookmarks.asSequence().filter { it.chapterIndex == chapterIndex }.map { it.charOffset }.toSet()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -384,6 +460,7 @@ private fun ChapterList(
     vm: ReaderViewModel,
     probe: ViewportProbe,
     onBack: () -> Unit,
+    savedStarts: Set<Int>,
 ) {
     val listState = rememberLazyListState()
     // Book-derived titles are set in Literata too: they get the same shaping as the body (N8).
@@ -431,13 +508,22 @@ private fun ChapterList(
             val block = chapter.blocks[b]
             val text = remember(chapter, b) { chapter.text.substring(block.start, block.end) }
             fun local(seg: TextSegment?) = seg?.takeIf { it.blockIndex == b }?.let { (it.start - block.start) until (it.end - block.start) }
-            val marks = if (selected?.blockIndex != b && spoken?.blockIndex != b) {
+            // v1.2: saved sentences of this block, found by their start offset.
+            val saved = if (savedStarts.isEmpty()) {
+                emptyList()
+            } else {
+                remember(chapter, b, savedStarts) {
+                    chapter.segments.filter { it.blockIndex == b && it.start in savedStarts }.mapNotNull(::local)
+                }
+            }
+            val marks = if (selected?.blockIndex != b && spoken?.blockIndex != b && saved.isEmpty()) {
                 BlockMarks.NONE
             } else {
                 BlockMarks(
                     playing = local(spoken).takeIf { listen.active },
                     spoken = local(spoken).takeIf { !listen.active },
                     selected = local(selected),
+                    saved = saved,
                 )
             }
             DisposableEffect(b) { onDispose { layouts.remove(b) } }
@@ -448,6 +534,7 @@ private fun ChapterList(
                 bookStyle = bookStyle,
                 onLayout = { layouts[b] = it },
                 onTap = { vm.onTap(b, it) },
+                onLongPress = { vm.onLongPress(b, it) },
             )
         }
         item(key = "next") {

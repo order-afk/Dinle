@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.FilterChip
@@ -14,6 +15,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,6 +37,7 @@ import app.dinle.core.tts.SleepTimer
 import app.dinle.ui.common.DinleSheet
 import app.dinle.ui.common.SectionTitle
 import app.dinle.ui.common.Stepper
+import app.dinle.ui.theme.CardShape
 import app.dinle.ui.theme.TABULAR_NUMS
 import java.util.Date
 import java.util.Locale
@@ -61,6 +64,8 @@ fun ListeningSheet(
     speed: Float,
     voice: VoiceChoice?,
     vm: ReaderViewModel,
+    pronunciationRuleCount: Int,
+    onOpenPronunciation: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     DinleSheet(title = stringResource(R.string.listening_title), onDismiss = onDismiss) {
@@ -68,6 +73,7 @@ fun ListeningSheet(
         if (voice != null && voice.count > 1) VoiceSection(voice, vm::setVoice)
         SpeedSection(speed, vm::setSpeed)
         SleepSection(listen, vm::setSleepTimer)
+        PronunciationSection(pronunciationRuleCount, onOpenPronunciation)
     }
 }
 
@@ -182,6 +188,44 @@ private fun SleepSection(listen: ListenState, onPick: (SleepTimer?) -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp),
         )
+    }
+}
+
+@Composable
+private fun PronunciationSection(count: Int, onOpen: () -> Unit) {
+    SectionTitle(stringResource(R.string.listening_pronunciation))
+    Surface(
+        onClick = onOpen,
+        shape = CardShape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_pronunciation),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp),
+            )
+            Text(
+                if (count > 0) {
+                    pluralStringResource(R.plurals.listening_pronunciation_count, count, count)
+                } else {
+                    stringResource(R.string.listening_pronunciation_none)
+                },
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
+            )
+            Icon(
+                painterResource(R.drawable.ic_chevron_right),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp),
+            )
+        }
     }
 }
 

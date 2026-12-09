@@ -63,6 +63,8 @@ class SynthesisPipeline(
     private val governor: ResourceGovernor,
     private val ring: PlayedRing,
     private val stopsBefore: (SegmentRef) -> Boolean = { false },
+    /** v1.2: what each segment is synthesized from (pronunciation rules); the stored speakText by default. */
+    private val speech: SpeechPrep = SpeechPrep.STORED,
 ) {
     /** One producer run's fixed inputs. A change to any of them goes through PlaybackEngine.restartAt. */
     data class Run(
@@ -129,7 +131,7 @@ class SynthesisPipeline(
             val params = ResourceGovernor.paramsFor(kind, run.params, level)
             val key = PcmKey(profile, params)
             val item = run.source.item(ref) ?: break
-            val text = item.segment.speakText
+            val text = speech.speakText(run.source.book, run.source.chapter(ref.chapterIndex), item.segment)
             var synthMs = -1L // stays -1 for ring hits and blank text: no sample, no rest
             val pcm = if (text.isBlank()) {
                 ShortArray(0) // nothing to say (a lone symbol): keep the highlight step and the gap

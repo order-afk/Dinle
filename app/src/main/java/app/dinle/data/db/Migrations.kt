@@ -39,3 +39,32 @@ val MIGRATION_1_2_SQL: List<String> = listOf(
         "FOREIGN KEY(`shelfId`) REFERENCES `shelves`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
     "CREATE INDEX IF NOT EXISTS `index_book_shelf_cross_ref_shelfId` ON `book_shelf_cross_ref` (`shelfId`)",
 )
+
+/**
+ * v1.1 (DB 2) → v1.2 (DB 3), v1.2 spec §2.1. Only new tables: every v2 row survives untouched. The CREATE statements
+ * are Room's own (schemas/app.dinle.data.db.DinleDatabase/3.json); DinleMigrations23Test keeps the two in step.
+ */
+val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_2_3_SQL.forEach(db::execSQL)
+    }
+}
+
+/** Exposed for DinleMigrations23Test. */
+val MIGRATION_2_3_SQL: List<String> = listOf(
+    "CREATE TABLE IF NOT EXISTS `bookmarks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `bookId` TEXT, " +
+        "`bookTitleSnapshot` TEXT NOT NULL, `chapterIndex` INTEGER NOT NULL, `sentenceIndex` INTEGER NOT NULL, " +
+        "`charOffset` INTEGER NOT NULL, `chapterTitleSnapshot` TEXT, `sentenceText` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+        "`note` TEXT, `createdAtEpochMs` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, " +
+        "FOREIGN KEY(`bookId`) REFERENCES `books`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
+    "CREATE INDEX IF NOT EXISTS `index_bookmarks_bookId` ON `bookmarks` (`bookId`)",
+    "CREATE INDEX IF NOT EXISTS `index_bookmarks_createdAtEpochMs` ON `bookmarks` (`createdAtEpochMs`)",
+    "CREATE INDEX IF NOT EXISTS `index_bookmarks_bookId_chapterIndex_sentenceIndex` ON `bookmarks` " +
+        "(`bookId`, `chapterIndex`, `sentenceIndex`)",
+    "CREATE TABLE IF NOT EXISTS `pronunciation_rules` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `bookId` TEXT, " +
+        "`language` TEXT NOT NULL, `sourceText` TEXT NOT NULL, `replacementText` TEXT NOT NULL, " +
+        "`caseSensitive` INTEGER NOT NULL DEFAULT 0, `enabled` INTEGER NOT NULL DEFAULT 1, `createdAtEpochMs` INTEGER NOT NULL, " +
+        "FOREIGN KEY(`bookId`) REFERENCES `books`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+    "CREATE INDEX IF NOT EXISTS `index_pronunciation_rules_bookId` ON `pronunciation_rules` (`bookId`)",
+    "CREATE INDEX IF NOT EXISTS `index_pronunciation_rules_language` ON `pronunciation_rules` (`language`)",
+)

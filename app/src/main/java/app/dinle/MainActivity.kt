@@ -31,6 +31,8 @@ import app.dinle.ui.nav.rememberNavigator
 import app.dinle.ui.navigation.MainShell
 import app.dinle.ui.navigation.MainTab
 import app.dinle.ui.navigation.TrackedReader
+import app.dinle.ui.pronunciation.PronunciationScreen
+import app.dinle.ui.quotes.QuotesScreen
 import app.dinle.ui.reader.ReaderScreen
 import app.dinle.ui.settings.LicensesScreen
 import app.dinle.ui.settings.SettingsScreen
@@ -76,6 +78,7 @@ class MainActivity : ComponentActivity() {
                             onBack = navigator::pop,
                             onLicenses = { navigator.push(Route.Licenses) },
                             onModels = { navigator.push(Route.Models) },
+                            onPronunciation = { navigator.push(Route.Pronunciation) },
                         )
                         Route.Licenses -> LicensesScreen(onBack = navigator::pop)
                         is Route.Reader -> TrackedReader(container.readingSessionTracker, route.bookId) {
@@ -84,9 +87,16 @@ class MainActivity : ComponentActivity() {
                                 route.bookId,
                                 onBack = navigator::pop,
                                 onOpenModels = { navigator.push(Route.Models) },
+                                jump = route.jump,
                             )
                         }
                         Route.Models -> ModelsScreen(container, onBack = navigator::pop)
+                        Route.Quotes -> QuotesScreen(
+                            container,
+                            onBack = navigator::pop,
+                            onOpenInBook = { id, jump -> navigator.push(Route.Reader(id, jump)) },
+                        )
+                        Route.Pronunciation -> PronunciationScreen(container, onBack = navigator::pop)
                     }
                 }
             }

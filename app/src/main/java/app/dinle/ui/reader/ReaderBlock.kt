@@ -14,6 +14,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -22,8 +23,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
@@ -33,12 +39,21 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.unit.dp
+import app.dinle.R
 import app.dinle.core.model.BlockKind
 import app.dinle.ui.theme.DurationShort
 import app.dinle.ui.theme.LocalReaderColors
 
-/** Ranges inside one block, in block-local offsets: the audible segment, the paused one, and the tap anchor. */
-data class BlockMarks(val playing: IntRange? = null, val spoken: IntRange? = null, val selected: IntRange? = null) {
+/**
+ * Ranges inside one block, in block-local offsets: the audible segment, the paused one, the tap anchor, and (v1.2) the
+ * sentences saved as a bookmark or quote, marked in the margin.
+ */
+data class BlockMarks(
+    val playing: IntRange? = null,
+    val spoken: IntRange? = null,
+    val selected: IntRange? = null,
+    val saved: List<IntRange> = emptyList(),
+) {
     companion object {
         val NONE: BlockMarks = BlockMarks()
     }
@@ -49,6 +64,10 @@ private val HIGHLIGHT_INSET_Y = 1.dp
 private val HIGHLIGHT_RADIUS = 4.dp
 private val UNDERLINE_HEIGHT = 1.5.dp
 private val UNDERLINE_GAP = 2.dp
+
+/** v1.2 saved-sentence mark: a thin ember bar in the 24dp text margin, outside the text, so nothing reflows. */
+private val SAVED_BAR_WIDTH = 2.dp
+private val SAVED_BAR_GAP = 10.dp
 
 /**
  * One block of chapter text. Its `Text` starts at the item's top edge (no vertical padding), so a
@@ -63,6 +82,8 @@ fun ReaderBlock(
     bookStyle: TextStyle,
     onLayout: (TextLayoutResult) -> Unit,
     onTap: (localOffset: Int) -> Unit,
+    /** v1.2: long-press on a sentence (opens its actions); TalkBack gets it as a custom action on the block's first one. */
+    onLongPress: (localOffset: Int) -> Unit = {},
 ) {
     val style = remember(kind, bookStyle) {
         when (kind) {
@@ -84,7 +105,11 @@ fun ReaderBlock(
     }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val colors = LocalReaderColors.current
+    val savedBar = MaterialTheme.colorScheme.primary
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val longPress by rememberUpdatedState(onLongPress)
+    val actionsLabel = stringResource(R.string.sentence_sheet_title)
 
     // The previous playing range fades out over 150 ms; a new one is drawn at full alpha in the frame it arrives.
     // Tracked during composition (not in an effect) so the old rect is still drawn in that same frame.
@@ -97,7 +122,18 @@ fun ReaderBlock(
 
     var textModifier = Modifier
         .fillMaxWidth()
-        .pointerInput(text) { detectTapGestures { pos -> layout?.let { onTap(it.getOffsetForPosition(pos)) } } }
+        .pointerInput(text) {
+            detectTapGestures(
+                onLongPress = { pos ->
+                    layout?.let {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        longPress(it.getOffsetForPosition(pos))
+                    }
+                },
+                onTap = { pos -> layout?.let { onTap(it.getOffsetForPosition(pos)) } },
+            )
+        }
+        .semantics { customActions = listOf(CustomAccessibilityAction(actionsLabel) { longPress(0); true }) }
         .drawBehind {
             val l = layout ?: return@drawBehind
             val g = TextLayoutGeometry(l)
@@ -106,6 +142,15 @@ fun ReaderBlock(
             val radius = CornerRadius(with(density) { HIGHLIGHT_RADIUS.toPx() })
             fun rects(range: IntRange?, color: Color) = range?.let { r ->
                 highlightRects(r.clampTo(l), g, padX, insetY).forEach { drawHighlight(it, color, radius) }
+            }
+            marks.saved.forEach { r ->
+                val c = r.clampTo(l)
+                if (c.isEmpty()) return@forEach
+                val top = l.getLineTop(l.getLineForOffset(c.first))
+                val bottom = l.getLineBottom(l.getLineForOffset(c.last))
+                val width = with(density) { SAVED_BAR_WIDTH.toPx() }
+                val x = -with(density) { SAVED_BAR_GAP.toPx() }
+                drawRect(savedBar, Offset(x, top), Size(width, bottom - top))
             }
             rects(marks.selected, colors.highlightSelected)
             rects(marks.playing, colors.highlightPlaying)

@@ -64,6 +64,8 @@ class PlaybackEngine(
     private val clock: () -> Long = System::currentTimeMillis,
     private val governor: ResourceGovernor = ResourceGovernor(clock),
     private val idleReleaseMs: Long = IDLE_RELEASE_MS,
+    /** v1.2 spec §2.2: the pre-synthesis text-prep seam, handed to the producer as is. */
+    speechPrep: SpeechPrep = SpeechPrep.STORED,
 ) : PlaybackController {
 
     private sealed interface Msg {
@@ -101,7 +103,7 @@ class PlaybackEngine(
     private val inbox = Channel<Msg>(Channel.UNLIMITED)
     private val ring = PlayedRing()
     private val sleep = SleepTimerJob(scope, clock, sink::setVolume) { inbox.trySend(Msg.SleepExpired) }
-    private val pipeline = SynthesisPipeline(host, sink, clock, governor, ring, sleep::stopsBefore)
+    private val pipeline = SynthesisPipeline(host, sink, clock, governor, ring, sleep::stopsBefore, speechPrep)
 
     // Read by the producer's isCancelled lambda on the tts-synth thread; everything below it is actor-confined.
     private val epoch = AtomicInteger(0)
