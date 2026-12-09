@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Log
 import androidx.core.graphics.scale
 import app.dinle.core.backup.BackupFormat
 import app.dinle.core.backup.Sha256
@@ -23,6 +24,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -58,14 +62,19 @@ class EpubImporter(
     /** Serializes decide-then-write, so two imports of one EPUB cannot both insert or both rehydrate. */
     private val writeLock = Mutex()
 
-    suspend fun import(uri: Uri): ImportResult = withTmp { tmp ->
-        val hash = copyHashing(uri, tmp) ?: return@withTmp ImportResult.Failed("cannot open file")
-        val id = BookId(BackupFormat.bookIdFor(hash))
-        writeLock.withLock {
-            when (books.isEpubMissing(id)) {
-                false -> ImportResult.Duplicate(id)
-                true -> rehydrate(id, tmp, hash)?.let { ImportResult.Failed(it) } ?: ImportResult.Rehydrated(id)
-                null -> importNew(id, tmp, hash)
+    suspend fun import(uri: Uri): ImportResult = importFrom { contentResolver.openInputStream(uri) }
+
+    /** [import] from any stream source; JVM tests cannot build a Uri. */
+    internal suspend fun importFrom(open: () -> InputStream?): ImportResult = withTmp { tmp ->
+        unreadableAs(ImportResult::Failed) {
+            val hash = copyHashing(open, tmp) ?: return@withTmp ImportResult.Failed(CANNOT_OPEN)
+            val id = BookId(BackupFormat.bookIdFor(hash))
+            writeLock.withLock {
+                when (books.isEpubMissing(id)) {
+                    false -> ImportResult.Duplicate(id)
+                    true -> rehydrate(id, tmp, hash)?.let { ImportResult.Failed(it) } ?: ImportResult.Rehydrated(id)
+                    null -> importNew(id, tmp, hash)
+                }
             }
         }
     }
@@ -74,20 +83,43 @@ class EpubImporter(
      * v1.3 spec §4.2 ("Select EPUB file to link"): the chosen file must be pending book [expected]'s EPUB; anything
      * else is [LinkResult.Mismatch] and changes nothing. A book that is already linked reports [LinkResult.Linked].
      */
-    suspend fun linkPending(uri: Uri, expected: BookId): LinkResult = withTmp { tmp ->
-        val hash = copyHashing(uri, tmp) ?: return@withTmp LinkResult.Failed("cannot open file")
-        if (BackupFormat.bookIdFor(hash) != expected.value) return@withTmp LinkResult.Mismatch
-        writeLock.withLock {
-            when (books.isEpubMissing(expected)) {
-                null -> LinkResult.Failed("no such book")
-                false -> LinkResult.Linked(expected)
-                true -> when (val reason = rehydrate(expected, tmp, hash)) {
-                    null -> LinkResult.Linked(expected)
-                    HASH_MISMATCH -> LinkResult.Mismatch
-                    else -> LinkResult.Failed(reason)
+    suspend fun linkPending(uri: Uri, expected: BookId): LinkResult = linkPendingFrom(expected) { contentResolver.openInputStream(uri) }
+
+    /** [linkPending] from any stream source; JVM tests cannot build a Uri. */
+    internal suspend fun linkPendingFrom(expected: BookId, open: () -> InputStream?): LinkResult = withTmp { tmp ->
+        unreadableAs(LinkResult::Failed) {
+            val hash = copyHashing(open, tmp) ?: return@withTmp LinkResult.Failed(CANNOT_OPEN)
+            if (BackupFormat.bookIdFor(hash) != expected.value) return@withTmp LinkResult.Mismatch
+            writeLock.withLock {
+                when (books.isEpubMissing(expected)) {
+                    null -> LinkResult.Failed("no such book")
+                    false -> LinkResult.Linked(expected)
+                    true -> when (val reason = rehydrate(expected, tmp, hash)) {
+                        null -> LinkResult.Linked(expected)
+                        HASH_MISMATCH -> LinkResult.Mismatch
+                        else -> LinkResult.Failed(reason)
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * A document that cannot be read (permission revoked, file gone, storage unplugged mid-copy) or a disk that fills
+     * up becomes a [failed] result, never an exception thrown into the caller's viewModelScope (an app crash). The
+     * reason is fixed text: an exception's message can carry a path.
+     */
+    private inline fun <T> unreadableAs(failed: (String) -> T, block: () -> T): T = try {
+        block()
+    } catch (e: SecurityException) {
+        Log.w(TAG, "EPUB not readable", e)
+        failed(CANNOT_OPEN)
+    } catch (e: FileNotFoundException) {
+        Log.w(TAG, "EPUB not found", e)
+        failed(CANNOT_OPEN)
+    } catch (e: IOException) {
+        Log.w(TAG, "EPUB copy failed", e)
+        failed(CANNOT_COPY)
     }
 
     /**
@@ -207,12 +239,12 @@ class EpubImporter(
     }
 
     /**
-     * Copies [uri] to [target] and returns the full SHA-256 (64 lowercase hex) of the bytes, the book's contentHash.
-     * Its first 16 chars are the BookId (PLAN §2.2).
+     * Copies what [open] yields to [target] and returns the full SHA-256 (64 lowercase hex) of the bytes, the book's
+     * contentHash. Its first 16 chars are the BookId (PLAN §2.2).
      */
-    private fun copyHashing(uri: Uri, target: File): String? {
+    private fun copyHashing(open: () -> InputStream?, target: File): String? {
         val digest = MessageDigest.getInstance("SHA-256")
-        val input = contentResolver.openInputStream(uri) ?: return null
+        val input = open() ?: return null
         input.use { inp ->
             target.outputStream().buffered().use { out ->
                 val buf = ByteArray(64 * 1024)
@@ -253,7 +285,12 @@ class EpubImporter(
     private fun coverFile(id: BookId) = File(coversDir, "${id.value}.jpg")
 
     private companion object {
+        const val TAG = "EpubImporter"
         const val THUMB_PX = 400
+
+        /** Failure reasons shown inside library_import_failed. */
+        const val CANNOT_OPEN = "cannot open file"
+        const val CANNOT_COPY = "cannot copy file"
 
         /** rehydrate()'s reason when the pending row's stored hash is not the file's. */
         const val HASH_MISMATCH = "content hash mismatch"

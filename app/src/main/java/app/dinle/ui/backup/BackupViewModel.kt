@@ -39,17 +39,20 @@ class BackupViewModel(private val service: BackupService, private val workScope:
         }
     }
 
-    /** [target] is the SAF document the user just created; its type matches [BackupUiState.includeEpubs]. */
-    fun export(target: Uri) {
-        exportWith { include -> service.export(target, include) }
+    /**
+     * [target] is the SAF document the user just created; [includeEpubs] is its format (the launcher that made it), not
+     * the toggle, which a process killed while the picker was open would have reset.
+     */
+    fun export(target: Uri, includeEpubs: Boolean) {
+        exportWith(includeEpubs) { include -> service.export(target, include) }
     }
 
-    /** [export] without the Uri, which plain JVM tests cannot build. */
-    internal fun exportWith(run: suspend (includeEpubs: Boolean) -> ExportResult) {
+    /** [export] without the Uri, which plain JVM tests cannot build. Null [includeEpubs] reads the toggle. */
+    internal fun exportWith(includeEpubs: Boolean? = null, run: suspend (includeEpubs: Boolean) -> ExportResult) {
         val current = _state.value
         if (!current.canExport) return
-        val include = current.includeEpubs
-        _state.update { it.copy(export = ExportPhase.Busy) }
+        val include = includeEpubs ?: current.includeEpubs
+        _state.update { it.copy(export = ExportPhase.Busy, includeEpubs = include) }
         workScope.launch {
             val result = guarded({ ExportResult.Failed(BackupError.EXPORT_FAILED) }) { run(include) }
             _state.update {

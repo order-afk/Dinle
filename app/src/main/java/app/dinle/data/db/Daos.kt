@@ -151,6 +151,10 @@ interface ReadingSessionDao {
 
     @Query("SELECT mode, bookLanguage, SUM(durationSec) AS seconds FROM reading_sessions GROUP BY mode, bookLanguage")
     fun observeAllTimeBreakdown(): Flow<List<BreakdownRow>>
+
+    /** Which of [ids] still have a book row: a session for any other one would fail the foreign key. */
+    @Query("SELECT id FROM books WHERE id IN (:ids)")
+    suspend fun existingBookIds(ids: List<String>): List<String>
 }
 
 @Dao

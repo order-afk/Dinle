@@ -140,7 +140,7 @@ class ReaderViewModel(
 
     init {
         viewModelScope.launch {
-            val stored = books.book(bookId)
+            val stored = books.book(bookId)?.takeIf { opensInReader(books.isEpubMissing(bookId)) }
             if (stored == null) {
                 _state.update { it.copy(error = ReaderError.BookMissing) }
                 return@launch

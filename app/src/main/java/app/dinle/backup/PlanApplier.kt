@@ -135,6 +135,10 @@ object PlanApplier {
         return AppliedCounts(pendingAdded, bookmarks, sessions, rules)
     }
 
+    /** Content hashes of the matched books whose saved place this plan replaces with the backup's newer one. */
+    fun replacedPlaces(plan: MergePlan): Set<String> =
+        plan.bookUpdates.filter { it.takeIncomingState && it.incoming.chapterIndex != null }.mapTo(HashSet()) { it.contentHash }
+
     /** A book restored without its EPUB: the id its EPUB will have, no file, no cover (spec §4, plan §1). */
     fun pendingBookEntity(b: BackupBook): BookEntity = BookEntity(
         id = BackupFormat.bookIdFor(b.contentHash),

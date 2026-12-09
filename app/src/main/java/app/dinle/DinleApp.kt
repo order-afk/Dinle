@@ -20,6 +20,9 @@ class DinleApp : Application() {
         // v1.3 spec §3.2: low priority, after the first screen has had its turn at the disk and the database.
         container.appScope.launch {
             delay(BACKFILL_DELAY_MS)
+            // Spec §7: restore staging left behind by a process killed while a preview waited.
+            runCatching { container.backupRepository.cleanStaging() }
+                .onFailure { Log.w(TAG, "restore staging cleanup failed", it) }
             runCatching { container.contentHashBackfill.run() }
                 .onFailure { Log.w(TAG, "content hash backfill failed", it) }
         }

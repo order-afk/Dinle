@@ -348,6 +348,7 @@
     <string name="quotes_export_save">Save to file</string>
     <string name="quotes_export_saved">Saved</string>
     <string name="quotes_export_failed">Couldn\'t save the file</string>
+    <string name="quotes_share_failed">Couldn\'t share. Try Save to file instead.</string>
     <string name="quotes_export_file_name" translatable="false">dinle-quotes</string>
     <string name="quotes_item_title">Saved sentence</string>
     <string name="quotes_open_in_book">Open in book</string>

@@ -256,7 +256,14 @@ fun QuotesScreen(container: AppContainer, onBack: () -> Unit, onOpenInBook: (Boo
                     putExtra(Intent.EXTRA_SUBJECT, resources.getString(R.string.export_document_title))
                 }
                 exporting = false
-                context.startActivity(Intent.createChooser(send, null))
+                // A large collection can exceed the binder transaction limit, and a phone may have
+                // no share target: both surface as a RuntimeException from startActivity. Without
+                // this guard the app crashes; with it the user is pointed at "Save to file".
+                try {
+                    context.startActivity(Intent.createChooser(send, null))
+                } catch (e: RuntimeException) {
+                    scope.launch { snackbar.showSnackbar(resources.getString(R.string.quotes_share_failed)) }
+                }
             },
             onSave = {
                 pendingExport = buildExportText(resources, state.items, exportFormat, formatDate)

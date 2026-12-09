@@ -18,6 +18,7 @@ import app.dinle.data.PositionRepository
 import app.dinle.data.SettingsRepository
 import app.dinle.data.db.DinleDatabase
 import app.dinle.importer.EpubImporter
+import app.dinle.playback.endSessionFor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -206,8 +207,16 @@ class BackupRepository(
 
     /** Staging dirs no live token owns: leftovers of a crash or a killed process. */
     private fun removeLeftoverStaging() {
-        val live = staged.values.mapNotNullTo(HashSet()) { it.dir?.name }
-        stagingRoot.listFiles()?.filter { it.name !in live }?.forEach { it.deleteRecursively() }
+        BackupIo.removeStagingExcept(stagingRoot, staged.values.mapNotNullTo(HashSet()) { it.dir?.name })
+    }
+
+    /**
+     * App start (spec §7): a process killed while a preview waited never reached its finally block, so its staged
+     * EPUBs (possibly gigabytes) would sit in the cache until the next restore. Under [mutex], so a restore the user
+     * has already started keeps its own staging.
+     */
+    suspend fun cleanStaging() {
+        mutex.withLock { withContext(Dispatchers.IO) { removeLeftoverStaging() } }
     }
 
     // ---- restore: apply ----
@@ -236,6 +245,7 @@ class BackupRepository(
         contentHashBackfill.run()
 
         val outcome = restoreTransaction.merge(s.envelope.data)
+        endReplacedSession(PlanApplier.replacedPlaces(outcome.plan))
 
         // After the commit: link each staged EPUB whose book is now pending. A failure leaves that book pending.
         val pendingHashes = database.backupDao().books()
@@ -280,6 +290,18 @@ class BackupRepository(
         if (playback.state.value.status !in ACTIVE) return
         withContext(Dispatchers.Main) { playback.pause() }
         withTimeoutOrNull(PAUSE_WAIT_MS) { playback.state.first { it.status !in ACTIVE } }
+    }
+
+    /**
+     * A session still loaded (paused, say) on a book whose saved place the merge just replaced would write its own,
+     * older place back on Resume. End it, so the next Play starts from the restored place. Stopping writes no place:
+     * the engine saves only on audible sentences, and the pause above already flushed the last one.
+     */
+    private suspend fun endReplacedSession(replacedHashes: Set<String>) {
+        val loaded = playback.state.value.bookId ?: return
+        if (replacedHashes.isEmpty()) return
+        val hash = database.backupDao().books().firstOrNull { it.id == loaded.value }?.contentHash ?: return
+        if (hash in replacedHashes) playback.endSessionFor(loaded)
     }
 
     // ---- discard ----
