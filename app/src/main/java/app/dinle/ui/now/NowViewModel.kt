@@ -15,6 +15,7 @@ import app.dinle.data.PositionRepository
 import app.dinle.data.SettingsRepository
 import app.dinle.data.repository.LibraryBook
 import app.dinle.data.repository.ReadingStatsRepository
+import app.dinle.domain.library.BookProgress
 import app.dinle.domain.library.ShelfStatus
 import app.dinle.domain.stats.RemainingTimeEstimator
 import app.dinle.domain.stats.StreakSummary
@@ -126,7 +127,7 @@ class NowViewModel(
         val unread = others.filter { it.status == ShelfStatus.UNREAD }.sortedByDescending { it.addedAtMillis }
         val desk = (reading + unread).take(DESK_SIZE).map { item ->
             val position = saved[item.book.id]
-            DeskItem(item.book, progress(item.book, position), started = item.status != ShelfStatus.UNREAD || position != null)
+            DeskItem(item.book, BookProgress.displayPercent(progress(item.book, position), item.status), started = item.status != ShelfStatus.UNREAD || position != null)
         }
         return DeskContent(hero, desk, library.isEmpty())
     }
@@ -141,7 +142,7 @@ class NowViewModel(
             chapterCharsLeft = chapter?.let { (it.charCount - offset).toLong() },
             speed = rate,
         )
-        return HeroItem(item.book, chapterIndex, progress(item.book, position), remaining, status)
+        return HeroItem(item.book, chapterIndex, BookProgress.displayPercent(progress(item.book, position), item.status), remaining, status)
     }
 
     private fun goalState(streak: StreakSummary, minutes: Int): GoalState = GoalState(

@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.dinle.R
 import app.dinle.core.tts.PlaybackStatus
+import app.dinle.domain.library.BookProgress
 import app.dinle.playback.PlaybackEngine
 import app.dinle.ui.common.BookCover
 import app.dinle.ui.common.minutesText
@@ -102,7 +103,7 @@ fun HeroCard(item: HeroItem, onOpen: () -> Unit, onPause: () -> Unit, onResume: 
 @Composable
 private fun ProgressLine(percent: Int, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    val fraction = percent.coerceIn(0, 100) / 100f
+    val fraction = BookProgress.fraction(percent)
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier

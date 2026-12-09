@@ -17,6 +17,7 @@ import app.dinle.data.repository.LibraryBook
 import app.dinle.data.repository.Shelf
 import app.dinle.data.repository.ShelfRepository
 import app.dinle.data.repository.ShelfResult
+import app.dinle.domain.library.BookProgress
 import app.dinle.domain.library.ShelfFilter
 import app.dinle.domain.library.ShelfQuery
 import app.dinle.domain.library.ShelfStatus
@@ -236,8 +237,9 @@ class LibraryViewModel(
 
     private fun LibraryBook.toItem(position: ReadingPosition?): LibraryItem = LibraryItem(
         book = book,
-        progressPercent = progress(book, position),
-        started = position != null,
+        progressPercent = BookProgress.displayPercent(progress(book, position), status),
+        // A book marked finished before it was opened has no position but still reads 100%, not "New".
+        started = position != null || status == ShelfStatus.FINISHED,
         status = status,
         shelfIds = shelfIds,
         estimatedChars = estimatedChars,
