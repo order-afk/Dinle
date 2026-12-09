@@ -5,6 +5,8 @@ import android.content.Context
 import android.os.SystemClock
 import androidx.room.Room
 import app.dinle.core.tts.PlaybackController
+import app.dinle.backup.BackupRepository
+import app.dinle.backup.BackupService
 import app.dinle.data.BookRepository
 import app.dinle.data.ChapterTextCache
 import app.dinle.data.ContentHashBackfill
@@ -81,6 +83,9 @@ class AppContainer(context: Context) {
 
     /** v1.3 spec §3.2: hashes pre-v1.3 EPUBs; started by DinleApp and run again before every export. */
     val contentHashBackfill: ContentHashBackfill by lazy { ContentHashBackfill(bookRepository) }
+
+    /** v1.3: export and restore (spec §5–§7). The Backup screen sees only the [BackupService] interface. */
+    val backupService: BackupService by lazy { BackupRepository() }
     val epubImporter: EpubImporter by lazy {
         EpubImporter(
             contentResolver = appContext.contentResolver,
