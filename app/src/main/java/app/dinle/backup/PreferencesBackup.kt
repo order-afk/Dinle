@@ -1,0 +1,75 @@
+package app.dinle.backup
+
+import app.dinle.core.backup.BackupPreferences
+import app.dinle.core.model.BookLanguage
+import app.dinle.core.tts.EngineKind
+import app.dinle.data.GovernorMode
+import app.dinle.data.LibraryViewMode
+import app.dinle.data.ReaderTheme
+import app.dinle.data.Settings
+import app.dinle.domain.stats.StreakCalculator
+
+/**
+ * Settings ↔ the backup's device-independent preferences (plan §2). Model ids and the app language stay on the phone:
+ * voices are not in a backup, and the language belongs to the device. Restoring is forgiving: an unknown enum name or
+ * an out-of-range number leaves that setting as it is instead of failing the restore.
+ */
+object PreferencesBackup {
+    // The ranges the app itself enforces: SettingsViewModel's setters and PlaybackEngine.setSpeed.
+    val FONT_SCALE_RANGE: ClosedFloatingPointRange<Double> = 0.7..2.0
+    val LINE_HEIGHT_RANGE: ClosedFloatingPointRange<Double> = 1.0..2.2
+    val PAUSE_SCALE_RANGE: ClosedFloatingPointRange<Double> = 0.5..2.0
+    val SPEECH_RATE_RANGE: ClosedFloatingPointRange<Double> = 0.5..2.0
+
+    const val QUALITY: String = "QUALITY"
+    const val ECO: String = "ECO"
+
+    fun toBackup(s: Settings): BackupPreferences = BackupPreferences(
+        readerTheme = s.readerTheme.name,
+        fontScale = s.fontScale.toDouble(),
+        lineHeight = s.lineHeight.toDouble(),
+        speechRate = s.speed.toDouble(),
+        pauseScale = s.pauseScale.toDouble(),
+        followAudio = s.followAudio,
+        autoEco = s.autoEco,
+        saveBatteryByLoweringQuality = s.governorMode == GovernorMode.ADAPTIVE,
+        dailyGoalMinutes = s.dailyGoalMinutes,
+        libraryViewMode = s.libraryViewMode.name,
+        engine = s.engine.name,
+        voices = mapOf(
+            QUALITY to s.qualityVoiceIds.mapKeys { it.key.tag },
+            ECO to s.ecoVoiceIds.mapKeys { it.key.tag },
+        ),
+    )
+
+    fun applyPreferences(settings: Settings, p: BackupPreferences): Settings {
+        var s = settings
+        p.readerTheme?.let { name -> ReaderTheme.entries.firstOrNull { it.name == name } }?.let { s = s.copy(readerTheme = it) }
+        p.fontScale.inRange(FONT_SCALE_RANGE)?.let { s = s.copy(fontScale = it) }
+        p.lineHeight.inRange(LINE_HEIGHT_RANGE)?.let { s = s.copy(lineHeight = it) }
+        p.speechRate.inRange(SPEECH_RATE_RANGE)?.let { s = s.copy(speed = it) }
+        p.pauseScale.inRange(PAUSE_SCALE_RANGE)?.let { s = s.copy(pauseScale = it) }
+        p.followAudio?.let { s = s.copy(followAudio = it) }
+        p.autoEco?.let { s = s.copy(autoEco = it) }
+        p.saveBatteryByLoweringQuality?.let {
+            s = s.copy(governorMode = if (it) GovernorMode.ADAPTIVE else GovernorMode.PREFER_QUALITY)
+        }
+        p.dailyGoalMinutes?.let { s = s.copy(dailyGoalMinutes = StreakCalculator.clampGoal(it)) }
+        p.libraryViewMode?.let { name -> LibraryViewMode.entries.firstOrNull { it.name == name } }?.let { s = s.copy(libraryViewMode = it) }
+        p.engine?.let { name -> EngineKind.entries.firstOrNull { it.name == name } }?.let { s = s.copy(engine = it) }
+        s = s.copy(
+            qualityVoiceIds = s.qualityVoiceIds + voicesFor(p.voices[QUALITY]),
+            ecoVoiceIds = s.ecoVoiceIds + voicesFor(p.voices[ECO]),
+        )
+        return s
+    }
+
+    /** Known language tags only; a negative speaker id is not a speaker. */
+    private fun voicesFor(byTag: Map<String, Int>?): Map<BookLanguage, Int> = byTag.orEmpty().mapNotNull { (tag, id) ->
+        val language = BookLanguage.entries.firstOrNull { it.tag == tag } ?: return@mapNotNull null
+        if (id < 0) null else language to id
+    }.toMap()
+
+    private fun Double?.inRange(range: ClosedFloatingPointRange<Double>): Float? =
+        this?.takeIf { !it.isNaN() && it in range }?.toFloat()
+}

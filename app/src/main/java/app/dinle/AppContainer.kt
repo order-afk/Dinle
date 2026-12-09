@@ -85,7 +85,19 @@ class AppContainer(context: Context) {
     val contentHashBackfill: ContentHashBackfill by lazy { ContentHashBackfill(bookRepository) }
 
     /** v1.3: export and restore (spec §5–§7). The Backup screen sees only the [BackupService] interface. */
-    val backupService: BackupService by lazy { BackupRepository() }
+    val backupService: BackupService by lazy {
+        BackupRepository(
+            contentResolver = appContext.contentResolver,
+            cacheDir = appContext.cacheDir,
+            database = database,
+            epubImporter = epubImporter,
+            contentHashBackfill = contentHashBackfill,
+            settingsRepository = settingsRepository,
+            positionRepository = positionRepository,
+            playback = playback,
+            appVersion = BuildConfig.VERSION_NAME,
+        )
+    }
     val epubImporter: EpubImporter by lazy {
         EpubImporter(
             contentResolver = appContext.contentResolver,

@@ -23,6 +23,9 @@ abstract class DinleDatabase : RoomDatabase() {
     abstract fun bookmarkDao(): BookmarkDao
     abstract fun pronunciationRuleDao(): PronunciationRuleDao
 
+    /** v1.3: backup snapshot reads and restore writes. */
+    abstract fun backupDao(): BackupDao
+
     companion object {
         const val NAME: String = "dinle.db"
     }
