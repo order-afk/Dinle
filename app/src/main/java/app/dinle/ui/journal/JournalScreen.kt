@@ -1,0 +1,101 @@
+package app.dinle.ui.journal
+
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import app.dinle.AppContainer
+import app.dinle.R
+import app.dinle.ui.common.AppBarActions
+import app.dinle.ui.common.DailyGoalSheet
+import app.dinle.ui.common.screenMargin
+import app.dinle.ui.nav.Navigator
+import app.dinle.ui.nav.Route
+
+/**
+ * The Journal tab: streaks, a month of activity, where the time went, and this year's finished books.
+ * Sections are independent keyed items; each one after the header opens with a SectionTitle, whose own top
+ * padding gives the even 24dp rhythm, so v1.2 can slot a section in after "header" without touching the others.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun JournalScreen(container: AppContainer, navigator: Navigator) {
+    val vm: JournalViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer {
+                JournalViewModel(
+                    container.readingStatsRepository,
+                    container.settingsRepository,
+                    container.bookRepository,
+                    container.shelfRepository.observeMemberships(),
+                )
+            }
+        },
+    )
+    val state by vm.state.collectAsStateWithLifecycle()
+    var editingGoal by rememberSaveable { mutableStateOf(false) }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
+    Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.tab_journal)) },
+                actions = {
+                    AppBarActions(onVoices = { navigator.push(Route.Models) }, onSettings = { navigator.push(Route.Settings) })
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ),
+                scrollBehavior = scrollBehavior,
+            )
+        },
+    ) { padding ->
+        val margin = screenMargin()
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(start = margin, end = margin, top = 8.dp, bottom = 32.dp),
+        ) {
+            item(key = "header") { SummaryHeader(state, onEditGoal = { editingGoal = true }) }
+            item(key = "activity") {
+                MonthHeatmap(
+                    month = state.month,
+                    today = state.today,
+                    dailySeconds = state.dailySeconds,
+                    goalMinutes = state.goalMinutes,
+                    canGoNext = state.canGoNext,
+                    onPrevious = vm::previousMonth,
+                    onNext = vm::nextMonth,
+                )
+            }
+            item(key = "breakdown") { BreakdownBars(state.monthBreakdown) }
+            item(key = "finished") {
+                FinishedShelf(state.finishedThisYear, onOpen = { book -> navigator.push(Route.Reader(book.id)) })
+            }
+        }
+    }
+
+    if (editingGoal) {
+        DailyGoalSheet(minutes = state.goalMinutes, onChange = vm::setGoal, onDismiss = { editingGoal = false })
+    }
+}

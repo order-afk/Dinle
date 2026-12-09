@@ -1,8 +1,10 @@
 package app.dinle.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Relation
 import app.dinle.core.model.Book
@@ -24,6 +26,12 @@ data class BookEntity(
     val textVersion: Int,
     val filePath: String,            // app-private copy of the EPUB; ChapterText is derived from it
     val addedAtMillis: Long,
+    // v1.1 (DB v2). Defaults match MIGRATION_1_2's ALTER TABLE statements, which Room checks on open.
+    /** Book length for spines and time left; the sum of chapter lengths, 0 = unknown. */
+    @ColumnInfo(defaultValue = "0") val estimatedChars: Long = 0,
+    val finishedAtEpochMs: Long? = null,
+    /** ShelfStatus.name. */
+    @ColumnInfo(defaultValue = "UNREAD") val shelfStatus: String = "UNREAD",
 )
 
 @Entity(
@@ -66,6 +74,53 @@ data class InstalledModelEntity(
     val installedAt: Long,
 )
 
+/** v1.1: one row per counted stretch of reading or listening on one local day (spec §3.3). */
+@Entity(
+    tableName = "reading_sessions",
+    // SET NULL: removing a finished book keeps its minutes in the totals and the heatmap.
+    foreignKeys = [ForeignKey(BookEntity::class, ["id"], ["bookId"], onDelete = ForeignKey.SET_NULL)],
+    indices = [Index("localDate"), Index("bookId")],
+)
+data class ReadingSessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val bookId: String?,
+    /** ISO yyyy-MM-dd in the phone's zone when the seconds were counted. */
+    val localDate: String,
+    val startedAtEpochMs: Long,
+    val durationSec: Int,
+    /** SessionMode.name: LISTEN or READ. */
+    val mode: String,
+    /** "tr", "en" or null. */
+    val bookLanguage: String?,
+)
+
+/** v1.1: a user's custom shelf. Names are unique ignoring case (NOCASE here, Turkish-aware in ShelfRepository). */
+@Entity(tableName = "shelves", indices = [Index(value = ["name"], unique = true)])
+data class ShelfEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(collate = ColumnInfo.NOCASE) val name: String,
+    val sortOrder: Int,
+    val createdAtEpochMs: Long,
+)
+
+/** v1.1: which shelves a book is on (many to many). Deleting either side removes the link. */
+@Entity(
+    tableName = "book_shelf_cross_ref",
+    primaryKeys = ["bookId", "shelfId"],
+    foreignKeys = [
+        ForeignKey(BookEntity::class, ["id"], ["bookId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(ShelfEntity::class, ["id"], ["shelfId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("shelfId")],
+)
+data class BookShelfCrossRef(val bookId: String, val shelfId: Long)
+
+/** Sum of seconds per local date, for the heatmap and the streak. */
+data class DayTotalRow(val localDate: String, val seconds: Long)
+
+/** Sum of seconds per mode and language over a date range, for the Journal's breakdown bars. */
+data class BreakdownRow(val mode: String, val bookLanguage: String?, val seconds: Long)
+
 data class BookWithChapters(
     @Embedded val book: BookEntity,
     @Relation(parentColumn = "id", entityColumn = "bookId") val chapters: List<ChapterEntity>,
@@ -83,8 +138,11 @@ fun BookWithChapters.toBook(): Book = Book(
 
 fun ChapterEntity.toChapter(): Chapter = Chapter(index, href, title, charCount, startCharInBook)
 
-fun Book.toEntity(filePath: String, addedAtMillis: Long): BookEntity =
-    BookEntity(id.value, title, author, language.tag, coverPath, textVersion, filePath, addedAtMillis)
+/** v1.1 columns other than [BookEntity.estimatedChars] are user state: the repository carries them over on re-index. */
+fun Book.toEntity(filePath: String, addedAtMillis: Long): BookEntity = BookEntity(
+    id.value, title, author, language.tag, coverPath, textVersion, filePath, addedAtMillis,
+    estimatedChars = totalChars.toLong(),
+)
 
 fun Chapter.toEntity(bookId: BookId): ChapterEntity =
     ChapterEntity(bookId.value, index, href, title, charCount, startCharInBook)

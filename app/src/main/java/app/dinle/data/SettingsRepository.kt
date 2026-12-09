@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.dinle.core.model.BookLanguage
 import app.dinle.core.tts.EngineKind
+import app.dinle.domain.stats.StreakCalculator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -23,6 +24,9 @@ enum class GovernorMode { PREFER_QUALITY, ADAPTIVE }
 
 /** UI polish v1 §12.1: the reader's palette. AUTO follows the phone's light or dark setting. */
 enum class ReaderTheme { AUTO, PAPER, SEPIA, NIGHT, BLACK }
+
+/** v1.1 §3.3: how the Library shows books. */
+enum class LibraryViewMode { COVERS, SPINES }
 
 data class Settings(
     val engine: EngineKind = EngineKind.QUALITY,
@@ -40,6 +44,9 @@ data class Settings(
     val readerTheme: ReaderTheme = ReaderTheme.AUTO,
     /** API < 33 only: the in-app language. On 33+ the framework's per-app locale is the source of truth. */
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    /** v1.1: minutes a day for the goal ring, always within 5..180 (StreakCalculator.clampGoal). */
+    val dailyGoalMinutes: Int = StreakCalculator.DEFAULT_GOAL_MINUTES,
+    val libraryViewMode: LibraryViewMode = LibraryViewMode.COVERS,
 ) {
     fun modelIdFor(kind: EngineKind, language: BookLanguage): String? = when (kind) {
         EngineKind.QUALITY -> qualityModelIds[language]
@@ -83,6 +90,8 @@ private object Keys {
     val governorMode = stringPreferencesKey("governor_mode")
     val readerTheme = stringPreferencesKey("reader_theme")
     val appLanguage = stringPreferencesKey("app_language")
+    val dailyGoalMinutes = intPreferencesKey("daily_goal_minutes")
+    val libraryViewMode = stringPreferencesKey("library_view_mode")
     fun qualityModel(l: BookLanguage) = stringPreferencesKey("quality_model_${l.tag}")
     fun ecoModel(l: BookLanguage) = stringPreferencesKey("eco_model_${l.tag}")
     fun qualityVoice(l: BookLanguage) = intPreferencesKey("quality_voice_${l.tag}")
@@ -114,6 +123,8 @@ private fun Preferences.toSettings(): Settings {
         governorMode = GovernorMode.entries.firstOrNull { it.name == this[Keys.governorMode] } ?: d.governorMode,
         readerTheme = this[Keys.readerTheme]?.let { runCatching { ReaderTheme.valueOf(it) }.getOrNull() } ?: d.readerTheme,
         appLanguage = AppLanguage.entries.firstOrNull { it.name == this[Keys.appLanguage] } ?: d.appLanguage,
+        dailyGoalMinutes = StreakCalculator.clampGoal(this[Keys.dailyGoalMinutes] ?: d.dailyGoalMinutes),
+        libraryViewMode = LibraryViewMode.entries.firstOrNull { it.name == this[Keys.libraryViewMode] } ?: d.libraryViewMode,
     )
 }
 
@@ -132,4 +143,6 @@ private fun MutablePreferences.write(s: Settings) {
     this[Keys.governorMode] = s.governorMode.name
     this[Keys.readerTheme] = s.readerTheme.name
     this[Keys.appLanguage] = s.appLanguage.name
+    this[Keys.dailyGoalMinutes] = StreakCalculator.clampGoal(s.dailyGoalMinutes)
+    this[Keys.libraryViewMode] = s.libraryViewMode.name
 }

@@ -69,6 +69,11 @@ android {
     }
 }
 
+// v1.1 spec §3.3: Room writes each schema version to app/schemas/; DinleMigrationsTest checks MIGRATION_1_2 against it.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation(project(":core"))
 

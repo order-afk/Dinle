@@ -9,7 +9,8 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import app.dinle.core.model.BookId
 
 sealed interface Route {
-    data object Library : Route
+    /** v1.1: the tabbed home (Now · Library · Journal); which tab is shown lives in MainActivity, not here. */
+    data object Main : Route
     data class Reader(val bookId: BookId) : Route
     data object Models : Route
     data object Settings : Route
@@ -17,7 +18,7 @@ sealed interface Route {
 }
 
 /** Hand-rolled back stack (PLAN A4). The root route is never popped; back on it exits the app. */
-class Navigator(initial: List<Route> = listOf(Route.Library)) {
+class Navigator(initial: List<Route> = listOf(Route.Main)) {
     val backStack: SnapshotStateList<Route> = mutableStateListOf<Route>().apply { addAll(initial) }
 
     val current: Route get() = backStack.last()
@@ -38,7 +39,7 @@ private val NavigatorSaver = listSaver<Navigator, String>(
 )
 
 private fun Route.encode(): String = when (this) {
-    Route.Library -> "library"
+    Route.Main -> "main"
     Route.Models -> "models"
     Route.Settings -> "settings"
     Route.Licenses -> "licenses"
@@ -50,7 +51,8 @@ private fun String.decodeRoute(): Route = when {
     this == "settings" -> Route.Settings
     this == "licenses" -> Route.Licenses
     startsWith("reader:") -> Route.Reader(BookId(removePrefix("reader:")))
-    else -> Route.Library
+    // "main", and "library" saved by v1.0.0 before an update, both open the tabs.
+    else -> Route.Main
 }
 
 @Composable

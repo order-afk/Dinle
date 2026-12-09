@@ -54,4 +54,13 @@ class StringResourcesTest {
     @Test fun untranslatableKeysStayInEnglishOnly() {
         en.filterValues { !it.translatable }.keys.forEach { assertTrue(it, it !in tr) }
     }
+
+    /** English writes "37%", Turkish writes "%37". */
+    @Test fun percentSignSidesFollowTheLanguage() {
+        en.filterValues { e -> e.values.any { "%1\$d%%" in it } }.keys.forEach { key ->
+            val trValues = tr.getValue(key).values
+            assertTrue(key, trValues.all { "%%%1\$d" in it })
+            assertTrue(key, trValues.none { "%1\$d%%" in it })
+        }
+    }
 }

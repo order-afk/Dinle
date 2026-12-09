@@ -28,8 +28,6 @@
     <string name="library_title">Library</string>
     <string name="library_add_book">Add book</string>
     <string name="library_adding">Adding…</string>
-    <string name="library_continue">Continue</string>
-    <string name="library_now_listening">Now listening</string>
     <string name="library_paused">Paused</string>
     <string name="library_new">New</string>
     <string name="library_read_percent">%1$d%% read</string>
@@ -195,6 +193,79 @@
     <string name="licenses_intro">Dinle is free software under GPL-3.0-or-later. It is built on the projects, fonts and voices listed below.</string>
     <string name="licenses_english_note">License texts are shown in English, as published.</string>
 
+    <!-- v1.1 tabs, shelves and journal (docs/specs/v1-1-tabs-and-stats.md Appendix A) -->
+    <string name="tab_now">Now</string>
+    <string name="tab_library">Library</string>
+    <string name="tab_journal">Journal</string>
+    <string name="cd_mini_player">Now playing: %1$s</string>
+    <string name="state_playing">Playing</string>
+    <string name="action_open">Open</string>
+    <string name="action_open_book">Open book</string>
+    <string name="action_save">Save</string>
+    <string name="action_create">Create</string>
+    <string name="duration_min">%1$d min</string>
+    <string name="duration_h">%1$d h</string>
+    <string name="duration_h_min">%1$d h %2$d min</string>
+    <string name="goal_title">Daily goal</string>
+    <string name="goal_label">Minutes a day</string>
+    <string name="goal_help">Any day with at least one minute of reading or listening keeps your streak going.</string>
+    <string name="goal_edit">Change daily goal</string>
+    <string name="cd_goal_less">Shorter goal</string>
+    <string name="cd_goal_more">Longer goal</string>
+    <string name="now_continue_listening">Continue listening</string>
+    <string name="now_continue_reading">Continue reading</string>
+    <string name="now_left_chapter">Chapter: %1$s left</string>
+    <string name="now_left_book">Book: %1$s left</string>
+    <string name="now_today">Today</string>
+    <string name="now_goal_progress">%1$d / %2$d min</string>
+    <string name="now_goal_met">Goal reached</string>
+    <string name="now_streak_none">Read or listen for a minute to start a streak</string>
+    <string name="now_streak_kept">Today counts toward your streak</string>
+    <string name="now_streak_pending">One minute today keeps it going</string>
+    <string name="now_on_desk">On your desk</string>
+    <string name="now_empty_title">Nothing on your desk yet</string>
+    <string name="now_empty_body">Import an EPUB from your phone to start reading and listening.</string>
+    <string name="now_import">Import EPUB</string>
+    <string name="library_search">Search</string>
+    <string name="library_search_hint">Title or author</string>
+    <string name="cd_search_close">Close search</string>
+    <string name="cd_search_clear">Clear search</string>
+    <string name="filter_all">All</string>
+    <string name="status_unread">Up Next</string>
+    <string name="status_reading">Reading</string>
+    <string name="status_finished">Finished</string>
+    <string name="library_new_shelf">New shelf</string>
+    <string name="library_show_spines">Show as spines</string>
+    <string name="library_show_covers">Show as covers</string>
+    <string name="library_no_results">No books match</string>
+    <string name="library_no_results_body">Try another word or filter.</string>
+    <string name="library_status">Status</string>
+    <string name="library_shelves">Shelves</string>
+    <string name="library_no_shelves">No shelves yet. Create one to group your books.</string>
+    <string name="library_manage_shelves">Manage shelves</string>
+    <string name="shelf_name">Shelf name</string>
+    <string name="shelf_delete_body">The books on it stay in your library.</string>
+    <string name="shelf_error_blank">Enter a name.</string>
+    <string name="shelf_error_duplicate">A shelf with this name already exists.</string>
+    <string name="cd_rename_shelf">Rename %1$s</string>
+    <string name="cd_delete_shelf">Delete %1$s</string>
+    <string name="journal_streak_current">Current streak</string>
+    <string name="journal_streak_longest">Longest streak</string>
+    <string name="journal_listening">Listening</string>
+    <string name="journal_reading">Reading</string>
+    <string name="journal_activity">Activity</string>
+    <string name="journal_month_previous">Previous month</string>
+    <string name="journal_month_next">Next month</string>
+    <string name="journal_day_none">No reading</string>
+    <string name="journal_day_cd">%1$s: %2$s</string>
+    <string name="journal_mode_title">Listening and reading</string>
+    <string name="journal_language_title">Languages</string>
+    <string name="journal_language_other">Other</string>
+    <string name="journal_share_cd">%1$s: %2$s, %3$s</string>
+    <string name="journal_breakdown_empty">No time recorded this month yet.</string>
+    <string name="journal_finished_title">Finished this year</string>
+    <string name="journal_finished_empty">Books you finish this year will rest here.</string>
+
     <!-- A.10 Plurals -->
     <plurals name="sleep_minutes">
         <item quantity="one">%1$d minute</item>
@@ -203,5 +274,32 @@
     <plurals name="voices_speakers">
         <item quantity="one">%1$d speaker</item>
         <item quantity="other">%1$d speakers</item>
+    </plurals>
+
+    <!-- v1.1 plurals -->
+    <plurals name="goal_minutes_per_day">
+        <item quantity="one">%1$d minute a day</item>
+        <item quantity="other">%1$d minutes a day</item>
+    </plurals>
+    <!-- Quantity follows the goal (%2$d), the number that "minutes" counts. -->
+    <plurals name="cd_goal_ring">
+        <item quantity="one">Today: %1$d of %2$d minute</item>
+        <item quantity="other">Today: %1$d of %2$d minutes</item>
+    </plurals>
+    <plurals name="streak_days">
+        <item quantity="one">%1$d-day streak</item>
+        <item quantity="other">%1$d-day streak</item>
+    </plurals>
+    <plurals name="days_count">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <plurals name="shelf_book_count">
+        <item quantity="one">%1$d book</item>
+        <item quantity="other">%1$d books</item>
+    </plurals>
+    <plurals name="journal_active_days">
+        <item quantity="one">%1$d active day in %2$s</item>
+        <item quantity="other">%1$d active days in %2$s</item>
     </plurals>
 </resources>

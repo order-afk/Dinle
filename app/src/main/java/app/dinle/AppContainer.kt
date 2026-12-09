@@ -11,6 +11,9 @@ import app.dinle.data.ModelRepository
 import app.dinle.data.PositionRepository
 import app.dinle.data.SettingsRepository
 import app.dinle.data.db.DinleDatabase
+import app.dinle.data.db.MIGRATION_1_2
+import app.dinle.data.repository.ReadingStatsRepository
+import app.dinle.data.repository.ShelfRepository
 import app.dinle.importer.EpubImporter
 import app.dinle.importer.ModelImporter
 import app.dinle.locale.AppLocaleController
@@ -18,6 +21,7 @@ import app.dinle.playback.AudioTrackSink
 import app.dinle.playback.DeviceSignals
 import app.dinle.playback.PlaybackEngine
 import app.dinle.playback.ResourceGovernor
+import app.dinle.stats.ReadingSessionTracker
 import app.dinle.tts.EngineManager
 import app.dinle.tts.EspeakPhonemizer
 import kotlinx.coroutines.CoroutineScope
@@ -37,12 +41,22 @@ class AppContainer(context: Context) {
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val database: DinleDatabase by lazy {
-        Room.databaseBuilder(appContext, DinleDatabase::class.java, DinleDatabase.NAME).build()
+        // v1.1: an explicit migration, never a destructive fallback (books, places and voices must survive).
+        Room.databaseBuilder(appContext, DinleDatabase::class.java, DinleDatabase.NAME)
+            .addMigrations(MIGRATION_1_2)
+            .build()
     }
 
     val bookRepository: BookRepository by lazy { BookRepository(database.bookDao()) }
     val positionRepository: PositionRepository by lazy { PositionRepository(database.positionDao(), appScope) }
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(appContext) }
+    val shelfRepository: ShelfRepository by lazy { ShelfRepository(database.shelfDao()) }
+    val readingStatsRepository: ReadingStatsRepository by lazy { ReadingStatsRepository(database.readingSessionDao()) }
+
+    /** v1.1 §3.6: counts reading and listening from outside the player. Started by DinleApp. */
+    val readingSessionTracker: ReadingSessionTracker by lazy {
+        ReadingSessionTracker(appScope, playback.state, bookRepository, positionRepository.observeAll(), readingStatsRepository)
+    }
     val appLocaleController: AppLocaleController by lazy { AppLocaleController.create(appContext) }
     val modelRepository: ModelRepository by lazy { ModelRepository(database.modelDao()) }
     val chapterTextCache: ChapterTextCache by lazy { ChapterTextCache(bookRepository) }

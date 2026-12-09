@@ -25,8 +25,6 @@
     <string name="library_title">Kitaplık</string>
     <string name="library_add_book">Kitap ekle</string>
     <string name="library_adding">Ekleniyor…</string>
-    <string name="library_continue">Kaldığınız yer</string>
-    <string name="library_now_listening">Şu an dinleniyor</string>
     <string name="library_paused">Duraklatıldı</string>
     <string name="library_new">Yeni</string>
     <string name="library_read_percent">%%%1$d okundu</string>
@@ -190,6 +188,79 @@
     <string name="licenses_intro">Dinle, GPL-3.0-or-later lisanslı özgür yazılımdır. Aşağıda listelenen projeler, yazı tipleri ve sesler üzerine kuruludur.</string>
     <string name="licenses_english_note">Lisans metinleri yayımlandıkları dilde, İngilizce olarak gösterilir.</string>
 
+    <!-- v1.1 tabs, shelves and journal (docs/specs/v1-1-tabs-and-stats.md Appendix A) -->
+    <string name="tab_now">Şimdi</string>
+    <string name="tab_library">Kitaplık</string>
+    <string name="tab_journal">Günlük</string>
+    <string name="cd_mini_player">Çalan kitap: %1$s</string>
+    <string name="state_playing">Çalıyor</string>
+    <string name="action_open">Aç</string>
+    <string name="action_open_book">Kitabı aç</string>
+    <string name="action_save">Kaydet</string>
+    <string name="action_create">Oluştur</string>
+    <string name="duration_min">%1$d dk</string>
+    <string name="duration_h">%1$d sa</string>
+    <string name="duration_h_min">%1$d sa %2$d dk</string>
+    <string name="goal_title">Günlük hedef</string>
+    <string name="goal_label">Günlük dakika</string>
+    <string name="goal_help">En az bir dakika okuduğunuz ya da dinlediğiniz her gün seriniz sürer.</string>
+    <string name="goal_edit">Günlük hedefi değiştir</string>
+    <string name="cd_goal_less">Daha kısa hedef</string>
+    <string name="cd_goal_more">Daha uzun hedef</string>
+    <string name="now_continue_listening">Dinlemeye devam edin</string>
+    <string name="now_continue_reading">Okumaya devam edin</string>
+    <string name="now_left_chapter">Bölüm: %1$s kaldı</string>
+    <string name="now_left_book">Kitap: %1$s kaldı</string>
+    <string name="now_today">Bugün</string>
+    <string name="now_goal_progress">%1$d / %2$d dk</string>
+    <string name="now_goal_met">Hedefe ulaşıldı</string>
+    <string name="now_streak_none">Seri başlatmak için bir dakika okuyun ya da dinleyin</string>
+    <string name="now_streak_kept">Bugün serinize sayıldı</string>
+    <string name="now_streak_pending">Bugün bir dakika seriyi sürdürür</string>
+    <string name="now_on_desk">Masanızda</string>
+    <string name="now_empty_title">Masanız henüz boş</string>
+    <string name="now_empty_body">Okumaya ve dinlemeye başlamak için telefonunuzdan bir EPUB içe aktarın.</string>
+    <string name="now_import">EPUB içe aktar</string>
+    <string name="library_search">Ara</string>
+    <string name="library_search_hint">Başlık ya da yazar</string>
+    <string name="cd_search_close">Aramayı kapat</string>
+    <string name="cd_search_clear">Aramayı temizle</string>
+    <string name="filter_all">Tümü</string>
+    <string name="status_unread">Sırada</string>
+    <string name="status_reading">Okunuyor</string>
+    <string name="status_finished">Bitti</string>
+    <string name="library_new_shelf">Yeni raf</string>
+    <string name="library_show_spines">Sırt görünümü</string>
+    <string name="library_show_covers">Kapak görünümü</string>
+    <string name="library_no_results">Eşleşen kitap yok</string>
+    <string name="library_no_results_body">Başka bir sözcük ya da filtre deneyin.</string>
+    <string name="library_status">Durum</string>
+    <string name="library_shelves">Raflar</string>
+    <string name="library_no_shelves">Henüz raf yok. Kitaplarınızı gruplamak için bir raf oluşturun.</string>
+    <string name="library_manage_shelves">Rafları düzenle</string>
+    <string name="shelf_name">Raf adı</string>
+    <string name="shelf_delete_body">Raftaki kitaplar kitaplığınızda kalır.</string>
+    <string name="shelf_error_blank">Bir ad girin.</string>
+    <string name="shelf_error_duplicate">Bu adla bir raf zaten var.</string>
+    <string name="cd_rename_shelf">%1$s: yeniden adlandır</string>
+    <string name="cd_delete_shelf">%1$s: sil</string>
+    <string name="journal_streak_current">Şu anki seri</string>
+    <string name="journal_streak_longest">En uzun seri</string>
+    <string name="journal_listening">Dinleme</string>
+    <string name="journal_reading">Okuma</string>
+    <string name="journal_activity">Etkinlik</string>
+    <string name="journal_month_previous">Önceki ay</string>
+    <string name="journal_month_next">Sonraki ay</string>
+    <string name="journal_day_none">Okuma yok</string>
+    <string name="journal_day_cd">%1$s: %2$s</string>
+    <string name="journal_mode_title">Dinleme ve okuma</string>
+    <string name="journal_language_title">Diller</string>
+    <string name="journal_language_other">Diğer</string>
+    <string name="journal_share_cd">%1$s: %2$s, %3$s</string>
+    <string name="journal_breakdown_empty">Bu ay henüz süre kaydedilmedi.</string>
+    <string name="journal_finished_title">Bu yıl bitenler</string>
+    <string name="journal_finished_empty">Bu yıl bitirdiğiniz kitaplar burada durur.</string>
+
     <!-- A.10 Plurals -->
     <plurals name="sleep_minutes">
         <item quantity="one">%1$d dakika</item>
@@ -198,5 +269,31 @@
     <plurals name="voices_speakers">
         <item quantity="one">%1$d konuşmacı</item>
         <item quantity="other">%1$d konuşmacı</item>
+    </plurals>
+
+    <!-- v1.1 plurals -->
+    <plurals name="goal_minutes_per_day">
+        <item quantity="one">Günde %1$d dakika</item>
+        <item quantity="other">Günde %1$d dakika</item>
+    </plurals>
+    <plurals name="cd_goal_ring">
+        <item quantity="one">Bugün: %1$d / %2$d dakika</item>
+        <item quantity="other">Bugün: %1$d / %2$d dakika</item>
+    </plurals>
+    <plurals name="streak_days">
+        <item quantity="one">%1$d günlük seri</item>
+        <item quantity="other">%1$d günlük seri</item>
+    </plurals>
+    <plurals name="days_count">
+        <item quantity="one">%1$d gün</item>
+        <item quantity="other">%1$d gün</item>
+    </plurals>
+    <plurals name="shelf_book_count">
+        <item quantity="one">%1$d kitap</item>
+        <item quantity="other">%1$d kitap</item>
+    </plurals>
+    <plurals name="journal_active_days">
+        <item quantity="one">%2$s: %1$d etkin gün</item>
+        <item quantity="other">%2$s: %1$d etkin gün</item>
     </plurals>
 </resources>
