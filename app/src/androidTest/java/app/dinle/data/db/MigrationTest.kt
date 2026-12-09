@@ -17,8 +17,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * v1.1 spec §3.3: a database written by v1.0.0 (DB 1, exact SQL from schemas/…/1.json) opens under v1.1 through
- * MIGRATION_1_2. Room validates every table on open, so a mismatch fails here; the rows must all survive.
+ * v1.1 spec §3.3: a database written by v1.0.0 (DB 1, exact SQL from schemas/…/1.json) opens through MIGRATION_1_2
+ * (and now MIGRATION_2_3). v1.2 spec §2.1: one written by v1.1 (DB 2) opens through MIGRATION_2_3. Room validates every
+ * table on open, so a mismatch fails here; the rows must all survive.
  */
 @RunWith(AndroidJUnit4::class)
 class MigrationTest {
@@ -56,7 +57,7 @@ class MigrationTest {
     @Test
     fun version1OpensThroughMigrationWithEveryRow() = runTest {
         writeVersion1()
-        val room = Room.databaseBuilder(context, DinleDatabase::class.java, name).addMigrations(MIGRATION_1_2).build()
+        val room = Room.databaseBuilder(context, DinleDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
         try {
             val a = room.bookDao().get("aaaaaaaaaaaaaaaa")!!.book
             val b = room.bookDao().get("bbbbbbbbbbbbbbbb")!!.book
@@ -81,7 +82,7 @@ class MigrationTest {
     @Test
     fun deletingABookKeepsItsMinutesAndDropsItsShelfLinks() = runTest {
         writeVersion1()
-        val room = Room.databaseBuilder(context, DinleDatabase::class.java, name).addMigrations(MIGRATION_1_2).build()
+        val room = Room.databaseBuilder(context, DinleDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
         try {
             val shelf = room.shelfDao().insert(ShelfEntity(name = "Klasikler", sortOrder = 0, createdAtEpochMs = 1))
             room.shelfDao().setBookShelves("aaaaaaaaaaaaaaaa", setOf(shelf))
@@ -98,7 +99,75 @@ class MigrationTest {
         }
     }
 
+    /** DB 1 rows, then v1.1's own migration and a v1.1 shelf and session: what a signed v1.1.0 leaves behind. */
+    private fun writeVersion2() {
+        writeVersion1()
+        val db = SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE)
+        MIGRATION_1_2_SQL.forEach(db::execSQL)
+        db.execSQL("INSERT INTO shelves (name, sortOrder, createdAtEpochMs) VALUES ('Klasikler', 0, 8)")
+        db.execSQL("INSERT INTO book_shelf_cross_ref VALUES ('aaaaaaaaaaaaaaaa', 1)")
+        db.execSQL(
+            "INSERT INTO reading_sessions (bookId, localDate, startedAtEpochMs, durationSec, mode, bookLanguage) " +
+                "VALUES ('aaaaaaaaaaaaaaaa', '2026-12-01', 1, 90, 'LISTEN', 'tr')",
+        )
+        db.execSQL("INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '$V2_IDENTITY')")
+        db.version = 2
+        db.close()
+    }
+
+    @Test
+    fun version2OpensThroughMigrationWithEveryRow() = runTest {
+        writeVersion2()
+        val room = Room.databaseBuilder(context, DinleDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+        try {
+            assertEquals("READING", room.bookDao().get("aaaaaaaaaaaaaaaa")!!.book.shelfStatus)
+            assertEquals(3, room.bookDao().observeAll().first().size)
+            assertEquals(1, room.shelfDao().all().size)
+            assertEquals(1, room.shelfDao().observeMemberships().first().size)
+            assertEquals(listOf(DayTotalRow("2026-12-01", 90)), room.readingSessionDao().observeDailyTotals().first())
+            assertTrue(room.bookmarkDao().observeAll().first().isEmpty())
+            assertTrue(room.pronunciationRuleDao().all().isEmpty())
+        } finally {
+            room.close()
+        }
+    }
+
+    @Test
+    fun deletingABookKeepsItsQuotesAndDropsItsOwnRules() = runTest {
+        writeVersion2()
+        val room = Room.databaseBuilder(context, DinleDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+        try {
+            room.bookmarkDao().insert(
+                BookmarkEntity(
+                    bookId = "aaaaaaaaaaaaaaaa", bookTitleSnapshot = "Kuyucaklı Yusuf", chapterIndex = 1, sentenceIndex = 0,
+                    charOffset = 0, chapterTitleSnapshot = "İki", sentenceText = "Bir cümle.", kind = BookmarkKind.QUOTE,
+                    note = "not", createdAtEpochMs = 1, updatedAtEpochMs = 1,
+                ),
+            )
+            room.pronunciationRuleDao().insert(
+                PronunciationRuleEntity(bookId = "aaaaaaaaaaaaaaaa", language = "tr", sourceText = "Yusuf", replacementText = "Yu-suf", createdAtEpochMs = 1),
+            )
+            room.pronunciationRuleDao().insert(
+                PronunciationRuleEntity(bookId = null, language = "tr", sourceText = "Dr.", replacementText = "Doktor", createdAtEpochMs = 2),
+            )
+            room.bookDao().delete("aaaaaaaaaaaaaaaa")
+            val quote = room.bookmarkDao().observeAll().first().single()
+            assertNull(quote.bookId)
+            assertEquals("Kuyucaklı Yusuf", quote.bookTitleSnapshot)
+            assertEquals("not", quote.note)
+            val rules = room.pronunciationRuleDao().all()
+            assertEquals(listOf("Dr."), rules.map { it.sourceText })
+            assertTrue(rules.single().enabled)
+            assertTrue(!rules.single().caseSensitive)
+        } finally {
+            room.close()
+        }
+    }
+
     private companion object {
+        /** schemas/…/2.json identityHash. */
+        const val V2_IDENTITY = "68853be3543fdeea27c2703056a79341"
+
         val V1_SCHEMA = listOf(
             "CREATE TABLE IF NOT EXISTS `books` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, `author` TEXT, `languageTag` TEXT NOT NULL, `coverPath` TEXT, `textVersion` INTEGER NOT NULL, `filePath` TEXT NOT NULL, `addedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
             "CREATE TABLE IF NOT EXISTS `chapters` (`bookId` TEXT NOT NULL, `index` INTEGER NOT NULL, `href` TEXT NOT NULL, `title` TEXT NOT NULL, `charCount` INTEGER NOT NULL, `startCharInBook` INTEGER NOT NULL, PRIMARY KEY(`bookId`, `index`), FOREIGN KEY(`bookId`) REFERENCES `books`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",

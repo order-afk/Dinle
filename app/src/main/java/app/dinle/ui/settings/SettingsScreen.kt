@@ -71,7 +71,14 @@ import java.util.Locale
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLicenses: () -> Unit, onModels: () -> Unit) {
+fun SettingsScreen(
+    container: AppContainer,
+    onBack: () -> Unit,
+    onLicenses: () -> Unit,
+    onModels: () -> Unit,
+    /** v1.2: the pronunciation dictionary. */
+    onPronunciation: () -> Unit,
+) {
     val vm: SettingsViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
@@ -195,6 +202,13 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onLicenses: () -
                 voiceRows + listOf<@Composable () -> Unit>(
                     {
                         LinkRow(stringResource(R.string.settings_manage_voices), stringResource(R.string.settings_manage_voices_help), onModels)
+                    },
+                    {
+                        LinkRow(
+                            stringResource(R.string.settings_pronunciation),
+                            stringResource(R.string.settings_pronunciation_help),
+                            onPronunciation,
+                        )
                     },
                 ),
             )

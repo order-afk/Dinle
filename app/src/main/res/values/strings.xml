@@ -302,4 +302,110 @@
         <item quantity="one">%1$d active day in %2$s</item>
         <item quantity="other">%1$d active days in %2$s</item>
     </plurals>
+
+    <!-- v1.2 reading comfort (docs/specs/v1-2-reading-comfort.md Appendix A) -->
+    <string name="action_delete">Delete</string>
+    <string name="sentence_sheet_title">This sentence</string>
+    <string name="sentence_bookmark_add">Add bookmark</string>
+    <string name="sentence_bookmark_remove">Remove bookmark</string>
+    <string name="sentence_quote_save">Save as quote</string>
+    <string name="sentence_quote_edit">Edit quote note</string>
+    <string name="sentence_quote_remove">Remove quote</string>
+    <string name="sentence_copy">Copy sentence</string>
+    <string name="sentence_copied">Copied</string>
+    <string name="sentence_fix_pronunciation">Fix pronunciation (this book)</string>
+    <string name="quote_note_label">Note (optional)</string>
+    <string name="quote_note_counter" translatable="false">%1$d/%2$d</string>
+    <string name="bookmark_added">Bookmark added</string>
+    <string name="bookmark_kind_bookmark">Bookmark</string>
+    <string name="bookmark_kind_quote">Quote</string>
+    <string name="bookmark_note">Note</string>
+    <string name="contents_tab_chapters">Chapters</string>
+    <string name="contents_tab_bookmarks">Bookmarks</string>
+    <string name="contents_bookmarks_empty">Long-press any sentence to bookmark it or save it as a quote.</string>
+    <string name="listening_pronunciation">Pronunciation</string>
+    <string name="listening_pronunciation_none">No rules yet. Teach Dinle how to say a name.</string>
+    <string name="journal_quotes_title">Bookmarks &amp; Quotes</string>
+    <string name="journal_quotes_empty">Long-press a sentence while reading to keep it here.</string>
+    <string name="settings_pronunciation">Pronunciation dictionary</string>
+    <string name="settings_pronunciation_help">Teach the voice how to say names and words</string>
+    <string name="quotes_filter_all">All</string>
+    <string name="quotes_filter_quotes">Quotes</string>
+    <string name="quotes_filter_bookmarks">Bookmarks</string>
+    <string name="quotes_filter_all_books">All books</string>
+    <string name="quotes_search_hint">Search quotes, notes and titles</string>
+    <string name="quotes_search_clear">Clear search</string>
+    <string name="quotes_removed_book">%1$s (removed)</string>
+    <string name="quotes_removed_help">This book is no longer in your library.</string>
+    <string name="quotes_empty_title">Nothing saved yet</string>
+    <string name="quotes_empty_body">While reading, long-press any sentence to bookmark it or keep it as a quote with your own note.</string>
+    <string name="quotes_no_results">No matches</string>
+    <string name="quotes_export">Export</string>
+    <string name="quotes_export_title">Export bookmarks &amp; quotes</string>
+    <string name="quotes_export_plain">Plain text (.txt)</string>
+    <string name="quotes_export_markdown">Markdown (.md)</string>
+    <string name="quotes_export_share">Share</string>
+    <string name="quotes_export_save">Save to file</string>
+    <string name="quotes_export_saved">Saved</string>
+    <string name="quotes_export_failed">Couldn\'t save the file</string>
+    <string name="quotes_export_file_name" translatable="false">dinle-quotes</string>
+    <string name="quotes_item_title">Saved sentence</string>
+    <string name="quotes_open_in_book">Open in book</string>
+    <string name="quotes_edit_note">Edit note</string>
+    <string name="quotes_saved_on">Saved %1$s</string>
+    <string name="export_document_title">Dinle: Bookmarks &amp; Quotes</string>
+    <string name="export_removed_book">removed from library</string>
+    <string name="pron_title">Pronunciation dictionary</string>
+    <string name="pron_tab_global">Global</string>
+    <string name="pron_tab_books">By book</string>
+    <string name="pron_group_tr">Turkish books</string>
+    <string name="pron_group_en">English books</string>
+    <string name="pron_add">Add rule</string>
+    <string name="pron_add_title">New rule</string>
+    <string name="pron_edit_title">Edit rule</string>
+    <string name="pron_book_sheet_title">Pronunciation for this book</string>
+    <string name="pron_scope">Applies to</string>
+    <string name="pron_scope_this_book">This book</string>
+    <string name="pron_scope_global_tr">All Turkish books</string>
+    <string name="pron_scope_global_en">All English books</string>
+    <string name="pron_source_label">Written as</string>
+    <string name="pron_source_help">A word or phrase, as the book prints it</string>
+    <string name="pron_replacement_label">Spoken as</string>
+    <string name="pron_field_required">Required</string>
+    <string name="pron_case_sensitive">Match case</string>
+    <string name="pron_case_sensitive_help">Off: “Hamlet” also matches “HAMLET”.</string>
+    <string name="pron_preview">Preview</string>
+    <string name="pron_preview_input">Try a sentence</string>
+    <string name="pron_preview_before">Written</string>
+    <string name="pron_preview_after">Spoken</string>
+    <string name="pron_preview_overrides">This book\'s rule is used instead of a global one here.</string>
+    <string name="pron_preview_no_match">No match in this text.</string>
+    <string name="pron_preview_listen">Listen</string>
+    <string name="pron_preview_no_voice">Install a voice for this language to listen.</string>
+    <string name="pron_preview_busy">Available when nothing is playing.</string>
+    <string name="pron_badge_case">Case-sensitive</string>
+    <string name="pron_rule_enabled">Use this rule</string>
+    <string name="pron_rule_cd">%1$s, spoken as %2$s</string>
+    <string name="pron_rule_arrow" translatable="false">%1$s → %2$s</string>
+    <string name="pron_delete">Delete rule</string>
+    <string name="pron_saved">Rule saved</string>
+    <string name="pron_merged">An existing rule was updated</string>
+    <string name="pron_empty_global">No global rules yet. Add one to fix a word in every book of this language.</string>
+    <string name="pron_empty_books">No book rules yet. In a book, long-press a sentence and choose “Fix pronunciation”.</string>
+    <plurals name="listening_pronunciation_count">
+        <item quantity="one">%1$d rule for this book</item>
+        <item quantity="other">%1$d rules for this book</item>
+    </plurals>
+    <plurals name="journal_quotes_count">
+        <item quantity="one">%1$d saved</item>
+        <item quantity="other">%1$d saved</item>
+    </plurals>
+    <plurals name="quotes_export_count">
+        <item quantity="one">Exports the %1$d item shown</item>
+        <item quantity="other">Exports the %1$d items shown</item>
+    </plurals>
+    <plurals name="pron_rule_count">
+        <item quantity="one">%1$d rule</item>
+        <item quantity="other">%1$d rules</item>
+    </plurals>
 </resources>

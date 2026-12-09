@@ -1,22 +1,34 @@
 package app.dinle.ui.journal
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -30,6 +42,8 @@ import app.dinle.ui.common.DailyGoalSheet
 import app.dinle.ui.common.screenMargin
 import app.dinle.ui.nav.Navigator
 import app.dinle.ui.nav.Route
+import app.dinle.ui.theme.CardShape
+import kotlinx.coroutines.flow.map
 
 /**
  * The Journal tab: streaks, a month of activity, where the time went, and this year's finished books.
@@ -52,6 +66,9 @@ fun JournalScreen(container: AppContainer, navigator: Navigator) {
         },
     )
     val state by vm.state.collectAsStateWithLifecycle()
+    // v1.2: only the count is shown here; the archive screen owns the list.
+    val savedCount by remember(container) { container.bookmarkRepository.observeAll().map { it.size } }
+        .collectAsStateWithLifecycle(initialValue = 0)
     var editingGoal by rememberSaveable { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
@@ -77,6 +94,7 @@ fun JournalScreen(container: AppContainer, navigator: Navigator) {
             contentPadding = PaddingValues(start = margin, end = margin, top = 8.dp, bottom = 32.dp),
         ) {
             item(key = "header") { SummaryHeader(state, onEditGoal = { editingGoal = true }) }
+            item(key = "quotes") { QuotesEntryCard(savedCount, onOpen = { navigator.push(Route.Quotes) }) }
             item(key = "activity") {
                 MonthHeatmap(
                     month = state.month,
@@ -97,5 +115,34 @@ fun JournalScreen(container: AppContainer, navigator: Navigator) {
 
     if (editingGoal) {
         DailyGoalSheet(minutes = state.goalMinutes, onChange = vm::setGoal, onDismiss = { editingGoal = false })
+    }
+}
+
+/** v1.2: the way into Bookmarks & Quotes, right below the summary. */
+@Composable
+private fun QuotesEntryCard(count: Int, onOpen: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onOpen,
+        shape = CardShape,
+        color = colors.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+    ) {
+        Row(
+            Modifier.heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(painterResource(R.drawable.ic_format_quote), contentDescription = null, tint = colors.primary, modifier = Modifier.size(24.dp))
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.journal_quotes_title), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (count > 0) pluralStringResource(R.plurals.journal_quotes_count, count, count) else stringResource(R.string.journal_quotes_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = colors.onSurfaceVariant)
+        }
     }
 }

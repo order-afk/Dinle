@@ -23,17 +23,27 @@ import app.dinle.data.ChapterTextCache
 import app.dinle.data.PositionRepository
 import app.dinle.data.Settings
 import app.dinle.data.SettingsRepository
+import app.dinle.data.db.BookmarkEntity
+import app.dinle.data.repository.BookmarkRepository
+import app.dinle.data.repository.PronunciationRepository
+import app.dinle.data.repository.SentenceTarget
 import app.dinle.importer.EpubImporter
 import app.dinle.playback.PlaybackEngine
 import app.dinle.playback.PlaybackEvent
 import app.dinle.playback.ProfileResolver
+import app.dinle.ui.nav.ReaderJump
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -46,6 +56,7 @@ data class ReaderUiState(
     val restore: RestoreTarget? = null, // one-shot scroll request, cleared by restoreDone()
     val follow: Boolean = true,         // §3.1 follow mode; a drag during playback turns it off
     val error: ReaderError? = null,
+    val actionSegment: Int? = null,     // v1.2: the long-pressed sentence whose action sheet is open
 )
 
 /** The speaker choice for the book's language on the active engine: [current] of Voice 0..[count]-1. */
@@ -82,6 +93,9 @@ class ReaderViewModel(
     models: Flow<List<InstalledModel>>,
     /** PlaybackEngine.voiceChanged: re-reads the voice and restarts the current sentence with it. */
     private val onVoiceChanged: () -> Unit,
+    /** v1.2: bookmarks and quotes; pronunciation rules (only counted here, applied by the playback seam). */
+    private val bookmarkRepository: BookmarkRepository,
+    pronunciation: PronunciationRepository,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReaderUiState())
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
@@ -99,6 +113,21 @@ class ReaderViewModel(
         val count = ProfileResolver.model(kind, language, s, installed)?.voiceCount ?: 0
         if (count > 1) VoiceChoice(kind, language, count, s.voiceFor(kind, language).coerceIn(0, count - 1)) else null
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** v1.2: this book's bookmarks and quotes, in reading order (Contents › Bookmarks and the margin marks). */
+    val bookmarks: StateFlow<List<BookmarkEntity>> = bookmarkRepository.observeForBook(bookId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** v1.2: enabled pronunciation rules that apply to this book (its own and its language's global ones). */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val pronunciationRuleCount: StateFlow<Int> = _state.map { it.book?.language }.distinctUntilChanged()
+        .flatMapLatest { language ->
+            if (language == null) emptyFlow() else pronunciation.observeForBook(bookId, language).map { rules -> rules.count { it.enabled } }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    /** A jump asked for before the book finished loading (the reader opened from a saved quote). */
+    private var pendingJump: ReaderJump? = null
 
     /** Last persisted position: a saved TTS one is "last spoken" when nothing has played in this session. */
     private var saved: ReadingPosition? = null
@@ -123,7 +152,12 @@ class ReaderViewModel(
             saved = positions.observe(bookId).first()
             // While this book plays, the reader opens where the voice is, not where the last debounced write was.
             val playing = listen.value.current?.takeIf { listen.value.engaged }
-            if (playing != null && playing.chapterIndex in book.chapters.indices) {
+            val jump = pendingJump?.takeIf { it.chapterIndex in book.chapters.indices }
+            pendingJump = null
+            if (jump != null) {
+                _state.update { it.copy(book = book) }
+                jumpTo(jump)
+            } else if (playing != null && playing.chapterIndex in book.chapters.indices) {
                 loadAt(book, playing)
             } else {
                 val position = saved?.takeIf { it.chapterIndex in book.chapters.indices }
@@ -157,6 +191,81 @@ class ReaderViewModel(
         val seg = chapter.segmentIndexAt(block.start + localOffset)
         if (seg < 0 || chapter.segments[seg].blockIndex != blockIndex) return
         _state.update { it.copy(selectedSegment = if (it.selectedSegment == seg) null else seg) }
+    }
+
+    /** v1.2: long-press → that sentence becomes the anchor (Play starts there) and its action sheet opens. */
+    fun onLongPress(blockIndex: Int, localOffset: Int) {
+        val chapter = _state.value.chapter ?: return
+        val block = chapter.blocks.getOrNull(blockIndex) ?: return
+        val seg = chapter.segmentIndexAt(block.start + localOffset)
+        if (seg < 0 || chapter.segments[seg].blockIndex != blockIndex) return
+        _state.update { it.copy(selectedSegment = seg, actionSegment = seg) }
+    }
+
+    fun closeSentenceActions() = _state.update { it.copy(actionSegment = null) }
+
+    /** v1.2: the long-pressed sentence's text (copy, pronunciation preview). */
+    fun sentenceText(segmentIndex: Int): String? {
+        val chapter = _state.value.chapter ?: return null
+        val seg = chapter.segments.getOrNull(segmentIndex) ?: return null
+        return chapter.text.substring(seg.start, seg.end).trim()
+    }
+
+    fun toggleBookmark(segmentIndex: Int) {
+        val target = target(segmentIndex) ?: return
+        viewModelScope.launch { bookmarkRepository.toggleBookmark(target) }
+    }
+
+    fun saveQuote(segmentIndex: Int, note: String?) {
+        val target = target(segmentIndex) ?: return
+        viewModelScope.launch { bookmarkRepository.saveQuote(target, note) }
+    }
+
+    fun deleteBookmark(id: Long) {
+        viewModelScope.launch { bookmarkRepository.delete(id) }
+    }
+
+    /** The saved rows on one sentence of the displayed chapter (matched by start offset, CLAUDE.md: offsets persist). */
+    fun savedOn(segmentIndex: Int, kind: String): BookmarkEntity? {
+        val st = _state.value
+        val seg = st.chapter?.segments?.getOrNull(segmentIndex) ?: return null
+        return bookmarks.value.firstOrNull { it.kind == kind && it.chapterIndex == st.chapterIndex && it.charOffset == seg.start }
+    }
+
+    /**
+     * v1.2: open [jump]'s chapter at its offset, with that sentence as the anchor. Like a chapter pick, it is a
+     * manual departure while listening (follow off) and a JUMP position otherwise.
+     */
+    fun jumpTo(jump: ReaderJump) {
+        val book = _state.value.book
+        if (book == null) {
+            pendingJump = jump
+            return
+        }
+        if (jump.chapterIndex !in book.chapters.indices) return
+        if (listen.value.active) _state.update { it.copy(follow = false) } else write(jump.chapterIndex, jump.charOffset, PositionSource.JUMP)
+        viewModelScope.launch {
+            load(book, jump.chapterIndex, jump.charOffset)
+            val chapter = _state.value.chapter?.takeIf { it.chapterIndex == jump.chapterIndex } ?: return@launch
+            val seg = chapter.segmentIndexAt(jump.charOffset)
+            if (seg >= 0) _state.update { it.copy(selectedSegment = seg) }
+        }
+    }
+
+    private fun target(segmentIndex: Int): SentenceTarget? {
+        val st = _state.value
+        val book = st.book ?: return null
+        val chapter = st.chapter ?: return null
+        val seg = chapter.segments.getOrNull(segmentIndex) ?: return null
+        return SentenceTarget(
+            bookId = bookId,
+            bookTitle = book.title,
+            chapterIndex = st.chapterIndex,
+            sentenceIndex = segmentIndex,
+            charOffset = seg.start,
+            chapterTitle = book.chapters.getOrNull(st.chapterIndex)?.title,
+            sentenceText = chapter.text.substring(seg.start, seg.end),
+        )
     }
 
     /** Called 800 ms after a user scroll settles, and on Activity stop if a scroll is still unsaved (§3.1). */

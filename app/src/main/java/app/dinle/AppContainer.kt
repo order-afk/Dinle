@@ -12,6 +12,9 @@ import app.dinle.data.PositionRepository
 import app.dinle.data.SettingsRepository
 import app.dinle.data.db.DinleDatabase
 import app.dinle.data.db.MIGRATION_1_2
+import app.dinle.data.db.MIGRATION_2_3
+import app.dinle.data.repository.BookmarkRepository
+import app.dinle.data.repository.PronunciationRepository
 import app.dinle.data.repository.ReadingStatsRepository
 import app.dinle.data.repository.ShelfRepository
 import app.dinle.importer.EpubImporter
@@ -21,9 +24,11 @@ import app.dinle.playback.AudioTrackSink
 import app.dinle.playback.DeviceSignals
 import app.dinle.playback.PlaybackEngine
 import app.dinle.playback.ResourceGovernor
+import app.dinle.playback.SpeechPrep
 import app.dinle.stats.ReadingSessionTracker
 import app.dinle.tts.EngineManager
 import app.dinle.tts.EspeakPhonemizer
+import app.dinle.tts.SpeechPreview
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,9 +46,9 @@ class AppContainer(context: Context) {
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val database: DinleDatabase by lazy {
-        // v1.1: an explicit migration, never a destructive fallback (books, places and voices must survive).
+        // Explicit migrations, never a destructive fallback (books, places, voices, quotes and rules must survive).
         Room.databaseBuilder(appContext, DinleDatabase::class.java, DinleDatabase.NAME)
-            .addMigrations(MIGRATION_1_2)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .build()
     }
 
@@ -52,6 +57,17 @@ class AppContainer(context: Context) {
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(appContext) }
     val shelfRepository: ShelfRepository by lazy { ShelfRepository(database.shelfDao()) }
     val readingStatsRepository: ReadingStatsRepository by lazy { ReadingStatsRepository(database.readingSessionDao()) }
+
+    /** v1.2: bookmarks and quotes. */
+    val bookmarkRepository: BookmarkRepository by lazy { BookmarkRepository(database.bookmarkDao()) }
+
+    /** v1.2: pronunciation rules; also read by the pre-synthesis seam ([playbackEngine]'s SpeechPrep). */
+    val pronunciationRepository: PronunciationRepository by lazy { PronunciationRepository(database.pronunciationRuleDao(), appScope) }
+
+    /** v1.2: the pronunciation editor's "Listen"; idle-only, through EngineManager. */
+    val speechPreview: SpeechPreview by lazy {
+        SpeechPreview(engineManager, settingsRepository.settings, modelRepository.observeModels(), playback.state)
+    }
 
     /** v1.1 §3.6: counts reading and listening from outside the player. Started by DinleApp. */
     val readingSessionTracker: ReadingSessionTracker by lazy {
@@ -116,6 +132,8 @@ class AppContainer(context: Context) {
             positions = positionRepository,
             saveEngineChoice = { kind -> settingsRepository.update { it.copy(engine = kind) } },
             governor = governor,
+            // v1.2 spec §2.2: the book's pronunciation rules, read right before each sentence is synthesized.
+            speechPrep = SpeechPrep.pronounced { book -> pronunciationRepository.replacerFor(book.id, book.language) },
         )
     }
 }

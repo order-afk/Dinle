@@ -63,4 +63,19 @@ class StringResourcesTest {
             assertTrue(key, trValues.none { "%1\$d%%" in it })
         }
     }
+
+    @Test fun v12KeysExistInBothLanguages() {
+        listOf(
+            "sentence_sheet_title", "contents_tab_bookmarks", "journal_quotes_title", "quotes_export", "pron_title",
+            "pron_rule_count", "listening_pronunciation_count", "journal_quotes_count", "quotes_export_count",
+        ).forEach { key ->
+            assertTrue(key, key in en)
+            assertTrue(key, key in tr)
+        }
+        listOf("quote_note_counter", "quotes_export_file_name", "pron_rule_arrow").forEach { key ->
+            assertTrue(key, key in en)
+            assertEquals(key, false, en.getValue(key).translatable)
+            assertTrue(key, key !in tr)
+        }
+    }
 }
