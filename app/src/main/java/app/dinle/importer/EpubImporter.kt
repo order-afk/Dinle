@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.core.graphics.scale
+import app.dinle.core.backup.BackupFormat
+import app.dinle.core.backup.Sha256
 import app.dinle.core.epub.BookIndexer
 import app.dinle.core.epub.EpubArchive
 import app.dinle.core.model.Book
@@ -17,21 +19,33 @@ import app.dinle.data.ChapterTextCache
 import app.dinle.data.PositionRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
-import java.util.Locale
 import java.util.UUID
 
 sealed interface ImportResult {
     data class Imported(val id: BookId) : ImportResult
+    /** v1.3 spec §3.3: the EPUB of a pending (restored) book; its row, position, shelves, quotes and rules are kept. */
+    data class Rehydrated(val id: BookId) : ImportResult
     data class Duplicate(val id: BookId) : ImportResult
     data class Failed(val reason: String) : ImportResult
 }
 
+/** v1.3 spec §4.2: outcome of linking a chosen EPUB to one pending book. */
+sealed interface LinkResult {
+    data class Linked(val id: BookId) : LinkResult
+    /** The file is not this book's EPUB; nothing changed. */
+    data object Mismatch : LinkResult
+    data class Failed(val reason: String) : LinkResult
+}
+
 /**
  * SAF uri → app-private copy → index → Room (Phase 2 › Files). The copy is hashed while it streams, so a
- * re-import of the same bytes is detected without reading the file twice.
+ * re-import of the same bytes is detected without reading the file twice. v1.3: the full hash is kept as the
+ * book's contentHash, and the EPUB of a pending book (restored from a backup) fills that row in place.
  */
 class EpubImporter(
     private val contentResolver: ContentResolver,
@@ -41,32 +55,58 @@ class EpubImporter(
     private val positions: PositionRepository,
     private val cache: ChapterTextCache,
 ) {
-    suspend fun import(uri: Uri): ImportResult = withContext(Dispatchers.IO) {
+    /** Serializes decide-then-write, so two imports of one EPUB cannot both insert or both rehydrate. */
+    private val writeLock = Mutex()
+
+    suspend fun import(uri: Uri): ImportResult = withTmp { tmp ->
+        val hash = copyHashing(uri, tmp) ?: return@withTmp ImportResult.Failed("cannot open file")
+        val id = BookId(BackupFormat.bookIdFor(hash))
+        writeLock.withLock {
+            when (books.isEpubMissing(id)) {
+                false -> ImportResult.Duplicate(id)
+                true -> rehydrate(id, tmp, hash)?.let { ImportResult.Failed(it) } ?: ImportResult.Rehydrated(id)
+                null -> importNew(id, tmp, hash)
+            }
+        }
+    }
+
+    /**
+     * v1.3 spec §4.2 ("Select EPUB file to link"): the chosen file must be pending book [expected]'s EPUB; anything
+     * else is [LinkResult.Mismatch] and changes nothing. A book that is already linked reports [LinkResult.Linked].
+     */
+    suspend fun linkPending(uri: Uri, expected: BookId): LinkResult = withTmp { tmp ->
+        val hash = copyHashing(uri, tmp) ?: return@withTmp LinkResult.Failed("cannot open file")
+        if (BackupFormat.bookIdFor(hash) != expected.value) return@withTmp LinkResult.Mismatch
+        writeLock.withLock {
+            when (books.isEpubMissing(expected)) {
+                null -> LinkResult.Failed("no such book")
+                false -> LinkResult.Linked(expected)
+                true -> when (val reason = rehydrate(expected, tmp, hash)) {
+                    null -> LinkResult.Linked(expected)
+                    HASH_MISMATCH -> LinkResult.Mismatch
+                    else -> LinkResult.Failed(reason)
+                }
+            }
+        }
+    }
+
+    /**
+     * For restore: [file] is a staged EPUB whose SHA-256 the caller has verified to be [contentHash]. Moves (or
+     * copies) it into the books directory and rehydrates the pending row with that hash's id. False when there is no
+     * pending row for it or rehydration failed; [file] may then still exist and is the caller's to clean up.
+     */
+    suspend fun rehydrateFromFile(file: File, contentHash: String): Boolean = withContext(Dispatchers.IO) {
         booksDir.mkdirs()
-        val tmp = File(booksDir, "import-${UUID.randomUUID()}.tmp")
-        try {
-            val id = copyHashing(uri, tmp) ?: return@withContext ImportResult.Failed("cannot open file")
-            if (books.exists(id)) return@withContext ImportResult.Duplicate(id)
-            val target = File(booksDir, "${id.value}.epub")
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-            }
-            val book = try {
-                indexToBook(id, target, languageOverride = null)
-            } catch (e: Exception) {
-                target.delete()
-                return@withContext ImportResult.Failed(e.message ?: e.javaClass.simpleName)
-            }
-            books.upsert(book, target.path, System.currentTimeMillis())
-            ImportResult.Imported(id)
-        } finally {
-            tmp.delete()
+        val id = BookId(BackupFormat.bookIdFor(contentHash))
+        writeLock.withLock {
+            books.isEpubMissing(id) == true && rehydrate(id, file, contentHash) == null
         }
     }
 
     /**
      * §3.1: if the text pipeline changed since indexing, re-index and map the saved offset proportionally
-     * (`old * newLen / oldLen`), snapped to the start of the segment it lands in.
+     * (`old * newLen / oldLen`), snapped to the start of the segment it lands in. A pending book has no file and is
+     * returned as it is.
      */
     suspend fun reindexIfStale(book: Book): Book = withContext(Dispatchers.IO) {
         if (book.textVersion == TEXT_PIPELINE_VERSION) return@withContext book
@@ -78,12 +118,70 @@ class EpubImporter(
         fresh
     }
 
+    /** Also for a pending book: it has no EPUB (filePath ""), so only the row and any cover go. */
     suspend fun delete(id: BookId) = withContext(Dispatchers.IO) {
         val path = books.filePath(id)
         books.delete(id)
         cache.invalidate(id)
-        path?.let { File(it).delete() }
+        path?.takeIf { it.isNotEmpty() }?.let { File(it).delete() }
         coverFile(id).delete()
+    }
+
+    private suspend fun <T> withTmp(block: suspend (File) -> T): T = withContext(Dispatchers.IO) {
+        booksDir.mkdirs()
+        val tmp = File(booksDir, "import-${UUID.randomUUID()}.tmp")
+        try {
+            block(tmp)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    private suspend fun importNew(id: BookId, tmp: File, hash: String): ImportResult {
+        val target = File(booksDir, "${id.value}.epub")
+        moveInto(tmp, target)
+        val book = try {
+            indexToBook(id, target, languageOverride = null)
+        } catch (e: Exception) {
+            target.delete()
+            return ImportResult.Failed(e.message ?: e.javaClass.simpleName)
+        }
+        books.upsert(book, target.path, System.currentTimeMillis(), contentHash = hash)
+        return ImportResult.Imported(id)
+    }
+
+    /**
+     * v1.3 spec §3.3, in-place rehydration of pending book [id] from [source], whose SHA-256 is [hash]. Only the
+     * file-derived columns change; the id, the user's title, language and shelf state, and everything keyed on the id
+     * stay. A saved position from an older text pipeline is remapped onto the fresh chapters. Null on success,
+     * otherwise the reason ([HASH_MISMATCH] when the row's stored hash names other bytes).
+     */
+    private suspend fun rehydrate(id: BookId, source: File, hash: String): String? {
+        val pending = books.book(id) ?: return "no such book"
+        books.contentHash(id)?.let { stored -> if (stored != hash) return HASH_MISMATCH }
+        val target = File(booksDir, "${id.value}.epub")
+        moveInto(source, target)
+        val fresh = try {
+            indexToBook(id, target, languageOverride = pending.language)
+        } catch (e: Exception) {
+            target.delete()
+            return e.message ?: e.javaClass.simpleName
+        }
+        books.rehydrate(fresh, target.path, hash)
+        cache.invalidate(id)
+        // Same pipeline: the backup's offsets index the very text just indexed, so they stay as they are.
+        if (pending.textVersion != TEXT_PIPELINE_VERSION && pending.chapters.isNotEmpty()) {
+            positions.observe(id).first()?.let { old -> remap(old, pending, fresh, target) }?.let(positions::saveNow)
+        }
+        return null
+    }
+
+    /** Rename when both are on one file system (the usual case), else copy; [source] stays the caller's to delete. */
+    private fun moveInto(source: File, target: File) {
+        if (source.canonicalPath == target.canonicalPath) return
+        if (!source.renameTo(target)) {
+            source.copyTo(target, overwrite = true)
+        }
     }
 
     private fun remap(old: ReadingPosition, before: Book, after: Book, file: File): ReadingPosition? {
@@ -108,8 +206,11 @@ class EpubImporter(
         )
     }
 
-    /** Returns the BookId: first 16 hex chars of SHA-256 over the bytes (PLAN §2.2). */
-    private fun copyHashing(uri: Uri, target: File): BookId? {
+    /**
+     * Copies [uri] to [target] and returns the full SHA-256 (64 lowercase hex) of the bytes, the book's contentHash.
+     * Its first 16 chars are the BookId (PLAN §2.2).
+     */
+    private fun copyHashing(uri: Uri, target: File): String? {
         val digest = MessageDigest.getInstance("SHA-256")
         val input = contentResolver.openInputStream(uri) ?: return null
         input.use { inp ->
@@ -123,8 +224,7 @@ class EpubImporter(
                 }
             }
         }
-        val hex = digest.digest().joinToString("") { String.format(Locale.ROOT, "%02x", it) }
-        return BookId(hex.take(16))
+        return Sha256.toHex(digest.digest())
     }
 
     /** Max 400 px on the long side, JPEG. Decoded with inSampleSize first so a huge cover never sits in memory. */
@@ -154,5 +254,8 @@ class EpubImporter(
 
     private companion object {
         const val THUMB_PX = 400
+
+        /** rehydrate()'s reason when the pending row's stored hash is not the file's. */
+        const val HASH_MISMATCH = "content hash mismatch"
     }
 }

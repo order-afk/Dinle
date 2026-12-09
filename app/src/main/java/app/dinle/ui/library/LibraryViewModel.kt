@@ -203,7 +203,7 @@ class LibraryViewModel(
         viewModelScope.launch {
             importing.value = true
             message.value = when (val result = importer.import(uri)) {
-                is ImportResult.Imported -> null
+                is ImportResult.Imported, is ImportResult.Rehydrated -> null
                 is ImportResult.Duplicate -> LibraryMessage.Duplicate
                 is ImportResult.Failed -> LibraryMessage.ImportFailed(result.reason)
             }

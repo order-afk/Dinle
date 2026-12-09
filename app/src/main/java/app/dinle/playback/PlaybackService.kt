@@ -132,6 +132,8 @@ class PlaybackService : MediaSessionService() {
         container.positionRepository.flush()
         val positions = container.positionRepository.observeAll().first().values.sortedByDescending { it.updatedAtMillis }
         for (p in positions) {
+            // v1.3 spec §4.3: a pending book has no EPUB to speak from.
+            if (container.bookRepository.isEpubMissing(p.bookId) != false) continue
             val book = container.bookRepository.book(p.bookId)?.takeIf { it.chapters.isNotEmpty() } ?: continue
             val chapter = p.chapterIndex.coerceIn(0, book.chapters.lastIndex)
             val text = container.chapterTextCache.get(book, chapter)

@@ -68,3 +68,21 @@ val MIGRATION_2_3_SQL: List<String> = listOf(
     "CREATE INDEX IF NOT EXISTS `index_pronunciation_rules_bookId` ON `pronunciation_rules` (`bookId`)",
     "CREATE INDEX IF NOT EXISTS `index_pronunciation_rules_language` ON `pronunciation_rules` (`language`)",
 )
+
+/**
+ * v1.2 (DB 3) → v1.3 (DB 4), v1.3 spec §3.1. Two columns and an index on `books`; every v3 row survives with
+ * contentHash NULL (ContentHashBackfill fills it later) and epubMissing 0. The statements match Room's own
+ * (schemas/app.dinle.data.db.DinleDatabase/4.json); DinleMigrations34Test keeps the two in step.
+ */
+val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_3_4_SQL.forEach(db::execSQL)
+    }
+}
+
+/** Exposed for DinleMigrations34Test. */
+val MIGRATION_3_4_SQL: List<String> = listOf(
+    "ALTER TABLE `books` ADD COLUMN `contentHash` TEXT DEFAULT NULL",
+    "ALTER TABLE `books` ADD COLUMN `epubMissing` INTEGER NOT NULL DEFAULT 0",
+    "CREATE INDEX IF NOT EXISTS `index_books_contentHash` ON `books` (`contentHash`)",
+)

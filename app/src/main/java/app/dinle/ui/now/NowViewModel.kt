@@ -54,7 +54,10 @@ class NowViewModel(
         positions.observeAll(),
         controller.state,
         speed,
-    ) { library, saved, player, rate -> deskContent(library, saved, player, rate) }
+    ) { library, saved, player, rate ->
+        // v1.3 spec §4.3: a pending book (EPUB not on the device) can be neither opened nor played, so the desk skips it.
+        deskContent(library.filterNot { it.epubMissing }, saved, player, rate)
+    }
 
     private val goal: Flow<GoalState> = combine(
         stats.observeStreak({ LocalDate.now() }, goalMinutes),
@@ -85,7 +88,7 @@ class NowViewModel(
         viewModelScope.launch {
             importing.value = true
             message.value = when (val result = importer.import(uri)) {
-                is ImportResult.Imported -> null
+                is ImportResult.Imported, is ImportResult.Rehydrated -> null
                 is ImportResult.Duplicate -> NowMessage.Duplicate
                 is ImportResult.Failed -> NowMessage.ImportFailed(result.reason)
             }

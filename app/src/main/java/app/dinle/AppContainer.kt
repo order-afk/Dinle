@@ -7,12 +7,14 @@ import androidx.room.Room
 import app.dinle.core.tts.PlaybackController
 import app.dinle.data.BookRepository
 import app.dinle.data.ChapterTextCache
+import app.dinle.data.ContentHashBackfill
 import app.dinle.data.ModelRepository
 import app.dinle.data.PositionRepository
 import app.dinle.data.SettingsRepository
 import app.dinle.data.db.DinleDatabase
 import app.dinle.data.db.MIGRATION_1_2
 import app.dinle.data.db.MIGRATION_2_3
+import app.dinle.data.db.MIGRATION_3_4
 import app.dinle.data.repository.BookmarkRepository
 import app.dinle.data.repository.PronunciationRepository
 import app.dinle.data.repository.ReadingStatsRepository
@@ -48,7 +50,7 @@ class AppContainer(context: Context) {
     val database: DinleDatabase by lazy {
         // Explicit migrations, never a destructive fallback (books, places, voices, quotes and rules must survive).
         Room.databaseBuilder(appContext, DinleDatabase::class.java, DinleDatabase.NAME)
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
             .build()
     }
 
@@ -76,6 +78,9 @@ class AppContainer(context: Context) {
     val appLocaleController: AppLocaleController by lazy { AppLocaleController.create(appContext) }
     val modelRepository: ModelRepository by lazy { ModelRepository(database.modelDao()) }
     val chapterTextCache: ChapterTextCache by lazy { ChapterTextCache(bookRepository) }
+
+    /** v1.3 spec §3.2: hashes pre-v1.3 EPUBs; started by DinleApp and run again before every export. */
+    val contentHashBackfill: ContentHashBackfill by lazy { ContentHashBackfill(bookRepository) }
     val epubImporter: EpubImporter by lazy {
         EpubImporter(
             contentResolver = appContext.contentResolver,
