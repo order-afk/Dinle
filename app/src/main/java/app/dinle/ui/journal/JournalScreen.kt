@@ -14,6 +14,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -22,11 +24,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -37,13 +41,16 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.dinle.AppContainer
 import app.dinle.R
+import app.dinle.core.model.BookId
 import app.dinle.ui.common.AppBarActions
 import app.dinle.ui.common.DailyGoalSheet
 import app.dinle.ui.common.screenMargin
+import app.dinle.ui.library.PendingBookSheet
 import app.dinle.ui.nav.Navigator
 import app.dinle.ui.nav.Route
 import app.dinle.ui.theme.CardShape
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * The Journal tab: streaks, a month of activity, where the time went, and this year's finished books.
@@ -70,6 +77,11 @@ fun JournalScreen(container: AppContainer, navigator: Navigator) {
     val savedCount by remember(container) { container.bookmarkRepository.observeAll().map { it.size } }
         .collectAsStateWithLifecycle(initialValue = 0)
     var editingGoal by rememberSaveable { mutableStateOf(false) }
+    // v1.3: a finished book can be pending (restored without its EPUB); it gets the link sheet, never the reader.
+    var pendingFor by rememberSaveable { mutableStateOf<String?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val resources = LocalResources.current
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
@@ -87,6 +99,7 @@ fun JournalScreen(container: AppContainer, navigator: Navigator) {
                 scrollBehavior = scrollBehavior,
             )
         },
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         val margin = screenMargin()
         LazyColumn(
@@ -108,13 +121,30 @@ fun JournalScreen(container: AppContainer, navigator: Navigator) {
             }
             item(key = "breakdown") { BreakdownBars(state.monthBreakdown) }
             item(key = "finished") {
-                FinishedShelf(state.finishedThisYear, onOpen = { book -> navigator.push(Route.Reader(book.id)) })
+                FinishedShelf(
+                    state.finishedThisYear,
+                    onOpen = { book ->
+                        if (book.id in state.pendingIds) pendingFor = book.id.value else navigator.push(Route.Reader(book.id))
+                    },
+                )
             }
         }
     }
 
     if (editingGoal) {
         DailyGoalSheet(minutes = state.goalMinutes, onChange = vm::setGoal, onDismiss = { editingGoal = false })
+    }
+
+    pendingFor?.let { id ->
+        PendingBookSheet(
+            container = container,
+            bookId = BookId(id),
+            onDismiss = { pendingFor = null },
+            onLinked = {
+                pendingFor = null
+                scope.launch { snackbar.showSnackbar(resources.getString(R.string.pending_link_done)) }
+            },
+        )
     }
 }
 

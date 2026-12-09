@@ -86,6 +86,8 @@ fun LibraryScreen(container: AppContainer, navigator: Navigator) {
     // Ids as strings: rememberSaveable keeps them across process death without a custom Saver.
     var optionsFor by rememberSaveable { mutableStateOf<String?>(null) }
     var removeId by rememberSaveable { mutableStateOf<String?>(null) }
+    // v1.3: the pending book whose link sheet is open.
+    var pendingFor by rememberSaveable { mutableStateOf<String?>(null) }
     var shelfManager by rememberSaveable { mutableStateOf(false) }
     var focusCreate by rememberSaveable { mutableStateOf(false) }
 
@@ -98,7 +100,10 @@ fun LibraryScreen(container: AppContainer, navigator: Navigator) {
         focusCreate = create
         shelfManager = true
     }
-    val openBook = { id: BookId -> navigator.push(Route.Reader(id)) }
+    // v1.3 spec §4.2: a pending book has no EPUB to read, so a tap offers to link one instead of opening the reader.
+    val openBook = { item: LibraryItem ->
+        if (item.epubMissing) pendingFor = item.book.id.value else navigator.push(Route.Reader(item.book.id))
+    }
 
     // Declared after MainShell's handler, so while searching back closes search before it switches tabs.
     BackHandler(enabled = searching) { closeSearch() }
@@ -109,6 +114,7 @@ fun LibraryScreen(container: AppContainer, navigator: Navigator) {
             when (message) {
                 LibraryMessage.Duplicate -> resources.getString(R.string.library_duplicate)
                 is LibraryMessage.ImportFailed -> resources.getString(R.string.library_import_failed, message.detail)
+                LibraryMessage.Linked -> resources.getString(R.string.pending_link_done)
             },
         )
         vm.messageShown()
@@ -165,13 +171,13 @@ fun LibraryScreen(container: AppContainer, navigator: Navigator) {
                         items = state.items,
                         contentPadding = PaddingValues(top = 8.dp, bottom = FAB_CLEARANCE),
                         header = banner,
-                        onOpen = { openBook(it.book.id) },
+                        onOpen = openBook,
                         onOptions = { optionsFor = it.book.id.value },
                     )
                     else -> CoverGrid(
                         items = state.items,
                         header = banner,
-                        onOpen = { openBook(it.book.id) },
+                        onOpen = openBook,
                         onOptions = { optionsFor = it.book.id.value },
                     )
                 }
@@ -187,7 +193,7 @@ fun LibraryScreen(container: AppContainer, navigator: Navigator) {
             onDismiss = { optionsFor = null },
             onOpen = {
                 optionsFor = null
-                openBook(item.book.id)
+                openBook(item)
             },
             onStatus = { vm.setStatus(item.book.id, it) },
             onShelves = { vm.setBookShelves(item.book.id, it) },
@@ -221,14 +227,32 @@ fun LibraryScreen(container: AppContainer, navigator: Navigator) {
     }
 
     state.library.firstOrNull { it.book.id.value == removeId }?.let { item ->
-        ConfirmRemoveDialog(
-            title = stringResource(R.string.dialog_remove_title, item.book.title),
-            body = stringResource(R.string.library_remove_body),
-            onConfirm = {
-                removeId = null
-                vm.delete(item.book.id)
+        val confirm = {
+            removeId = null
+            vm.delete(item.book.id)
+        }
+        if (item.epubMissing) {
+            // Spec §4.4: say what happens to a pending book's quotes and rules.
+            PendingDeleteDialog(onConfirm = confirm, onDismiss = { removeId = null })
+        } else {
+            ConfirmRemoveDialog(
+                title = stringResource(R.string.dialog_remove_title, item.book.title),
+                body = stringResource(R.string.library_remove_body),
+                onConfirm = confirm,
+                onDismiss = { removeId = null },
+            )
+        }
+    }
+
+    pendingFor?.let { id ->
+        PendingBookSheet(
+            container = container,
+            bookId = BookId(id),
+            onDismiss = { pendingFor = null },
+            onLinked = {
+                pendingFor = null
+                vm.linked()
             },
-            onDismiss = { removeId = null },
         )
     }
 }

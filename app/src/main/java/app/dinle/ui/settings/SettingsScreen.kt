@@ -54,6 +54,7 @@ import app.dinle.R
 import app.dinle.core.tts.EngineKind
 import app.dinle.data.AppLanguage
 import app.dinle.data.GovernorMode
+import app.dinle.ui.backup.BackupScreen
 import app.dinle.ui.common.DinleSheet
 import app.dinle.ui.common.SectionTitle
 import app.dinle.ui.common.SettingsGroup
@@ -79,6 +80,14 @@ fun SettingsScreen(
     /** v1.2: the pronunciation dictionary. */
     onPronunciation: () -> Unit,
 ) {
+    // v1.3: Navigator is frozen, so Backup and restore is a sub-page Settings hosts itself. BackupScreen owns the back
+    // press while it is shown (it drops an unconfirmed preview on the way out).
+    var showBackup by rememberSaveable { mutableStateOf(false) }
+    if (showBackup) {
+        BackupScreen(container, onBack = { showBackup = false })
+        return
+    }
+
     val vm: SettingsViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
@@ -128,7 +137,7 @@ fun SettingsScreen(
                     {
                         Column(Modifier.padding(16.dp)) {
                             Text(stringResource(R.string.settings_reader_theme), style = MaterialTheme.typography.bodyLarge)
-                            Supporting(stringResource(R.string.theme_auto_help))
+                            SettingsSupporting(stringResource(R.string.theme_auto_help))
                             ThemeSwatches(s.readerTheme, vm::setReaderTheme, Modifier.padding(top = 12.dp))
                         }
                     },
@@ -143,7 +152,7 @@ fun SettingsScreen(
                         }
                     },
                     {
-                        SwitchRow(
+                        SettingsSwitchRow(
                             stringResource(R.string.settings_follow),
                             stringResource(R.string.settings_follow_help),
                             s.followAudio,
@@ -159,13 +168,13 @@ fun SettingsScreen(
                     {
                         Column(Modifier.padding(16.dp)) {
                             Text(stringResource(R.string.settings_default_engine), style = MaterialTheme.typography.bodyLarge)
-                            Supporting(stringResource(R.string.settings_default_engine_help))
+                            SettingsSupporting(stringResource(R.string.settings_default_engine_help))
                             EngineSegments(s.engine, vm::setEngine, Modifier.padding(top = 12.dp))
                         }
                     },
-                    { SwitchRow(stringResource(R.string.settings_auto_eco), stringResource(R.string.settings_auto_eco_help), s.autoEco, vm::setAutoEco) },
+                    { SettingsSwitchRow(stringResource(R.string.settings_auto_eco), stringResource(R.string.settings_auto_eco_help), s.autoEco, vm::setAutoEco) },
                     {
-                        SwitchRow(
+                        SettingsSwitchRow(
                             stringResource(R.string.settings_save_battery),
                             stringResource(R.string.settings_save_battery_help),
                             s.governorMode == GovernorMode.ADAPTIVE,
@@ -221,6 +230,11 @@ fun SettingsScreen(
                             pickingLanguage = true
                         }
                     },
+                    {
+                        LinkRow(stringResource(R.string.settings_backup_title), stringResource(R.string.settings_backup_summary)) {
+                            showBackup = true
+                        }
+                    },
                 ),
             )
 
@@ -236,7 +250,7 @@ fun SettingsScreen(
                     {
                         Column(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(16.dp)) {
                             Text(stringResource(R.string.settings_version, BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodyLarge)
-                            Supporting(stringResource(R.string.settings_offline))
+                            SettingsSupporting(stringResource(R.string.settings_offline))
                         }
                     },
                 ),
@@ -317,7 +331,7 @@ private fun engineName(kind: EngineKind): String =
     stringResource(if (kind == EngineKind.QUALITY) R.string.engine_quality else R.string.engine_eco)
 
 @Composable
-private fun Supporting(text: String) {
+internal fun SettingsSupporting(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.bodyMedium,
@@ -342,7 +356,7 @@ private fun VoiceSlotRow(slot: VoiceSlot, onPickModel: () -> Unit, onPickVoice: 
                 stringResource(R.string.settings_voice_slot, engineName(slot.kind), stringResource(languageName(slot.language))),
                 style = MaterialTheme.typography.bodyLarge,
             )
-            Supporting(
+            SettingsSupporting(
                 when {
                     model == null -> stringResource(R.string.settings_no_voice)
                     // Import cannot read the speaker count; the first load records it.
@@ -362,20 +376,26 @@ private fun VoiceSlotRow(slot: VoiceSlot, onPickModel: () -> Unit, onPickVoice: 
 }
 
 @Composable
-private fun SwitchRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SettingsSwitchRow(
+    title: String,
+    detail: String?,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 72.dp)
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 16.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            Supporting(detail)
+            if (detail != null) SettingsSupporting(detail)
         }
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -391,7 +411,7 @@ private fun LinkRow(title: String, detail: String, onClick: () -> Unit) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            Supporting(detail)
+            SettingsSupporting(detail)
         }
         Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }

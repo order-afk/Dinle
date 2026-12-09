@@ -55,11 +55,14 @@ import app.dinle.core.model.BookId
 import app.dinle.data.db.BookmarkEntity
 import app.dinle.domain.quotes.QuoteExportFormat
 import app.dinle.ui.common.screenMargin
+import app.dinle.ui.library.PendingBookSheet
 import app.dinle.ui.nav.ReaderJump
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -96,6 +99,16 @@ fun QuotesScreen(container: AppContainer, onBack: () -> Unit, onOpenInBook: (Boo
         format
     }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
+    // v1.3 spec §4.2: a quote from a pending book (restored without its EPUB) opens the link sheet, never the reader.
+    val pendingIds: Set<String> by remember(container) {
+        container.bookRepository.observeLibrary(flowOf(emptyMap()))
+            .map { library -> library.filter { it.epubMissing }.map { it.book.id.value }.toSet() }
+    }.collectAsStateWithLifecycle(initialValue = emptySet())
+    var pendingFor by rememberSaveable { mutableStateOf<String?>(null) }
+    val openInBook = { id: String, jump: ReaderJump ->
+        if (id in pendingIds) pendingFor = id else onOpenInBook(BookId(id), jump)
+    }
 
     val onSaved: (Uri?) -> Unit = { uri ->
         val text = pendingExport
@@ -179,7 +192,7 @@ fun QuotesScreen(container: AppContainer, onBack: () -> Unit, onOpenInBook: (Boo
                         onClick = {
                             val id = item.bookId
                             if (exists && id != null) {
-                                onOpenInBook(BookId(id), ReaderJump(item.chapterIndex, item.charOffset))
+                                openInBook(id, ReaderJump(item.chapterIndex, item.charOffset))
                             } else {
                                 sheetItemId = item.id
                             }
@@ -201,7 +214,7 @@ fun QuotesScreen(container: AppContainer, onBack: () -> Unit, onOpenInBook: (Boo
             onOpenInBook = {
                 val id = sheetItem.bookId
                 sheetItemId = null
-                if (exists && id != null) onOpenInBook(BookId(id), ReaderJump(sheetItem.chapterIndex, sheetItem.charOffset))
+                if (exists && id != null) openInBook(id, ReaderJump(sheetItem.chapterIndex, sheetItem.charOffset))
             },
             onSaveNote = { note ->
                 vm.updateNote(sheetItem.id, note)
@@ -216,6 +229,18 @@ fun QuotesScreen(container: AppContainer, onBack: () -> Unit, onOpenInBook: (Boo
     } else if (sheetItemId != null && state.loaded) {
         // The row is gone (deleted elsewhere): forget it rather than keep a dangling id.
         LaunchedEffect(sheetItemId) { sheetItemId = null }
+    }
+
+    pendingFor?.let { id ->
+        PendingBookSheet(
+            container = container,
+            bookId = BookId(id),
+            onDismiss = { pendingFor = null },
+            onLinked = {
+                pendingFor = null
+                scope.launch { snackbar.showSnackbar(resources.getString(R.string.pending_link_done)) }
+            },
+        )
     }
 
     if (exporting) {

@@ -27,7 +27,10 @@ import app.dinle.core.model.BookLanguage
 import app.dinle.ui.common.BookCover
 import app.dinle.ui.theme.TABULAR_NUMS
 
-/** One book in the grid (spec §10.1.2): cover, title, author, progress and language; options open a sheet. */
+/**
+ * One book in the grid (spec §10.1.2): cover, title, author, progress and language; options open a sheet. A pending
+ * book (v1.3) keeps its generated cover and saved percent and adds the "EPUB pending" badge.
+ */
 @Composable
 fun BookCard(item: LibraryItem, onOpen: () -> Unit, onOptions: () -> Unit) {
     val book = item.book
@@ -41,7 +44,7 @@ fun BookCard(item: LibraryItem, onOpen: () -> Unit, onOptions: () -> Unit) {
             Modifier
                 .semantics(mergeDescendants = true) { contentDescription = description }
                 .combinedClickable(
-                    onClickLabel = stringResource(R.string.action_open_book),
+                    onClickLabel = stringResource(openLabel(item)),
                     onLongClick = onOptions,
                     onLongClickLabel = optionsLabel,
                     onClick = onOpen,
@@ -64,6 +67,8 @@ fun BookCard(item: LibraryItem, onOpen: () -> Unit, onOptions: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            // v1.3 spec §4.1: restored without its EPUB; a tap links it instead of opening the reader.
+            if (item.epubMissing) PendingBadge(Modifier.padding(top = 6.dp))
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -91,12 +96,18 @@ fun bookDescription(item: LibraryItem): String {
     } else {
         stringResource(R.string.library_new)
     }
+    // v1.3: the badge is visual, so TalkBack hears the same status after the progress.
+    val status = if (item.epubMissing) "$progressPhrase. ${stringResource(R.string.library_epub_pending)}" else progressPhrase
     return if (author.isNotEmpty()) {
-        stringResource(R.string.cd_book_with_author, item.book.title, author, progressPhrase)
+        stringResource(R.string.cd_book_with_author, item.book.title, author, status)
     } else {
-        stringResource(R.string.cd_book, item.book.title, progressPhrase)
+        stringResource(R.string.cd_book, item.book.title, status)
     }
 }
+
+/** What a tap does: open the reader, or for a pending book (v1.3) link its EPUB. */
+@StringRes
+fun openLabel(item: LibraryItem): Int = if (item.epubMissing) R.string.pending_sheet_link else R.string.action_open_book
 
 /** Endonyms, never `enum.name`. */
 @StringRes

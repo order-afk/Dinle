@@ -45,6 +45,8 @@ data class JournalUiState(
     val monthBreakdown: StatsBreakdown = StatsBreakdown(),
     /** Books finished this calendar year, newest first. */
     val finishedThisYear: List<Book> = emptyList(),
+    /** v1.3: books waiting for their EPUB; tapping one links it instead of opening the reader. */
+    val pendingIds: Set<BookId> = emptySet(),
 )
 
 private data class Totals(val streak: StreakSummary, val allTime: StatsBreakdown, val daily: Map<LocalDate, Long>)
@@ -71,9 +73,11 @@ class JournalViewModel(
         stats.observeBreakdown(m.atDay(1), m.atEndOfMonth()).map { m to it }
     }
 
-    private val finished: Flow<List<Book>> = books.observeLibrary(memberships).map(::finishedThisYear)
+    private val finished: Flow<Pair<List<Book>, Set<BookId>>> = books.observeLibrary(memberships).map { library ->
+        finishedThisYear(library) to library.filter { it.epubMissing }.map { it.book.id }.toSet()
+    }
 
-    val state: StateFlow<JournalUiState> = combine(totals, monthData, goal, finished) { t, (m, breakdown), g, done ->
+    val state: StateFlow<JournalUiState> = combine(totals, monthData, goal, finished) { t, (m, breakdown), g, (done, pending) ->
         JournalUiState(
             currentStreakDays = t.streak.currentStreakDays,
             longestStreakDays = t.streak.longestStreakDays,
@@ -85,6 +89,7 @@ class JournalViewModel(
             dailySeconds = t.daily,
             monthBreakdown = breakdown,
             finishedThisYear = done,
+            pendingIds = pending,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), JournalUiState())
 
