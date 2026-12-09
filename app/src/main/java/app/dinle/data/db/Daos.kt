@@ -46,6 +46,54 @@ interface BookDao {
 
     @Query("UPDATE books SET shelfStatus = :status, finishedAtEpochMs = :finishedAt WHERE id = :id")
     suspend fun updateStatus(id: String, status: String, finishedAt: Long?)
+
+    // v1.3 (spec §3.2–§3.3): content hash, pending books and rehydration.
+
+    /** Books whose EPUB is on the device but not hashed yet (rows from before v1.3). */
+    @Query("SELECT id, filePath FROM books WHERE contentHash IS NULL AND epubMissing = 0")
+    suspend fun booksNeedingHash(): List<BookFileRow>
+
+    @Query("UPDATE books SET contentHash = :hash WHERE id = :id")
+    suspend fun setContentHash(id: String, hash: String)
+
+    @Query("SELECT * FROM books WHERE contentHash = :hash LIMIT 1")
+    suspend fun findByContentHash(hash: String): BookEntity?
+
+    /** Null when there is no such book. */
+    @Query("SELECT epubMissing FROM books WHERE id = :id")
+    suspend fun isEpubMissing(id: String): Boolean?
+
+    @Query(
+        "UPDATE books SET filePath = :filePath, coverPath = :coverPath, textVersion = :textVersion, " +
+            "estimatedChars = :estimatedChars, contentHash = :contentHash, epubMissing = 0 WHERE id = :id",
+    )
+    suspend fun updateRehydrated(
+        id: String,
+        filePath: String,
+        coverPath: String?,
+        textVersion: Int,
+        estimatedChars: Long,
+        contentHash: String,
+    )
+
+    /**
+     * In-place rehydration of a pending book: only the file-derived columns change, so the id and everything keyed
+     * on it (position, shelves, bookmarks, rules) and the user's title, language and shelf state stay as they are.
+     */
+    @Transaction
+    suspend fun rehydrate(
+        id: String,
+        filePath: String,
+        coverPath: String?,
+        textVersion: Int,
+        estimatedChars: Long,
+        contentHash: String,
+        chapters: List<ChapterEntity>,
+    ) {
+        updateRehydrated(id, filePath, coverPath, textVersion, estimatedChars, contentHash)
+        deleteChapters(id)
+        upsertChapters(chapters)
+    }
 }
 
 @Dao

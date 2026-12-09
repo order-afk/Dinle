@@ -2,7 +2,9 @@ package app.dinle
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.util.Log
 import app.dinle.playback.PlaybackEngine
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class DinleApp : Application() {
@@ -15,6 +17,12 @@ class DinleApp : Application() {
         // PLAN §3.4: a crash mid-import must not leave half-copied models behind.
         container.appScope.launch { container.modelImporter.cleanStaging() }
         container.readingSessionTracker.start()
+        // v1.3 spec §3.2: low priority, after the first screen has had its turn at the disk and the database.
+        container.appScope.launch {
+            delay(BACKFILL_DELAY_MS)
+            runCatching { container.contentHashBackfill.run() }
+                .onFailure { Log.w(TAG, "content hash backfill failed", it) }
+        }
     }
 
     /** PLAN §3.4 release trigger: free the native model under real memory pressure, unless it is speaking. */
@@ -25,5 +33,10 @@ class DinleApp : Application() {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL && !speaking) {
             container.appScope.launch { container.engineManager.release() }
         }
+    }
+
+    private companion object {
+        const val TAG = "DinleApp"
+        const val BACKFILL_DELAY_MS = 5_000L
     }
 }

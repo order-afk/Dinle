@@ -4,6 +4,7 @@ import app.dinle.core.model.Book
 import app.dinle.core.model.BookId
 import app.dinle.core.model.BookLanguage
 import app.dinle.data.db.BookDao
+import app.dinle.data.db.BookFileRow
 import app.dinle.data.db.toBook
 import app.dinle.data.db.toEntity
 import app.dinle.data.repository.LibraryBook
@@ -28,6 +29,7 @@ class BookRepository(private val dao: BookDao) {
                     finishedAtEpochMs = row.book.finishedAtEpochMs,
                     addedAtMillis = row.book.addedAtMillis,
                     shelfIds = shelves[book.id].orEmpty(),
+                    epubMissing = row.book.epubMissing,
                 )
             }
         }
@@ -35,21 +37,63 @@ class BookRepository(private val dao: BookDao) {
     suspend fun book(id: BookId): Book? = dao.get(id.value)?.toBook()
 
     /** App-private EPUB copy; every ChapterText is derived from it. */
-    suspend fun filePath(id: BookId): String? = dao.get(id.value)?.book?.filePath
+    /** Null for a pending book too: its filePath is "" and must never be read as a file. */
+    suspend fun filePath(id: BookId): String? = dao.get(id.value)?.book?.filePath?.takeIf { it.isNotEmpty() }
 
     suspend fun exists(id: BookId): Boolean = dao.exists(id.value)
 
     /**
-     * Insert or replace (re-index); the chapter list is replaced atomically. The v1.1 shelf state (status, finished
-     * time) is the user's, so a re-index keeps it; the length is recomputed from the new chapters.
+     * Insert or replace (re-index) a book whose EPUB is at [filePath]; the chapter list is replaced atomically. The
+     * v1.1 shelf state (status, finished time) is the user's, so a re-index keeps it; the length is recomputed from the
+     * new chapters. v1.3: [contentHash] is set by a fresh import; null keeps the stored one (re-index). The file is
+     * there, so the row is never pending afterwards. A pending row is rehydrated with [rehydrate], not this.
      */
-    suspend fun upsert(book: Book, filePath: String, addedAtMillis: Long) {
+    suspend fun upsert(book: Book, filePath: String, addedAtMillis: Long, contentHash: String? = null) {
         val previous = dao.get(book.id.value)?.book
         val entity = book.toEntity(filePath, addedAtMillis).let { fresh ->
-            if (previous == null) fresh else fresh.copy(shelfStatus = previous.shelfStatus, finishedAtEpochMs = previous.finishedAtEpochMs)
+            if (previous == null) {
+                fresh.copy(contentHash = contentHash)
+            } else {
+                fresh.copy(
+                    shelfStatus = previous.shelfStatus,
+                    finishedAtEpochMs = previous.finishedAtEpochMs,
+                    contentHash = contentHash ?: previous.contentHash,
+                )
+            }
         }
         dao.upsertWithChapters(entity, book.chapters.map { it.toEntity(book.id) })
     }
+
+    /**
+     * v1.3 spec §3.3: links a pending book to its EPUB at [filePath]. Only what comes from the file changes ([fresh]'s
+     * chapters, cover, text version and length); the id, title, author, language and shelf state stay the user's.
+     */
+    suspend fun rehydrate(fresh: Book, filePath: String, contentHash: String) {
+        require(filePath.isNotEmpty()) { "rehydrate needs a real file" }
+        dao.rehydrate(
+            id = fresh.id.value,
+            filePath = filePath,
+            coverPath = fresh.coverPath,
+            textVersion = fresh.textVersion,
+            estimatedChars = fresh.totalChars.toLong(),
+            contentHash = contentHash,
+            chapters = fresh.chapters.map { it.toEntity(fresh.id) },
+        )
+    }
+
+    /** v1.3: true for a pending book (restored, EPUB not here yet); null when there is no such book. */
+    suspend fun isEpubMissing(id: BookId): Boolean? = dao.isEpubMissing(id.value)
+
+    /** v1.3: the book whose EPUB has this 64-hex SHA-256, if any. */
+    suspend fun findByContentHash(contentHash: String): BookId? = dao.findByContentHash(contentHash)?.let { BookId(it.id) }
+
+    /** v1.3: the stored 64-hex SHA-256, or null (not hashed yet, or no such book). */
+    suspend fun contentHash(id: BookId): String? = dao.get(id.value)?.book?.contentHash
+
+    /** v1.3: rows ContentHashBackfill still has to hash. */
+    suspend fun booksNeedingHash(): List<BookFileRow> = dao.booksNeedingHash()
+
+    suspend fun setContentHash(id: BookId, contentHash: String) = dao.setContentHash(id.value, contentHash)
 
     suspend fun addedAt(id: BookId): Long? = dao.get(id.value)?.book?.addedAtMillis
 

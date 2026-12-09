@@ -20,10 +20,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -50,6 +56,7 @@ import app.dinle.ui.theme.Literata
 private val ROW_HEIGHT = 176.dp
 private val SLOT_GAP = 4.dp
 private val RULE_HEIGHT = 6.dp
+private const val PENDING_ALPHA = 0.5f
 
 /**
  * Spines mode (v1.1 spec §3.5): books stand on shelves, packed into rows by spine width. Tap opens the reader;
@@ -140,6 +147,7 @@ private fun Spine(item: LibraryItem, onOpen: () -> Unit, onOptions: () -> Unit) 
     val cloth = COVER_CLOTHS[coverClothIndex(book.title, book.author.orEmpty())]
     val description = bookDescription(item)
     val optionsLabel = stringResource(R.string.cd_book_options, book.title)
+    val outline = MaterialTheme.colorScheme.onSurfaceVariant
     // The touch slot is the full row height and at least 48dp wide; the drawn spine sits centred at its foot.
     Box(
         Modifier
@@ -150,7 +158,7 @@ private fun Spine(item: LibraryItem, onOpen: () -> Unit, onOptions: () -> Unit) 
                 customActions = listOf(CustomAccessibilityAction(optionsLabel) { onOptions(); true })
             }
             .combinedClickable(
-                onClickLabel = stringResource(R.string.action_open_book),
+                onClickLabel = stringResource(openLabel(item)),
                 role = Role.Button,
                 onLongClick = onOptions,
                 onLongClickLabel = optionsLabel,
@@ -164,6 +172,9 @@ private fun Spine(item: LibraryItem, onOpen: () -> Unit, onOptions: () -> Unit) 
                 .height(ROW_HEIGHT * spine.heightFactor)
                 // The description above already names the book; the drawn spine is decoration.
                 .clearAndSetSemantics {}
+                // v1.3: a pending book stands faded behind a dashed edge (not colour alone): it is not on this phone.
+                .then(if (item.epubMissing) Modifier.pendingOutline(outline) else Modifier)
+                .alpha(if (item.epubMissing) PENDING_ALPHA else 1f)
                 .clip(CoverShape)
                 .background(cloth)
                 .drawBehind {
@@ -204,4 +215,16 @@ private fun Modifier.sideways(): Modifier = layout { measurable, constraints ->
             y = (placeable.width - placeable.height) / 2,
         ) { rotationZ = -90f }
     }
+}
+
+/** A dashed hairline on a pending spine's edge, drawn outside the fade so it reads at full strength. */
+private fun Modifier.pendingOutline(color: Color): Modifier = drawWithContent {
+    drawContent()
+    val stroke = 1.dp.toPx()
+    val dash = 4.dp.toPx()
+    drawRoundRect(
+        color = color,
+        cornerRadius = CornerRadius(6.dp.toPx()), // CoverShape
+        style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash))),
+    )
 }

@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -19,7 +20,8 @@ import org.junit.runner.RunWith
 /**
  * v1.1 spec §3.3: a database written by v1.0.0 (DB 1, exact SQL from schemas/…/1.json) opens through MIGRATION_1_2
  * (and now MIGRATION_2_3). v1.2 spec §2.1: one written by v1.1 (DB 2) opens through MIGRATION_2_3. Room validates every
- * table on open, so a mismatch fails here; the rows must all survive.
+ * table on open, so a mismatch fails here; the rows must all survive. v1.3 spec §3.1: one written by v1.2 (DB 3) opens
+ * through MIGRATION_3_4 with contentHash NULL and epubMissing 0 on every book.
  */
 @RunWith(AndroidJUnit4::class)
 class MigrationTest {
@@ -36,6 +38,10 @@ class MigrationTest {
     fun tearDown() {
         context.deleteDatabase(name)
     }
+
+    /** Every migration, as AppContainer adds them. */
+    private fun open(): DinleDatabase =
+        Room.databaseBuilder(context, DinleDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
 
     private fun writeVersion1() {
         val db = SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(name), null)
@@ -57,7 +63,7 @@ class MigrationTest {
     @Test
     fun version1OpensThroughMigrationWithEveryRow() = runTest {
         writeVersion1()
-        val room = Room.databaseBuilder(context, DinleDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+        val room = open()
         try {
             val a = room.bookDao().get("aaaaaaaaaaaaaaaa")!!.book
             val b = room.bookDao().get("bbbbbbbbbbbbbbbb")!!.book
@@ -82,7 +88,7 @@ class MigrationTest {
     @Test
     fun deletingABookKeepsItsMinutesAndDropsItsShelfLinks() = runTest {
         writeVersion1()
-        val room = Room.databaseBuilder(context, DinleDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+        val room = open()
         try {
             val shelf = room.shelfDao().insert(ShelfEntity(name = "Klasikler", sortOrder = 0, createdAtEpochMs = 1))
             room.shelfDao().setBookShelves("aaaaaaaaaaaaaaaa", setOf(shelf))
@@ -118,7 +124,7 @@ class MigrationTest {
     @Test
     fun version2OpensThroughMigrationWithEveryRow() = runTest {
         writeVersion2()
-        val room = Room.databaseBuilder(context, DinleDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+        val room = open()
         try {
             assertEquals("READING", room.bookDao().get("aaaaaaaaaaaaaaaa")!!.book.shelfStatus)
             assertEquals(3, room.bookDao().observeAll().first().size)
@@ -135,7 +141,7 @@ class MigrationTest {
     @Test
     fun deletingABookKeepsItsQuotesAndDropsItsOwnRules() = runTest {
         writeVersion2()
-        val room = Room.databaseBuilder(context, DinleDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+        val room = open()
         try {
             room.bookmarkDao().insert(
                 BookmarkEntity(
@@ -164,7 +170,85 @@ class MigrationTest {
         }
     }
 
+    /** DB 2 rows, then v1.2's own migration, a v1.2 quote and two rules: what a signed v1.2.0 leaves behind. */
+    private fun writeVersion3() {
+        writeVersion2()
+        val db = SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE)
+        MIGRATION_2_3_SQL.forEach(db::execSQL)
+        db.execSQL(
+            "INSERT INTO bookmarks (bookId, bookTitleSnapshot, chapterIndex, sentenceIndex, charOffset, chapterTitleSnapshot, " +
+                "sentenceText, kind, note, createdAtEpochMs, updatedAtEpochMs) " +
+                "VALUES ('aaaaaaaaaaaaaaaa', 'Kuyucaklı Yusuf', 1, 0, 10, 'İki', 'Bir cümle.', 'QUOTE', 'not', 9, 9)",
+        )
+        db.execSQL(
+            "INSERT INTO pronunciation_rules (bookId, language, sourceText, replacementText, createdAtEpochMs) " +
+                "VALUES ('aaaaaaaaaaaaaaaa', 'tr', 'Yusuf', 'Yu-suf', 10)",
+        )
+        db.execSQL(
+            "INSERT INTO pronunciation_rules (bookId, language, sourceText, replacementText, createdAtEpochMs) " +
+                "VALUES (NULL, 'tr', 'Dr.', 'Doktor', 11)",
+        )
+        db.execSQL("INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '$V3_IDENTITY')")
+        db.version = 3
+        db.close()
+    }
+
+    @Test
+    fun version3OpensThroughMigrationWithEveryRow() = runTest {
+        writeVersion3()
+        val room = open()
+        try {
+            val rows = room.bookDao().observeAll().first()
+            assertEquals(3, rows.size)
+            rows.forEach { row ->
+                assertNull(row.book.contentHash)
+                assertFalse(row.book.epubMissing)
+            }
+            val a = room.bookDao().get("aaaaaaaaaaaaaaaa")!!
+            assertEquals("READING", a.book.shelfStatus)
+            assertEquals(150L, a.book.estimatedChars)
+            assertEquals("/b/a.epub", a.book.filePath)
+            assertEquals(2, a.chapters.size)
+            assertEquals(2, room.positionDao().observeAll().first().size)
+            assertEquals(1, room.shelfDao().observeMemberships().first().size)
+            assertEquals(listOf(DayTotalRow("2026-12-01", 90)), room.readingSessionDao().observeDailyTotals().first())
+            assertEquals("aaaaaaaaaaaaaaaa", room.bookmarkDao().observeAll().first().single().bookId)
+            assertEquals(2, room.pronunciationRuleDao().all().size)
+            assertEquals(false, room.bookDao().isEpubMissing("aaaaaaaaaaaaaaaa"))
+            // Every pre-v1.3 book with a file still needs its hash.
+            assertEquals(3, room.bookDao().booksNeedingHash().size)
+        } finally {
+            room.close()
+        }
+    }
+
+    /** A v1.0.0 database taken through all three migrations in one open; its rows reach v4 intact. */
+    @Test
+    fun version1ChainsThroughEveryMigration() = runTest {
+        writeVersion1()
+        val room = open()
+        try {
+            val a = room.bookDao().get("aaaaaaaaaaaaaaaa")!!.book
+            assertEquals("READING", a.shelfStatus)
+            assertEquals(150L, a.estimatedChars)
+            assertNull(a.contentHash)
+            assertFalse(a.epubMissing)
+            assertEquals(3, room.bookDao().booksNeedingHash().size)
+            val hash = "aaaaaaaaaaaaaaaa" + "0".repeat(48)
+            room.bookDao().setContentHash("aaaaaaaaaaaaaaaa", hash)
+            assertEquals("aaaaaaaaaaaaaaaa", room.bookDao().findByContentHash(hash)!!.id)
+            assertEquals(2, room.bookDao().booksNeedingHash().size)
+            assertEquals(2, room.positionDao().observeAll().first().size)
+            assertNotNull(room.modelDao().get("m"))
+        } finally {
+            room.close()
+        }
+    }
+
     private companion object {
+        /** schemas/…/3.json identityHash. */
+        const val V3_IDENTITY = "b13c054bca5a0295bc623ffd68bc49f2"
+
         /** schemas/…/2.json identityHash. */
         const val V2_IDENTITY = "68853be3543fdeea27c2703056a79341"
 

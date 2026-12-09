@@ -16,7 +16,8 @@ import app.dinle.core.model.ReadingPosition
 
 // Room mirrors of the locked contracts (PLAN §2.3). They stay in :app; mappers below convert.
 
-@Entity(tableName = "books")
+// v1.3: contentHash is looked up on import (rehydration) and on restore (merge by hash), hence the index.
+@Entity(tableName = "books", indices = [Index("contentHash")])
 data class BookEntity(
     @PrimaryKey val id: String,
     val title: String,
@@ -32,7 +33,15 @@ data class BookEntity(
     val finishedAtEpochMs: Long? = null,
     /** ShelfStatus.name. */
     @ColumnInfo(defaultValue = "UNREAD") val shelfStatus: String = "UNREAD",
+    // v1.3 (DB v4). Defaults match MIGRATION_3_4's ALTER TABLE statements.
+    /** Lowercase 64-hex SHA-256 of the EPUB; null until imported with v1.3 or backfilled (ContentHashBackfill). */
+    @ColumnInfo(defaultValue = "NULL") val contentHash: String? = null,
+    /** True for a book restored from a backup whose EPUB is not on this device yet (filePath is then ""). */
+    @ColumnInfo(defaultValue = "0") val epubMissing: Boolean = false,
 )
+
+/** A book whose EPUB still has to be hashed (ContentHashBackfill). */
+data class BookFileRow(val id: String, val filePath: String)
 
 @Entity(
     tableName = "chapters",

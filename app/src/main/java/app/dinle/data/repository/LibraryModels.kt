@@ -14,6 +14,8 @@ data class LibraryBook(
     val addedAtMillis: Long,
     /** Custom shelves this book is on. */
     val shelfIds: Set<Long>,
+    /** v1.3: restored from a backup, EPUB not on this device yet ("EPUB pending"); never opened or played. */
+    val epubMissing: Boolean = false,
 )
 
 /** A user's custom shelf. */

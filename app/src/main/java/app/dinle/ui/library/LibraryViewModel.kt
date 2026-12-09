@@ -43,6 +43,8 @@ data class LibraryItem(
     val status: ShelfStatus,
     val shelfIds: Set<Long>,
     val estimatedChars: Long,
+    /** v1.3: restored from a backup, its EPUB not on this phone yet. Never opened in the reader; tapping links it. */
+    val epubMissing: Boolean = false,
 )
 
 /** A snackbar to show, resolved to text by the screen. */
@@ -50,6 +52,9 @@ sealed interface LibraryMessage {
     data object Duplicate : LibraryMessage
     /** [detail] is the EPUB parser's own (English) reason, wrapped in `library_import_failed`. */
     data class ImportFailed(val detail: String) : LibraryMessage
+
+    /** v1.3: a pending book's EPUB was linked from its sheet. */
+    data object Linked : LibraryMessage
 }
 
 enum class ShelfNameError { BLANK, DUPLICATE }
@@ -203,7 +208,7 @@ class LibraryViewModel(
         viewModelScope.launch {
             importing.value = true
             message.value = when (val result = importer.import(uri)) {
-                is ImportResult.Imported -> null
+                is ImportResult.Imported, is ImportResult.Rehydrated -> null
                 is ImportResult.Duplicate -> LibraryMessage.Duplicate
                 is ImportResult.Failed -> LibraryMessage.ImportFailed(result.reason)
             }
@@ -222,6 +227,11 @@ class LibraryViewModel(
         }
     }
 
+    /** The pending sheet linked its book and closed; the snackbar says so. */
+    fun linked() {
+        message.value = LibraryMessage.Linked
+    }
+
     fun messageShown() {
         message.value = null
     }
@@ -237,18 +247,12 @@ class LibraryViewModel(
 
     private fun LibraryBook.toItem(position: ReadingPosition?): LibraryItem = LibraryItem(
         book = book,
-        progressPercent = BookProgress.displayPercent(progress(book, position), status),
+        progressPercent = BookProgress.displayPercent(bookPercent(book, position), status),
         // A book marked finished before it was opened has no position but still reads 100%, not "New".
         started = position != null || status == ShelfStatus.FINISHED,
         status = status,
         shelfIds = shelfIds,
         estimatedChars = estimatedChars,
+        epubMissing = epubMissing,
     )
-
-    private fun progress(book: Book, position: ReadingPosition?): Int {
-        val total = book.totalChars
-        val chapter = position?.let { book.chapters.getOrNull(it.chapterIndex) }
-        if (total == 0 || chapter == null) return 0
-        return ((chapter.startCharInBook + position.charOffset).toLong() * 100 / total).toInt().coerceIn(0, 100)
-    }
 }

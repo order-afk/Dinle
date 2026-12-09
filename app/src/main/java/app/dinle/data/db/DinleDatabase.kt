@@ -9,8 +9,9 @@ import androidx.room.RoomDatabase
         ReadingSessionEntity::class, ShelfEntity::class, BookShelfCrossRef::class,
         BookmarkEntity::class, PronunciationRuleEntity::class,
     ],
-    // v1.1: 1 → 2 by MIGRATION_1_2; v1.2: 2 → 3 by MIGRATION_2_3. Never destructive. Schemas go to app/schemas/.
-    version = 3,
+    // v1.1: 1 → 2 by MIGRATION_1_2; v1.2: 2 → 3 by MIGRATION_2_3; v1.3: 3 → 4 by MIGRATION_3_4. Never destructive.
+    // Schemas go to app/schemas/.
+    version = 4,
     exportSchema = true,
 )
 abstract class DinleDatabase : RoomDatabase() {
@@ -21,6 +22,9 @@ abstract class DinleDatabase : RoomDatabase() {
     abstract fun readingSessionDao(): ReadingSessionDao
     abstract fun bookmarkDao(): BookmarkDao
     abstract fun pronunciationRuleDao(): PronunciationRuleDao
+
+    /** v1.3: backup snapshot reads and restore writes. */
+    abstract fun backupDao(): BackupDao
 
     companion object {
         const val NAME: String = "dinle.db"

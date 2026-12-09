@@ -37,7 +37,10 @@ private val STATUS_OPTIONS = listOf(
     ShelfStatus.FINISHED to R.string.status_finished,
 )
 
-/** Everything a long press on a book offers: open, status, shelves, language and remove. Stays open after a choice. */
+/**
+ * Everything a long press on a book offers: open (or, for a pending book, link its EPUB), status, shelves, language and
+ * remove. Stays open after a choice.
+ */
 @Composable
 fun BookOptionsSheet(
     item: LibraryItem,
@@ -52,7 +55,8 @@ fun BookOptionsSheet(
 ) {
     DinleSheet(title = item.book.title, onDismiss = onDismiss) {
         ActionRow(
-            label = stringResource(R.string.action_open),
+            // v1.3: a pending book has nothing to open; this row offers to link its EPUB instead.
+            label = stringResource(if (item.epubMissing) R.string.pending_sheet_link else R.string.action_open),
             color = MaterialTheme.colorScheme.onSurface,
             trailingIcon = R.drawable.ic_chevron_right,
             onClick = onOpen,
