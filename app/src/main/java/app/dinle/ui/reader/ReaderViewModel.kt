@@ -228,7 +228,9 @@ class ReaderViewModel(
             } else {
                 val position = saved?.takeIf { it.chapterIndex in book.chapters.indices }
                 if (position != null) {
-                    load(book, position.chapterIndex, position.charOffset)
+                    // A position on a textless spine item (an older version opened the blank cover) lands on text.
+                    val (chapterIndex, charOffset) = ReadableChapters.landing(book.chapters, position.chapterIndex, position.charOffset)
+                    load(book, chapterIndex, charOffset)
                 } else {
                     // §14.1 first open: skip a textless cover to the first real text. Nothing is written, and a saved
                     // position (above) always wins. The tree gets 500 ms; after that the flat rule decides.
@@ -253,10 +255,11 @@ class ReaderViewModel(
             viewModelScope.launch { load(book, index, failedOffset) }
             return
         }
-        if (index == st.chapterIndex) return
+        val target = ReadableChapters.landing(book.chapters, index)
+        if (target == st.chapterIndex) return
         // Browsing to another chapter while listening is a manual departure: stop following.
-        if (listen.value.active) _state.update { it.copy(follow = false) } else write(index, 0, PositionSource.JUMP)
-        viewModelScope.launch { load(book, index, 0) }
+        if (listen.value.active) _state.update { it.copy(follow = false) } else write(target, 0, PositionSource.JUMP)
+        viewModelScope.launch { load(book, target, 0) }
     }
 
     /** Tap → segment; tapping the selected segment again clears the selection. */
@@ -360,8 +363,10 @@ class ReaderViewModel(
     fun openContentsEntry(chapterIndex: Int, charOffset: Int) {
         val book = _state.value.book ?: return
         if (chapterIndex !in book.chapters.indices) return
-        if (listen.value.active) _state.update { it.copy(follow = false) } else write(chapterIndex, charOffset, PositionSource.JUMP)
-        viewModelScope.launch { load(book, chapterIndex, charOffset) }
+        // A book's own TOC may list its blank cover; that entry opens the first text after it.
+        val (index, offset) = ReadableChapters.landing(book.chapters, chapterIndex, charOffset)
+        if (listen.value.active) _state.update { it.copy(follow = false) } else write(index, offset, PositionSource.JUMP)
+        viewModelScope.launch { load(book, index, offset) }
     }
 
     /** Called 800 ms after a user scroll settles, and on Activity stop if a scroll is still unsaved (§3.1). */
@@ -382,12 +387,15 @@ class ReaderViewModel(
     fun openChapterAtEnd(index: Int) {
         val st = _state.value
         val book = st.book ?: return
-        if (index !in book.chapters.indices || index == st.chapterIndex || st.error != null) return
+        if (index !in book.chapters.indices || st.error != null) return
+        // Going backwards, a textless spine item gives way to the readable chapter before it.
+        val target = if (ReadableChapters.hasText(book.chapters[index])) index else ReadableChapters.previous(book.chapters, index) ?: return
+        if (target == st.chapterIndex) return
         val listening = listen.value.active
         if (listening) _state.update { it.copy(follow = false) }
         viewModelScope.launch {
-            val chapter = load(book, index, Int.MAX_VALUE) ?: return@launch
-            if (!listening) write(index, chapter.segments.lastOrNull()?.start ?: 0, PositionSource.JUMP)
+            val chapter = load(book, target, Int.MAX_VALUE) ?: return@launch
+            if (!listening) write(target, chapter.segments.lastOrNull()?.start ?: 0, PositionSource.JUMP)
         }
     }
 
@@ -592,8 +600,13 @@ class ReaderViewModel(
         load(book, ref.chapterIndex, offset ?: 0)
     }
 
-    /** Loads chapter [index] with [charOffset] as its restore target and anchor; null when it cannot be read. */
-    private suspend fun load(book: Book, index: Int, charOffset: Int): ChapterText? {
+    /**
+     * Loads chapter [requestedIndex] with [requestedOffset] as its restore target and anchor, or, for a textless spine
+     * item, the readable chapter [ReadableChapters.landing] picks, from its top; null when it cannot be read.
+     */
+    private suspend fun load(book: Book, requestedIndex: Int, requestedOffset: Int): ChapterText? {
+        // The last line of defence: whatever asked, a textless spine item is never shown while the book has text.
+        val (index, charOffset) = ReadableChapters.landing(book.chapters, requestedIndex, requestedOffset)
         val chapter = try {
             cache.get(book, index)
         } catch (e: Exception) {

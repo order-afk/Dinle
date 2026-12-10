@@ -656,7 +656,7 @@ private fun ChapterList(
             )
         }
         item(key = "next") {
-            val next = book.chapters.getOrNull(state.chapterIndex + 1)
+            val next = ReadableChapters.next(book.chapters, state.chapterIndex)?.let { book.chapters[it] }
             if (next != null) NextChapterCard(next.title, next.index, shaping, onOpen = { vm.openChapter(next.index) }) else TheEnd(onBack)
         }
     }
@@ -706,7 +706,8 @@ private fun gapAnchor(listState: LazyListState, chapter: ChapterText, layouts: M
 private fun ChapterHeader(book: Book, chapter: ChapterText, index: Int, shaping: ReaderTextShaping, onPrevious: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp)) {
-        val prev = book.chapters.getOrNull(index - 1)
+        // Textless spine items (a blank cover) are stepped over; none before means this is where the book starts.
+        val prev = ReadableChapters.previous(book.chapters, index)?.let { book.chapters[it] }
         if (prev != null) {
             TextButton(onClick = { onPrevious(prev.index) }) {
                 Text(stringResource(R.string.reader_previous_chapter), style = MaterialTheme.typography.labelLarge, color = colors.primary)

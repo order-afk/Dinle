@@ -243,8 +243,10 @@ private fun ChapterPages(
     goToOpen: MutableState<Boolean>,
 ) {
     val chapterIndex = state.chapterIndex
-    val pages = PagerPages(hasPrevious = chapterIndex > 0, sliceCount = slices.size)
-    val next = book.chapters.getOrNull(chapterIndex + 1)
+    // Textless spine items (a blank cover) are stepped over: past the first real chapter there is no previous page.
+    val previous = ReadableChapters.previous(book.chapters, chapterIndex)
+    val pages = PagerPages(hasPrevious = previous != null, sliceCount = slices.size)
+    val next = ReadableChapters.next(book.chapters, chapterIndex)?.let { book.chapters[it] }
     // A fresh pager per pagination, created on the anchor's page: landing needs no scroll and no saved page index
     // from an older pagination can win over the anchor (the ViewModel keeps it across rotation).
     val pagerState = remember(slices) {
@@ -327,7 +329,7 @@ private fun ChapterPages(
             when {
                 pages.isPreviousSentinel(page) -> {
                     flags.unsaved = false
-                    vm.openChapterAtEnd(chapterIndex - 1)
+                    if (previous != null) vm.openChapterAtEnd(previous)
                 }
                 pages.isNextSentinel(page) -> {
                     flags.unsaved = false
@@ -400,7 +402,7 @@ private fun ChapterPages(
                         vm = vm,
                         hitTester = hitTester,
                     )
-                    pages.isPreviousSentinel(page) -> PreviousChapterSentinel(book, chapterIndex - 1)
+                    pages.isPreviousSentinel(page) && previous != null -> PreviousChapterSentinel(book, previous)
                     else -> NextChapterSentinel(book, next?.index, onBack, onOpen = { next?.let { vm.openChapter(it.index) } })
                 }
             }
