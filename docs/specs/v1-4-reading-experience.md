@@ -402,3 +402,193 @@ per page (a press is a tap or a long-press, never both).
    name."
 9. **TalkBack + Turkish UI**: page actions (Previous page / Next page / Show or hide reader controls), the (A) toggle,
    slider read as "%37", font rows and "… fontunu kaldır"; no all-caps text.
+
+## 13. v1.4.0-rc2: device-test fixes and reader navigation
+
+Same branch, same release: `versionCode = 5`, `versionName = "1.4.0"`. Every §1 invariant still holds: frozen playback
+core, no manifest/dependency/`libs.versions.toml` change, Room v4 with no migration (only existing queries may be
+widened), EN + TR for every string, Paper/Ink/Ember, WCAG AA, no all-caps. The 40 fonts, the brightness strip and the
+`.dinle.zip` font backup keep working unchanged.
+
+### 13.1 [D1] A sentence split across pages turns the page proportionally
+
+Problem: in HORIZONTAL, a sentence starting on page N and ending on N+1 turns the page only when the next sentence
+starts, so the voice reads N+1's text while N is shown.
+
+The playback contract exposes only the audible sentence (`PlaybackState.current`), not its duration or progress, and
+it stays frozen. The reader therefore estimates, entirely in the UI layer:
+
+- `ui/reader/paging/SplitSentenceTurnScheduler.kt` (pure, JVM-tested) holds two parts.
+  - `SentenceClock`: audible milliseconds spent in the current sentence. It accrues only while the status is
+    `PLAYING`. It resets on a new sentence, on a speed change, and on `PAUSED → BUFFERING/PREPARING` (the engine
+    restarted the sentence). `PAUSED → PLAYING` continues where it was (the sink resumed mid-sentence).
+  - The scheduler: a characters-per-second rate at 1× (start `15f`, clamped to `6f..40f`), calibrated from completed
+    sentences. A sentence counts only when it ran uninterrupted (no pause, restart or speed change) and the next one
+    is index + 1 in the same chapter. The rate is a moving average that ignores sentences shorter than 20 characters
+    or 400 ms.
+  - For the audible sentence `[segStart, segEnd)` and the current slices, each page boundary `b` with
+    `segStart < b < segEnd` gives a turn to the page starting at `b`. The turn fires at
+    `ratio × estimatedDuration`, where `ratio = (b − segStart) / (segEnd − segStart)` and
+    `estimatedDuration = (segEnd − segStart) / (cps1x × speed)`. A sentence over three pages yields two turns.
+  - `nextTurn(...)` returns the first turn to a page after the shown one. A turn whose time has already passed fires
+    at once.
+- `ReaderPager` runs it only while `listen.active && state.follow && restore == null` and the audible sentence is in
+  the displayed chapter. It waits `atMs − elapsed`, then calls `animateScrollToPage` under `flags.programmatic`, so
+  follow stays on.
+- Pause, a speed change, a new sentence, re-pagination, a user swipe or tap turn, a scrubber or dialog jump: each
+  re-keys or cancels the wait. A user turn also breaks follow and shows "Return to audio", as before.
+
+### 13.2 [D2] "Listen from here" in the sentence sheet
+
+- `SentenceActionSheet` gains a first, primary row: **Listen from here / Buradan dinle** (`ic_play`, primary tint).
+  It works in both modes.
+- Tapping it closes the sheet and calls `ReaderViewModel.listenFrom(segmentIndex)`. That function plays from
+  `SegmentRef(chapterIndex, segmentIndex)`: the long-pressed sentence, whose index is already the chapter's, so a
+  paragraph continued from the previous page maps right (edge case 6). It is §3.1 rule 1, the anchor wins. It clears
+  the selection and sets `follow = true`.
+- Pause first if needed? No: `controller.play` restarts at the segment in any state.
+- The 25 / 50 / 25 tap zones and their timing stay as they are: still one `detectTapGestures` per page, with no
+  double-tap handler.
+
+### 13.3 [A] Page scrubber, "Go to page", "Back to page X"
+
+- **Scrubber** (`ui/reader/PageScrubber.kt`), HORIZONTAL only, composed only while the chrome is visible. Hidden
+  means not composed: it takes no touches and has no semantics.
+  - It is an overlay at the bottom of the page area, directly above the `Page X of Y` band. Like the brightness
+    strip, it never resizes the page area, so it never re-paginates.
+  - Look: 48 dp touch height, a 3 dp rail in `outlineVariant`, an ember `primary` active part, a 12 dp round thumb,
+    and a `surface` backing at the strip's opacity so text under it stays out of the way.
+  - Built on Material3 `Slider` with custom `track`/`thumb` slots, so TalkBack gets a slider. Its state description
+    is `reader_page_of`.
+  - While dragging, a small label above the thumb shows `Page 84 of 158`. The pager does not move until release.
+    Release jumps with `scrollToPage`, no animation.
+- **Go to page** (`ui/reader/GoToPageDialog.kt`): tapping the `Page X of Y` text (min 48 dp target) opens an
+  `AlertDialog`.
+  - It has a numeric field, prefilled with the current page and selected. "Go" is disabled, with the supporting
+    error `reader_go_to_page_range`, unless the value is `1..totalPages`.
+  - Cancel / Go.
+- **Back to page X** (`ui/reader/BackToPageChip.kt`): after a scrubber or dialog jump of ≥ 2 pages, a small chip
+  shows for 5 s; one tap returns to the page jumped from.
+  - It shares one bottom-centred row with "Return to audio", 8 dp apart, so the two never overlap.
+  - The row sits above the scrubber while the chrome shows, and above the indicator otherwise.
+  - A new jump replaces the chip. A chapter change drops it.
+- Pure state in `ui/reader/paging/PageJump.kt`:
+  - `PageJumpHistory`: jump from → to at time t; visible when |to − from| ≥ 2 and less than 5 000 ms old; `back()`.
+  - `scrubberPage(fraction, count)` and `scrubberFraction(page, count)`.
+  - `parseGoToPage(text, count): Int?`, which takes digits only and returns null when empty or out of range.
+- A scrubber or dialog jump is the user's: `flags.unsaved = true`, `vm.onUserDrag()` (follow off and the chip while
+  listening), then the 800 ms MANUAL save, as for a swipe.
+
+### 13.4 [B] Offline search in the book
+
+- **Engine** (`:core`, `core/src/main/kotlin/app/dinle/core/search/BookTextSearcher.kt`, pure Kotlin):
+  - `TurkishFold.fold(c: Char): Char` is a one-to-one fold, so offsets never shift:
+    - `İ I ı i` → `i`; `Ş ş` → `s`; `Ğ ğ` → `g`; `Ü ü` → `u`; `Ö ö` → `o`; `Ç ç` → `c`; `Â â` → `a`; `Î î` → `i`;
+      `Û û` → `u`.
+    - Every whitespace character → `' '`.
+    - Everything else → `Char.lowercaseChar()`.
+    - So `istanbul` matches `İstanbul`, and both `isik` and `ışık` match `IŞIK`.
+  - The query is trimmed, its whitespace runs collapse to one space, and it is folded. Fewer than
+    `MIN_QUERY_CHARS = 2` characters means no search.
+  - `suspend fun search(query, chapterCount, load: suspend (Int) -> SearchChapter?): SearchResult` scans chapters
+    in order, calls `ensureActive()` between chapters (it is cancellable), and stops at `MAX_HITS = 200`
+    (`capped = true`).
+  - Each `SearchHit` holds `chapterIndex`, `chapterTitle`, `charOffset`, `matchLength` and `snippet`. The snippet is
+    about 40 characters each side, cut at word boundaries, with newlines turned to spaces and `…` at a cut. It also
+    carries `snippetMatchStart` and `snippetMatchLength` for the highlight.
+  - Matches do not overlap: after a hit, the scan continues at its end.
+- **Loading**: `ChapterTextCache.read(book, index)` returns a cached chapter or loads one without putting it into the
+  3-entry LRU, so a search does not evict the chapters being read.
+  - `ui/reader/BookSearch.kt` (owned by `ReaderViewModel` as `vm.search`) keeps the loaded chapter texts for the
+    reader's lifetime, so a second query reloads nothing.
+  - It debounces 200 ms and searches on `Dispatchers.Default` with `collectLatest`, so a new query cancels the
+    previous one.
+  - It exposes `StateFlow<BookSearchState>`: query, `searching`, `hits`, `capped`, `tooShort`.
+- **UI** (`ui/reader/SearchSheet.kt`):
+  - Entry point: a `Search` icon (`ic_search`) in the top bar, directly left of Contents.
+  - The sheet is a full-height `DinleSheet` with an auto-focused field, a clear button and a result counter
+    (`%d results`, or `200+ results` when capped).
+  - Each result row shows the chapter title and the snippet with the match in the primary colour and medium weight.
+  - States: searching, a hint for fewer than 2 characters, and no results. All are localized and plain.
+- **Jump**: tapping a result closes the sheet and calls `vm.jumpTo(ReaderJump(chapterIndex, charOffset))`, the same
+  path as a quote opened from the Journal.
+  - Both modes load that chapter. HORIZONTAL lands on the page containing `charOffset` (`anchorOffset` →
+    `pageIndexFor`); VERTICAL restores that line.
+  - While listening, follow turns off and "Return to audio" shows.
+  - The matched sentence becomes the selection (its highlight).
+
+### 13.5 [C] Contents in three tabs: Chapters · Bookmarks · Quotes
+
+- `ContentsSheet` keeps its signature and splits the book's `bookmarks` by kind. The split lives in
+  `ui/reader/ContentsEntries.kt`, which is pure and tested.
+  - The Bookmarks tab shows `kind == BOOKMARK`, in reading order (the existing `observeForBook` order).
+  - The Quotes tab shows `kind == QUOTE`: the sentence, the user's note if any, and the chapter title.
+  - This matches v1.2's kind rule, the same one the Journal uses. There is no query change and no migration.
+- Each tab has its own empty text. Tapping a row closes the sheet and calls `vm.jumpTo(...)` (both modes). Delete
+  stays per row.
+- At 360 dp with font scale 1.3, the three labels must fit without clipping. Each label is one line with no
+  selected-check icon (`icon = {}`); if a label still does not fit, it auto-shrinks (`TextAutoSize`), never
+  ellipsizes.
+
+### 13.6 Strings (EN / TR, added in Wave 1B)
+
+| Key | EN | TR |
+|---|---|---|
+| `sentence_listen_from_here` | Listen from here | Buradan dinle |
+| `reader_go_to_page` | Go to page | Sayfaya git |
+| `reader_go_to_page_field` | Page number | Sayfa numarası |
+| `reader_go_to_page_range` | Enter a page from 1 to %1$d | 1 ile %1$d arasında bir sayfa girin |
+| `action_go` | Go | Git |
+| `reader_back_to_page` | Back to page %1$d | %1$d. sayfaya dön |
+| `cd_page_scrubber` | Page slider | Sayfa kaydırıcısı |
+| `reader_search` | Search in book | Kitapta ara |
+| `search_field_hint` | Search this book | Bu kitapta ara |
+| `search_clear` | Clear search | Aramayı temizle |
+| `search_results` (plurals) | %1$d result / %1$d results | %1$d sonuç |
+| `search_results_capped` | %1$d+ results | %1$d+ sonuç |
+| `search_searching` | Searching… | Aranıyor… |
+| `search_too_short` | Type at least 2 characters | En az 2 karakter yazın |
+| `search_empty` | No matches in this book | Bu kitapta eşleşme yok |
+| `contents_tab_quotes` | Quotes | Alıntılar |
+| `contents_quotes_empty` | Long-press a sentence and choose Save as quote. | Bir cümleye uzun basıp Alıntı olarak kaydet'i seçin. |
+| `contents_bookmarks_empty` (reworded) | Long-press any sentence to bookmark it. | Yer imi eklemek için bir cümleye uzun basın. |
+
+### 13.7 Ownership and waves
+
+**Orchestrator, first** (commit `v1.4 rc2: spec §13`): this section.
+
+**Wave 1 (parallel)**
+
+| Agent | Owns |
+|---|---|
+| 1A pure engines | new `ui/reader/paging/SplitSentenceTurnScheduler.kt` (+ test), new `core/.../search/BookTextSearcher.kt` (+ `core/src/test/.../search/BookTextSearcherTest.kt`) |
+| 1B data and state | new `ui/reader/paging/PageJump.kt`, new `ui/reader/ContentsEntries.kt`, `data/ChapterTextCache.kt` (`read` only), `res/values*/strings.xml` (§13.6 only); tests for each |
+
+**Orchestrator, between waves** (commit `v1.4 rc2: wave 1 merge and wave 2 contracts`):
+
+- Merge Wave 1.
+- Add `ReaderViewModel.listenFrom(segmentIndex)` and `vm.search: BookSearch`, with a stub `BookSearch` holding the
+  final API.
+- Add `ReaderSheet.Search` and the top-bar search icon, and call a stub `SearchSheet(search, book, onOpen, onDismiss)`.
+- Give `SentenceActionSheet` its `onListenFromHere` parameter, wired to `vm.listenFrom` and closing the sheet.
+
+**Wave 2 (parallel)**
+
+| Agent | Owns |
+|---|---|
+| 2A reader interactions | `ReaderPager.kt`, new `PageScrubber.kt`, `GoToPageDialog.kt`, `BackToPageChip.kt`, `SentenceActionSheet.kt`, `ReaderScreen.kt` (the `ReturnPill` row only, above `RestoreEffect`), `ReaderViewModel.kt` (not the `search` property); new tests |
+| 2B search and contents | `BookSearch.kt`, `SearchSheet.kt`, `ContentsSheet.kt`; new tests |
+
+**Wave 3, orchestrator**: merge, the §13.8 checks, the §10.3 gate, and the §12 device list.
+
+### 13.8 Edge cases the orchestrator verifies
+
+1. A long sentence split over 2 (and 3) pages: the turns fire at the proportional times, and follow stays on.
+   Pause, speed change and a user turn cancel the wait (scheduler and clock tests; `ReaderPager` wiring review).
+2. A long-press on a paragraph continued from the previous page, then "Listen from here", starts at that sentence
+   (`segmentAtBlockOffset` + `blockLocalOffset` tests, `listenFrom` review).
+3. With the chrome hidden, the scrubber is not composed: no touches, no TalkBack focus (code review).
+4. A search result in another chapter, in HORIZONTAL, loads that chapter and lands on the page containing the offset
+   (`jumpTo` → `anchorOffset` → `pageIndexFor`, tests and review).
+5. The three Contents tabs fit at 360 dp with font scale 1.3 in Turkish (label-width estimate in a test, plus
+   NEEDS-DEVICE).
