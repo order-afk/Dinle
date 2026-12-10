@@ -315,7 +315,7 @@
     <string name="bookmark_note">Not</string>
     <string name="contents_tab_chapters">Bölümler</string>
     <string name="contents_tab_bookmarks">Yer İmleri</string>
-    <string name="contents_bookmarks_empty">Yer imi eklemek ya da alıntı olarak kaydetmek için bir cümleye uzun basın.</string>
+    <string name="contents_bookmarks_empty">Yer imi eklemek için bir cümleye uzun basın.</string>
     <string name="listening_pronunciation">Telaffuz</string>
     <string name="listening_pronunciation_none">Henüz kural yok. Dinle\'ye bir adın nasıl okunacağını öğretin.</string>
     <string name="journal_quotes_title">Yer İmleri ve Alıntılar</string>
@@ -457,6 +457,27 @@
     <string name="pending_delete_title">Bu kitap silinsin mi?</string>
     <string name="pending_delete_body">Alıntıları Yer İmleri ve Alıntılar bölümünde kalır. Telaffuz kuralları kaldırılır.</string>
     <string name="pending_delete_confirm">Sil</string>
+    <!-- v1.4 rc2: okuyucuda gezinme, arama, buradan dinle (docs/specs/v1-4-reading-experience.md §13.6) -->
+    <string name="sentence_listen_from_here">Buradan dinle</string>
+    <string name="reader_go_to_page">Sayfaya git</string>
+    <string name="reader_go_to_page_field">Sayfa numarası</string>
+    <string name="reader_go_to_page_range">1 ile %1$d arasında bir sayfa girin</string>
+    <string name="action_go">Git</string>
+    <string name="reader_back_to_page">%1$d. sayfaya dön</string>
+    <string name="cd_page_scrubber">Sayfa kaydırıcısı</string>
+    <string name="reader_search">Kitapta ara</string>
+    <string name="search_field_hint">Bu kitapta ara</string>
+    <string name="search_clear">Aramayı temizle</string>
+    <plurals name="search_results">
+        <item quantity="one">%1$d sonuç</item>
+        <item quantity="other">%1$d sonuç</item>
+    </plurals>
+    <string name="search_results_capped">%1$d+ sonuç</string>
+    <string name="search_searching">Aranıyor…</string>
+    <string name="search_too_short">En az 2 karakter yazın</string>
+    <string name="search_empty">Bu kitapta eşleşme yok</string>
+    <string name="contents_tab_quotes">Alıntılar</string>
+    <string name="contents_quotes_empty">Bir cümleye uzun basıp Alıntı olarak kaydet\'i seçin.</string>
     <!-- v1.4: sayfa çevirme, fontlar, parlaklık -->
     <string name="reader_page_of">Sayfa %1$d / %2$d</string>
     <string name="reader_page_flip">Sayfa çevirme</string>

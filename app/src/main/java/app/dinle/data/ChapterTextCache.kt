@@ -22,12 +22,27 @@ class ChapterTextCache(private val bookRepository: BookRepository, private val c
     suspend fun get(book: Book, chapterIndex: Int): ChapterText {
         val key = Key(book.id, chapterIndex)
         synchronized(lru) { lru[key] }?.let { return it }
-        val text = withContext(Dispatchers.IO) {
-            val path = bookRepository.filePath(book.id) ?: error("no file for book ${book.id.value}")
-            BookIndexer.chapterText(File(path), book.chapters[chapterIndex], book.language)
-        }
+        val text = load(book, chapterIndex)
         synchronized(lru) { lru[key] = text }
         return text
+    }
+
+    /**
+     * v1.4 rc2 §13.4: the chapter, from the cache if it is there, else loaded like [get] but not cached. A whole-book
+     * search reads every chapter once; going through [get] would push the chapters being read and listened to out of
+     * this 3-entry LRU and make the reader and the playback prefetch parse them again. A hit does not count as a use
+     * either: `lru[key]` would move the entry to the most-recent end (access order), so the lookup iterates instead,
+     * which leaves the order alone.
+     */
+    suspend fun read(book: Book, chapterIndex: Int): ChapterText {
+        val key = Key(book.id, chapterIndex)
+        synchronized(lru) { lru.entries.firstOrNull { it.key == key }?.value }?.let { return it }
+        return load(book, chapterIndex)
+    }
+
+    private suspend fun load(book: Book, chapterIndex: Int): ChapterText = withContext(Dispatchers.IO) {
+        val path = bookRepository.filePath(book.id) ?: error("no file for book ${book.id.value}")
+        BookIndexer.chapterText(File(path), book.chapters[chapterIndex], book.language)
     }
 
     /** Segments depend on the language, so an override (or delete) drops the book's entries. */
