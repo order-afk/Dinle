@@ -2,11 +2,13 @@ package app.dinle.ui.reader
 
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -62,11 +64,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
@@ -91,12 +96,15 @@ import app.dinle.core.model.BookId
 import app.dinle.core.model.ChapterText
 import app.dinle.core.model.TextSegment
 import app.dinle.core.tts.EngineKind
+import app.dinle.data.PageFlipMode
 import app.dinle.data.db.BookmarkKind
 import app.dinle.fonts.resolveReaderFont
 import app.dinle.playback.PlaybackEvent
 import app.dinle.playback.ResourceGovernor
 import app.dinle.ui.nav.ReaderJump
 import app.dinle.ui.pronunciation.BookPronunciationSheet
+import app.dinle.ui.reader.paging.PageSlice
+import app.dinle.ui.reader.paging.lineAnchorOffset
 import app.dinle.ui.theme.CardShape
 import app.dinle.ui.theme.DinleTheme
 import app.dinle.ui.theme.DurationMedium
@@ -222,12 +230,22 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
     val readerFont = remember(settings.fontId, customFonts) {
         resolveReaderFont(settings.fontId, customFonts, fontRepository::loadFamily)
     }
+    // v1.4 §3.1: VERTICAL is the v1.3 list; HORIZONTAL pages. The mode is a UI preference: playback keeps running.
+    val horizontal = settings.pageFlipMode == PageFlipMode.HORIZONTAL
+    PageFlipModeSwitchEffect(settings.pageFlipMode, vm)
+    // HORIZONTAL's middle-tap toggle; VERTICAL always shows its chrome.
+    var chromeHidden by rememberSaveable { mutableStateOf(false) }
+    val chromeVisible = !horizontal || !chromeHidden
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
-        topBar = { ReaderTopBar(book, state.chapterIndex, onBack, onContents = { sheet = ReaderSheet.Contents }, onText = { sheet = ReaderSheet.Text }) },
+        topBar = {
+            ChromeSlot(chromeVisible, onReveal = { chromeHidden = false }) {
+                ReaderTopBar(book, state.chapterIndex, onBack, onContents = { sheet = ReaderSheet.Contents }, onText = { sheet = ReaderSheet.Text })
+            }
+        },
         bottomBar = {
-            if (book != null) {
+            if (book != null) ChromeSlot(chromeVisible, onReveal = { chromeHidden = false }) {
                 // The audible (or last spoken) sentence's place in the displayed chapter.
                 val progressRef = chapter?.let { if (listen.active) listen.current else vm.lastSpoken(it) }
                 val chapterProgress = if (chapter != null && progressRef?.chapterIndex == chapter.chapterIndex && chapter.segments.isNotEmpty()) {
@@ -240,7 +258,7 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
                     engine = engine,
                     speed = settings.speed,
                     chapterProgress = chapterProgress,
-                    onPlayPause = { vm.onPlayPause(probe.read()) },
+                    onPlayPause = { if (horizontal) vm.onPlayPausePage(probe.readPage()) else vm.onPlayPause(probe.read()) },
                     onSkip = vm::skip,
                     onOpenListening = { sheet = ReaderSheet.Listening },
                     onOpenModels = onOpenModels,
@@ -263,19 +281,28 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
                         settings.fontScale, settings.lineHeight, rememberReaderTextShaping(book.language),
                         MaterialTheme.colorScheme.onSurface, readerFont.family,
                     )
-                    // key: a new chapter gets a fresh list state and layout cache.
+                    // key: a new chapter gets a fresh list (or pager) state and layout cache.
                     key(state.chapterIndex) {
-                        ChapterList(book, state, chapter, listen, bookStyle, vm, probe, onBack, savedOffsets(bookmarks, state.chapterIndex))
+                        val saved = savedOffsets(bookmarks, state.chapterIndex)
+                        if (horizontal) {
+                            ReaderPager(
+                                book, state, chapter, listen, bookStyle, vm, probe, onBack, saved,
+                                onToggleChrome = { chromeHidden = !chromeHidden },
+                            )
+                        } else {
+                            ChapterList(book, state, chapter, listen, bookStyle, vm, probe, onBack, saved)
+                        }
                     }
                     ReturnPill(
                         visible = listen.active && !state.follow,
                         onClick = vm::returnToAudio,
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+                        // HORIZONTAL: above the page indicator, which stays readable under the chip.
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (horizontal) 40.dp else 16.dp),
                     )
                 }
             }
-            // v1.4 §5: an overlay below the pinned top bar; it never moves the text (D14).
-            BrightnessStrip(settings, vm::updateSettings, Modifier.align(Alignment.TopCenter))
+            // v1.4 §5: an overlay below the pinned top bar; it never moves the text (D14). Part of the chrome.
+            if (chromeVisible) BrightnessStrip(settings, vm::updateSettings, Modifier.align(Alignment.TopCenter))
         }
     }
 
@@ -339,6 +366,40 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
 }
 
 private enum class ReaderSheet { Contents, Text, Listening, Pronunciation }
+
+/**
+ * v1.4 §3.1: a change of page-flip mode while a chapter is shown lands the new view on the audible sentence (while
+ * listening) or the anchor. The first mode seen (screen entry, rotation) is not a switch.
+ */
+@Composable
+private fun PageFlipModeSwitchEffect(mode: PageFlipMode, vm: ReaderViewModel) {
+    var shown by remember { mutableStateOf<PageFlipMode?>(null) }
+    LaunchedEffect(mode) {
+        val previous = shown
+        shown = mode
+        if (previous != null && previous != mode) vm.onPageFlipModeChanged(mode)
+    }
+}
+
+/**
+ * v1.4 §3.1 chrome (top bar, ListenBar) in HORIZONTAL. The Scaffold slot keeps its size whether shown or hidden, so
+ * the page area never changes and hiding never re-paginates (D14); hidden, the bar fades out, leaves the
+ * accessibility tree, and a tap on its place brings the chrome back instead of reaching the invisible buttons.
+ * Visible (always, in VERTICAL) it is the bar exactly as before.
+ */
+@Composable
+private fun ChromeSlot(visible: Boolean, onReveal: () -> Unit, content: @Composable () -> Unit) {
+    val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(DurationShort), label = "chrome")
+    Box {
+        Box(Modifier.graphicsLayer { this.alpha = alpha }.then(if (visible) Modifier else Modifier.clearAndSetSemantics {})) {
+            content()
+        }
+        if (!visible) {
+            val reveal by rememberUpdatedState(onReveal)
+            Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { reveal() } })
+        }
+    }
+}
 
 /** Start offsets of the saved sentences in [chapterIndex] (bookmarks and quotes alike). */
 private fun savedOffsets(bookmarks: List<app.dinle.data.db.BookmarkEntity>, chapterIndex: Int): Set<Int> =
@@ -461,7 +522,12 @@ private fun ReturnPill(visible: Boolean, onClick: () -> Unit, modifier: Modifier
 class ViewportProbe {
     var reader: (() -> Viewport?)? = null
 
+    /** v1.4 HORIZONTAL: the page shown now, set by the pager. */
+    var pageReader: (() -> PageSlice?)? = null
+
     fun read(): Viewport? = reader?.invoke()
+
+    fun readPage(): PageSlice? = pageReader?.invoke()
 }
 
 @Composable
@@ -496,6 +562,7 @@ private fun ChapterList(
         onDispose { probe.reader = null }
     }
     RestoreEffect(state.restore, listState, layouts, topGapPx, vm)
+    VerticalAnchorEffect(listState, layouts, chapter, topGapPx, vm)
     ManualSaveEffect(listState, chapter, layouts, vm, onDirty = { unsavedScroll = it }, isDirty = { unsavedScroll })
     FollowEffect(listState, layouts, chapter, spoken.takeIf { listen.active && state.follow && state.restore == null })
 
@@ -558,6 +625,45 @@ private fun ChapterList(
     }
 }
 
+/**
+ * v1.4 §3.3: reports the sentence at the restore gap (48 dp below the top) as the reading anchor, so a switch to
+ * pages lands where this list is. Read where a restore puts a sentence, so a round trip between the modes is stable.
+ * Nothing on screen changes; the ViewModel ignores it while a restore is pending.
+ */
+@Composable
+private fun VerticalAnchorEffect(
+    listState: LazyListState,
+    layouts: SnapshotStateMap<Int, TextLayoutResult>,
+    chapter: ChapterText,
+    topGapPx: Float,
+    vm: ReaderViewModel,
+) {
+    LaunchedEffect(listState, chapter) {
+        snapshotFlow { gapAnchor(listState, chapter, layouts, topGapPx) }
+            .filterNotNull()
+            .collect { vm.onVerticalAnchor(chapter.chapterIndex, it) }
+    }
+}
+
+/** The anchor offset of the line at [gapPx] in the list's viewport; null before the first layout. */
+private fun gapAnchor(listState: LazyListState, chapter: ChapterText, layouts: Map<Int, TextLayoutResult>, gapPx: Float): Int? {
+    val items = listState.layoutInfo.visibleItemsInfo
+    // The first item reaching below the gap (one in the spacing above it counts from its first line).
+    val item = items.firstOrNull { it.offset + it.size > gapPx } ?: return null
+    val b = item.index - FIRST_BLOCK_ITEM
+    return when {
+        b < 0 -> 0 // the chapter header: the chapter start
+        b >= chapter.blocks.size -> chapter.text.length // the next-chapter card: the chapter end
+        else -> {
+            val block = chapter.blocks[b]
+            val layout = layouts[b] ?: return viewportAnchorOffset(chapter, b, null)
+            // +1 px: a restore's scroll can leave the line top a fraction above the gap.
+            val line = layout.getLineForVerticalPosition((gapPx - item.offset).coerceAtLeast(0f) + 1f)
+            lineAnchorOffset(chapter, block.start + layout.getLineStart(line), block.start + layout.getLineEnd(line))
+        }
+    }
+}
+
 /** Item 0, the only place for the chapter header (I2): previous link, "Chapter n of m", the title and a rule. */
 @Composable
 private fun ChapterHeader(book: Book, chapter: ChapterText, index: Int, shaping: ReaderTextShaping, onPrevious: (Int) -> Unit) {
@@ -589,14 +695,14 @@ private fun ChapterHeader(book: Book, chapter: ChapterText, index: Int, shaping:
 }
 
 /** The chapter's first block is a HEADING saying the title already: don't print it twice. */
-private fun firstBlockRepeats(chapter: ChapterText, title: String): Boolean {
+internal fun firstBlockRepeats(chapter: ChapterText, title: String): Boolean {
     val first = chapter.blocks.firstOrNull()?.takeIf { it.kind == BlockKind.HEADING } ?: return false
     fun norm(s: String) = s.trim().replace(Regex("\\s+"), " ").lowercase()
     return norm(chapter.text.substring(first.start, first.end)) == norm(title)
 }
 
 @Composable
-private fun NextChapterCard(title: String, index: Int, shaping: ReaderTextShaping, onOpen: () -> Unit) {
+internal fun NextChapterCard(title: String, index: Int, shaping: ReaderTextShaping, onOpen: () -> Unit) {
     Box(Modifier.fillMaxWidth().padding(top = 32.dp, bottom = 48.dp)) {
         Surface(onClick = onOpen, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = CardShape, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -620,7 +726,7 @@ private fun NextChapterCard(title: String, index: Int, shaping: ReaderTextShapin
 }
 
 @Composable
-private fun TheEnd(onBack: () -> Unit) {
+internal fun TheEnd(onBack: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             stringResource(R.string.reader_the_end),
