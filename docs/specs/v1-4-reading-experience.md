@@ -1,0 +1,348 @@
+# Dinle v1.4.0: Page Turning, Font Collection and Brightness, specification and implementation plan
+
+**Target release:** `versionCode = 5`, `versionName = "1.4.0"`
+**Branch:** `feat/v1-4-reading-experience`
+**Prerequisite:** `v1.3.0` (`ec20c66`, Room schema `4`). Branched from `main` at `07462b6`, which is `ec20c66` plus
+the illustrated READMEs and `scripts/subset_fonts.py`.
+
+This file is both the spec and the plan: §1–§8 say what ships, §9 says who builds which file, §10 is the gate.
+
+---
+
+## 1. Locked invariants (never violated)
+
+1. **Frozen playback core.** `PlaybackEngine`, `ResourceGovernor`, `SynthesisPipeline`, `PcmFeeder`,
+   `PlaybackService`, `AudioFocusController`, `WakeLockHolder`, `ui/nav/Navigator.kt`, `EngineManager`,
+   `SherpaPiperEngine`, and `:core`'s TTS and normalization contracts (`Contracts.kt`, `TtsContracts.kt`,
+   `core/text/**`) are not edited. Neither is the protected block of `ReaderScreen.kt` (from `RestoreEffect` to the end
+   of the file, plus `FIRST_BLOCK_ITEM`, `resolvePlayStart`, follow mode and `ReaderTextShaping`; v1.2 spec header).
+   The vertical reader therefore behaves exactly as in v1.3.
+2. **Zero new permissions.** `AndroidManifest.xml` is byte-identical to v1.3.0. Brightness uses only the reader
+   window's `WindowManager.LayoutParams.screenBrightness` (no `WRITE_SETTINGS`); fonts come through SAF
+   (`ACTION_OPEN_DOCUMENT`, no storage permission). `aapt2 dump permissions` must equal v1.3.0's.
+3. **Room stays at v4.** No entity, DAO, schema JSON or migration changes. Reader preferences live in DataStore;
+   custom-font metadata in `filesDir/fonts/index.json`.
+4. **Zero new Gradle dependencies.** `libs.versions.toml` and the dependency block of `app/build.gradle.kts` are
+   untouched. `HorizontalPager` and `TextMeasurer` come from `compose-foundation`/`compose-ui`, already on the
+   classpath through `material3`. `:core` stays pure Kotlin: `BackupJson` is extended, nothing is added.
+5. **Version:** `versionCode = 5`, `versionName = "1.4.0"` (the only change to `app/build.gradle.kts`).
+6. **Language and design.** Every new string exists in `values/strings.xml` (EN) and `values-tr/strings.xml` (TR); no
+   all-caps text (`StringResourcesTest`, sentence case); Paper / Ink / Ember palettes (`#9A3F24` ember accent) and WCAG
+   AA contrast are kept. Turkish percentages read `%37`, English `37%`.
+
+## 2. Font licensing decision (deviation from `scripts/subset_fonts.py`)
+
+`subset_fonts.py` subsets every font. Subsetting produces an OFL **Modified Version**, and OFL-1.1 §3 forbids a
+Modified Version from using a **Reserved Font Name**. Seven of the requested families declare one, so they ship
+**byte-for-byte unmodified** from their upstream release; the other five are instanced (when variable) and subset with
+`scripts/subset_fonts.py`, exactly like Literata in v1.0.
+
+| Family | RFN | Shipped as | Files in `res/font/` |
+|---|---|---|---|
+| Literata (existing) | none | subset static (unchanged from v1.3) | `literata_{regular,italic,semibold,semibold_italic}.ttf` |
+| Merriweather | "Merriweather" | unmodified static, `SorkinType/Merriweather` `fonts/ttf/` | `merriweather_{regular,italic,bold,bold_italic}.ttf` |
+| Source Serif 4 | none | wght 400/700 at opsz 20, subset | `source_serif_4_{regular,italic,bold,bold_italic}.ttf` |
+| Lora | "Lora" | unmodified variable (wght), google/fonts | `lora_variable.ttf`, `lora_italic_variable.ttf` |
+| Roboto | — | Android system sans (`FontFamily.SansSerif`), 0 KB | — |
+| Source Sans 3 | "Source" | unmodified variable (wght), google/fonts | `source_sans_3_variable.ttf`, `source_sans_3_italic_variable.ttf` |
+| PT Sans | "PT Sans", "ParaType" | unmodified static (ParaType web build), google/fonts | `pt_sans_{regular,italic,bold,bold_italic}.ttf` |
+| Noto Sans | none | wght 400/700 at wdth 100, subset | `noto_sans_{regular,italic,bold,bold_italic}.ttf` |
+| Atkinson Hyperlegible | none | **Next** (v1 lacks `İ`), wght 400/700, subset | `atkinson_hyperlegible_{regular,italic,bold,bold_italic}.ttf` |
+| OpenDyslexic | "OpenDyslexic" | unmodified static OTF, `antijingoist/opendyslexic` `compiled/` | `opendyslexic_{regular,italic,bold,bold_italic}.otf` |
+| Roboto Mono | none (OFL since 2023) | wght 400/700, subset | `roboto_mono_{regular,italic,bold,bold_italic}.ttf` |
+| Source Code Pro | "Source" | unmodified variable (wght), google/fonts | `source_code_pro_variable.ttf`, `source_code_pro_italic_variable.ttf` |
+| Alice | none | Regular only, subset | `alice_regular.ttf` |
+| Comfortaa | "Comfortaa" | unmodified variable (wght 300–700) | `comfortaa_variable.ttf` |
+
+- Variable files are used through Compose `Font(resId, weight, style, variationSettings = FontVariation.Settings(
+  FontVariation.weight(w)))` (minSdk 26 supports variation settings). This selects named weights at runtime without
+  modifying the file.
+- Missing styles use the platform's synthetic bold/italic: Alice (no bold, no italic), Comfortaa (no italic).
+- **Alice lacks `Ğ ğ İ Ş ş`** (its Latin set is not Turkish-complete). Android draws those glyphs from the system
+  fallback font. The picker shows Alice anyway (it was asked for) and the row's preview text makes the mix visible.
+- Every unmodified font already contains `locl` for Turkish; every subset keeps `locl` (`subset_fonts.py`).
+- `assets/licenses.md` gets one section per family: copyright line, license (OFL-1.1, full text once), the RFN, and
+  for subset fonts what was modified. Full OFL text is already in the file once (Literata).
+
+APK cost: `res/font/` grows from 0.59 MB to 6.8 MB on disk (unmodified files dominate: PT Sans 1.7 MB, Merriweather
+1.1 MB, Source Sans 3 1.0 MB).
+
+## 3. Feature 1: page turning (`VERTICAL` / `HORIZONTAL`)
+
+### 3.1 Behaviour
+
+- `PageFlipMode { VERTICAL, HORIZONTAL }`, default `VERTICAL`. VERTICAL is the v1.3 `LazyColumn` reader, untouched.
+- HORIZONTAL shows the displayed chapter as pages in a `HorizontalPager` with the default slide animation.
+- Pages are computed by `ChapterPaginator` (§3.2) from the active font family, size, line height, the fixed 24 dp side
+  margins and the page viewport. When font, size, line height, viewport size (rotation, window resize) or chapter
+  change, the paginator reruns and the pager lands on the page that contains the **anchor offset** (§3.3), so the
+  reading place never moves.
+- **Chrome.** In HORIZONTAL the top bar, the brightness strip and the `ListenBar` are overlays drawn over a page area
+  of constant size. A tap in the middle 50 % toggles their visibility (default visible). Hiding them never changes the
+  page area (D14: the viewport does not change while a chapter is shown), so it never re-paginates.
+- **Tap zones** (HORIZONTAL only): left 25 % of the page width = previous page, right 25 % = next page, middle 50 % =
+  toggle chrome. A single tap never selects a sentence in HORIZONTAL (the tap anchor still comes from long-press).
+- **Long-press** on a sentence opens `SentenceActionSheet` exactly as in VERTICAL (anchor + actions). A long-press
+  never turns a page: tap and long-press come from one `detectTapGestures` on the page, so a press is either a tap or
+  a long-press, never both. Bookmarks and quotes save the sentence's chapter `charOffset` (`seg.start`), unchanged.
+- **Page indicator:** bottom edge of the page area, `Page X / Y` (`Sayfa X / Y`), chapter-local, tabular figures,
+  `labelMedium`, `onSurfaceVariant`. Shown in HORIZONTAL only.
+- **Chapter boundaries:** swiping left on the last page opens the next chapter at page 1; swiping right on page 1
+  opens the previous chapter at its **last** page. Implemented with one sentinel page at each end of the pager: when
+  the pager settles on a sentinel, the ViewModel opens the neighbouring chapter (first chapter has no left sentinel,
+  last chapter's right sentinel shows "The end"). Tap zones do the same at the edges.
+- **TTS follow:** while listening with follow on, when the audible sentence's start offset falls on another page the
+  pager calls `animateScrollToPage` with an `isProgrammaticScroll` guard set, so the drag listener does not mistake it
+  for the user and follow stays on. A user swipe or a tap-zone page turn while listening turns follow off; the
+  existing "Return to audio" chip appears and brings the pager back to the audible page. Highlights (`drawBehind`
+  playing / spoken / selected / saved marks) are the existing `ReaderBlock` drawing applied to page fragments.
+- **Position persistence:** a page settled by the user (swipe or tap zone, not programmatic) while not listening
+  writes a `MANUAL` position at the start offset of the first sentence that starts on the page (or the page start),
+  after the same 800 ms idle as VERTICAL. Play with no anchor starts at the first sentence starting on the page.
+- **Switching mode while playing** keeps playback running (the mode is a UI preference only) and lands the new view on
+  the audible sentence (VERTICAL: a restore target at its offset; HORIZONTAL: its page). Not playing: the new view
+  lands on the anchor offset.
+
+### 3.2 `ChapterPaginator` (pure, unit-tested)
+
+```kotlin
+package app.dinle.ui.reader.paging
+
+/** A chapter-local half-open char range [startCharOffset, endCharOffset) shown on one page. */
+data class PageSlice(val startCharOffset: Int, val endCharOffset: Int)
+```
+
+- Input: `ChapterText` (blocks and offsets), a `BlockMeasurer` (interface: measures a string for a `BlockKind` at a
+  width and returns line geometry: line count, each line's start offset and bottom), the page width and height in px,
+  the block gap (half a line, as in VERTICAL), per-kind horizontal insets (QUOTE bar 20 dp, LIST_ITEM bullet 20 dp)
+  and the heading's extra bottom space, and the first page's top reserve (compact chapter header).
+- Output: `List<PageSlice>` that covers `[0, text.length)` with no gaps or overlaps, every slice non-empty, in order.
+  A block that does not fit is split **at a line start**; the fragment actually rendered (`text[s, cut)`) is
+  re-measured and backed off one line if it would be taller than the page (line breaking of a substring can differ
+  from the whole block's). A single line taller than the page still gets its own page (never an empty page, never an
+  infinite loop). An empty chapter is one empty-content page (`PageSlice(0, 0)` allowed only then).
+- `fun List<PageSlice>.pageIndexFor(charOffset: Int): Int`: the page containing the offset; an offset at or beyond the
+  end maps to the last page, a negative one to 0.
+- The app implementation of `BlockMeasurer` wraps Compose `TextMeasurer` with the same `TextStyle` per block kind that
+  `ReaderBlock` uses (extracted to `readerBlockStyle(kind, bookStyle)` so the two cannot drift).
+- Pagination runs off the main thread (`Dispatchers.Default`) and is cached per
+  `(chapterIndex, fontId, fontScale, lineHeight, width, height)`.
+
+### 3.3 Anchor offset
+
+The ViewModel keeps one `anchorOffset` per displayed chapter: the restore target's offset on load, then the first
+sentence start on the settled page (HORIZONTAL) or the viewport anchor (VERTICAL, read on mode switch through the
+existing `ViewportProbe`). Re-pagination and mode switches land on it. It is UI state, never persisted on its own.
+
+## 4. Feature 2: 14 bundled fonts and custom fonts
+
+### 4.1 Catalog (`app/src/main/java/app/dinle/fonts/FontCatalog.kt`)
+
+```kotlin
+enum class FontCategory { CUSTOM, SERIF, SANS_SERIF, ACCESSIBILITY, MONOSPACE, DECORATIVE }
+
+data class ReaderFont(
+    val id: String,                 // "builtin:literata" or "custom:<sha256>"
+    val displayName: String,        // shown as-is: font names are not translated
+    val category: FontCategory,
+    val family: FontFamily,
+)
+
+object FontCatalog {
+    const val DEFAULT_ID: String = "builtin:literata"
+    val builtIns: List<ReaderFont>              // the 14, in §2 order
+    fun builtIn(id: String): ReaderFont?
+}
+```
+
+Built-in ids: `builtin:literata`, `builtin:merriweather`, `builtin:source_serif_4`, `builtin:lora`, `builtin:roboto`,
+`builtin:source_sans_3`, `builtin:pt_sans`, `builtin:noto_sans`, `builtin:atkinson_hyperlegible`,
+`builtin:opendyslexic`, `builtin:roboto_mono`, `builtin:source_code_pro`, `builtin:alice`, `builtin:comfortaa`.
+
+- `resolveReaderFont(fontId, customFonts, loadCustom)`: built-in → its family; `custom:<sha>` present in the index and
+  loadable → `FontFamily(Font(file))`; anything else (unknown id, deleted, unreadable) → Literata. Never throws.
+- `bookTextStyle(...)` takes the family as a parameter (default Literata). The Turkish shaping of `ReaderTextShaping`
+  (`localeList` plus `'liga' 0, 'clig' 0` for Turkish) is applied to whatever family is chosen, bundled or custom.
+  Literata's own `Literata` val and the UI typography (headings in Literata) do not change.
+
+### 4.2 Custom font import (zero permissions)
+
+- `ActivityResultContracts.OpenDocument` with `arrayOf("font/ttf", "font/otf", "font/sfnt", "application/x-font-ttf",
+  "application/x-font-otf", "application/vnd.ms-opentype", "application/octet-stream")`.
+- `CustomFontValidator` order: (1) size ≤ 15 MB (`15 * 1024 * 1024`) and > 12 bytes, counted while copying to a temp
+  file under `cacheDir/font_import/` (never trust the provider's size); (2) magic bytes at offset 0: `00 01 00 00`
+  (TrueType), `OTTO` (CFF OpenType) or `true` (Apple TrueType); `ttcf` collections are refused; (3) a load test of the
+  temp file through an injected probe (`Typeface.createFromFile` in the app; any exception, or a result equal to
+  `Typeface.DEFAULT` for a non-default file, is a failure). Each failure maps to a `FontRejection`
+  (`TOO_LARGE`, `NOT_A_FONT`, `UNREADABLE`) and a localized message; nothing crashes.
+- Accepted: SHA-256 of the bytes; file moved to `filesDir/fonts/<sha256>.<ext>` (`ext` = `ttf` or `otf` from the
+  magic, not from the name); metadata `{sha256, displayName, ext, byteSize, addedAt}` added to
+  `filesDir/fonts/index.json`. The index is written atomically (write `index.json.tmp`, then rename). Importing the
+  same bytes twice is `AlreadyPresent`, not a second row. `displayName` is the document's display name without
+  extension, trimmed, max 64 chars, falling back to the font's own name.
+- `index.json` format (written by `:core`'s `BackupJson`, canonical):
+  `{"fonts":[{"addedAt":…,"byteSize":…,"displayName":"…","ext":"ttf","sha256":"…"}],"version":1}`. An unreadable index
+  is treated as empty and rebuilt from the files on next write; a file without an index row is ignored.
+- Delete (with a confirmation dialog): file and index row removed; if it was the active font, `fontId` is set to
+  `builtin:literata` in the same call. The reader recomposes with Literata and re-paginates; no crash.
+- `cacheDir/font_import/` is emptied at app start.
+
+### 4.3 Picker UI
+
+Inside the reader's Text & theme sheet: a "Font" row showing the current font's name in its own face; it opens a
+font sheet with, at the top, the `Import font (.ttf / .otf)` action, then sections *My fonts* (only when non-empty),
+*Serif*, *Sans-serif*, *Accessibility*, *Monospace*, *Decorative*. Each row renders its name in its own family (live
+preview) with a check on the selected one; custom rows have a delete icon. Category titles are sentence case.
+
+## 5. Feature 3: brightness strip with the `(A)` auto switch
+
+- A thin overlay strip directly below the reader's top bar, visible only while the chrome is visible; it never pushes
+  the text (overlay, not layout) and never changes the pinned top bar (D14).
+- Left: `(A)` auto toggle. Middle: an ember (`colorScheme.primary`, `#9A3F24` on Paper) slider over
+  `0.01f..1.0f` (0 is refused: some AMOLED panels go fully dark). Right: collapse/expand chevron; collapsed, only a
+  small handle with the chevron remains. The expanded/collapsed state is remembered (DataStore).
+- Auto on: `window.attributes.screenBrightness = BRIGHTNESS_OVERRIDE_NONE` (-1f). Touching the slider turns auto off
+  and applies the value at once. Leaving the reader (dispose) restores `BRIGHTNESS_OVERRIDE_NONE`; so does the
+  lifecycle leaving the screen. Only the reader window is affected; no system setting is written.
+- Memory per theme kind: `lightBrightness` for Paper and Sepia, `darkBrightness` for Night and Black (AUTO resolves to
+  one of them through the phone's dark mode). Switching theme applies that kind's value.
+
+## 6. DataStore contract (`SettingsRepository`)
+
+| Settings field | Key | Type / default | Range |
+|---|---|---|---|
+| `pageFlipMode: PageFlipMode` | `page_flip_mode` | enum name / `VERTICAL` | unknown → default |
+| `fontId: String` | `font_id` | `"builtin:literata"` | any string; resolution falls back |
+| `brightnessAuto: Boolean` | `brightness_auto` | `true` | — |
+| `lightBrightness: Float` | `light_brightness` | `0.6f` | clamped `0.01f..1.0f` on read and write |
+| `darkBrightness: Float` | `dark_brightness` | `0.3f` | clamped `0.01f..1.0f` on read and write |
+| `brightnessStripExpanded: Boolean` | `brightness_strip_expanded` | `true` | — |
+
+`ReaderBrightness` (pure helpers): `MIN = 0.01f`, `MAX = 1.0f`, `clamp(v)` (NaN → default), and
+`windowValue(auto, palette, light, dark): Float` returning `-1f` when auto, else the clamped value for the palette.
+
+## 7. Feature 4: backup integration
+
+### 7.1 Schema (`:core`, additive, optional)
+
+```kotlin
+data class BackupReaderPreferences(
+    val pageFlipMode: String? = null,     // PageFlipMode.name
+    val fontId: String? = null,
+    val brightnessAuto: Boolean? = null,
+    val lightBrightness: Double? = null,
+    val darkBrightness: Double? = null,
+)
+data class BackupCustomFont(val sha256: String, val displayName: String, val ext: String, val byteSize: Long)
+
+// BackupData gains (defaults keep every v1.3 call site and file valid):
+val readerPreferences: BackupReaderPreferences? = null,
+val customFonts: List<BackupCustomFont> = emptyList(),
+```
+
+- Written inside `data` (so `payloadSha256` covers them) **only when present**: `readerPreferences` when non-null,
+  `customFonts` when non-empty. Data without them serializes byte-identically to v1.3, so v1.3 golden output and
+  hashes do not move.
+- Reading: both optional; a v1.3 file decodes with `null` / empty. A malformed entry (wrong type, `sha256` not
+  `[0-9a-f]{64}`, `ext` not `ttf`/`otf`, negative `byteSize`) is MALFORMED like any other v1 field error. Unknown
+  fields inside them are ignored. `schemaVersion` stays `1` (additive change, older readers ignore unknown fields).
+
+### 7.2 Restore rules (`:app`)
+
+- `.dinle.json`: preferences are applied (when the user keeps "restore preferences" on) through `PreferencesBackup`:
+  unknown `pageFlipMode` ignored, brightness values outside `0.01..1.0` ignored, and `fontId` that names a custom font
+  not present on this device after the restore (JSON-only restore never carries font files) becomes
+  `builtin:literata`, silently. A `fontId` naming an unknown built-in also becomes Literata.
+- `.dinle.zip` export: every font in `filesDir/fonts/index.json` is added as `fonts/<sha256>.<ext>` with
+  `ZipEntry.STORED` (no recompression; size and CRC set up front), and listed in `customFonts`.
+- `.dinle.zip` restore: entry names classified by `BackupArchiveRules` (`fonts/<64 hex>.(ttf|otf)` only; anything
+  else under `fonts/` is UNSAFE, zip-slip rules unchanged), each font ≤ 15 MB, SHA-256 must equal its name
+  (`EPUB_MISMATCH`-style rejection reused as a font mismatch), staged under the restore's own
+  `cacheDir/restore_staging/<token>/fonts/`, then on apply validated by `CustomFontValidator` (magic + Typeface) and
+  adopted into `filesDir/fonts/` with an atomic index update. A font that fails validation is skipped (counted), not
+  fatal. Staging is always released; leftovers are removed at app start (existing v1.3 cleanup covers the directory).
+- Preview and summary show a custom-font count (`RestorePreview.fonts`, `RestoreSummary.fontsAdded`,
+  `ExportSummary.fonts`).
+
+## 8. Strings (EN / TR)
+
+All new keys are added by the orchestrator before Wave 2 (one owner for `strings.xml`). Agents use the names; a missing
+string is reported, not added by a Wave 2 agent. Keys: `reader_page_of`, `reader_page_flip`, `page_flip_vertical`,
+`page_flip_horizontal`, `font_title`, `font_import`, `font_section_custom`, `font_section_serif`, `font_section_sans`,
+`font_section_accessibility`, `font_section_monospace`, `font_section_decorative`, `font_preview_sample`,
+`font_delete_title`, `font_delete_body`, `font_delete_confirm`, `font_import_too_large`, `font_import_not_a_font`,
+`font_import_unreadable`, `font_import_added`, `font_import_already`, `cd_font_delete`, `brightness_auto`,
+`cd_brightness_auto_on`, `cd_brightness_auto_off`, `cd_brightness_slider`, `cd_brightness_collapse`,
+`cd_brightness_expand`, `reader_chapter_previous_swipe`, `backup_preview_fonts`, `backup_result_fonts`,
+`backup_export_fonts`, `cd_page_previous`, `cd_page_next`, `cd_toggle_reader_controls`.
+
+## 9. Ownership and waves
+
+One owner per file per wave. Each Wave 1/2 agent works in its own git worktree, commits there, and touches no file it
+does not own. Frozen files (§1) belong to nobody.
+
+### Orchestrator, before Wave 1 (commit `v1.4: spec, fonts and version`)
+
+This spec; the 36 new `res/font/` files; `app/build.gradle.kts` version.
+
+### Wave 1 (parallel)
+
+| Agent | Owns |
+|---|---|
+| 1A `:core` backup schema | `core/.../backup/BackupModels.kt`, `BackupCodec.kt`, `BackupJson.kt`; tests `BackupCodecTest.kt`, `BackupJsonTest.kt`, new `BackupReaderPrefsCodecTest.kt` |
+| 1B fonts and DataStore | new `app/.../fonts/*` (`FontCatalog.kt`, `CustomFont.kt`, `CustomFontValidator.kt`, `CustomFontRepository.kt`, `CustomFontIndex.kt`, `ReaderFontResolver.kt`), `data/SettingsRepository.kt`, new `ui/reader/ReaderBrightness.kt` (pure helpers only), `ui/theme/Type.kt` (`bookTextStyle` family parameter), `AppContainer.kt` (the `customFontRepository` property only), `DinleApp.kt` (temp cleanup only); tests under `app/src/test/java/app/dinle/fonts/`, `SettingsRepositoryTest.kt`, new `ReaderBrightnessTest.kt` |
+| 1C paginator | new `ui/reader/paging/*` (`PageSlice.kt`, `BlockMeasurer.kt`, `ChapterPaginator.kt`, `TextMeasurerBlockMeasurer.kt`), new `ui/reader/ReaderBlockStyle.kt`, `ui/reader/ReaderBlock.kt` (use `readerBlockStyle` only); tests under `app/src/test/java/app/dinle/ui/reader/paging/` |
+
+### Orchestrator, between waves (commit `v1.4: wave 1 merge and wave 2 contracts`)
+
+Merge Wave 1; add all §8 strings (EN/TR); make `ReaderViewModel.updateSettings` public; give `TextThemeSheet` its
+v1.4 signature `TextThemeSheet(settings, vm, fonts: CustomFontRepository, onDismiss)` and add stub
+`BrightnessStrip(...)` / `ReaderWindowBrightness(...)` composables with their final signatures for Wave 2.
+
+### Wave 2 (parallel)
+
+| Agent | Owns |
+|---|---|
+| 2A horizontal reader | new `ui/reader/ReaderPager.kt` (+ small new helpers under `ui/reader/paging/` such as `PageFragments.kt`, `TapZones.kt`), `ReaderScreen.kt` (above `RestoreEffect` only), `ReaderViewModel.kt`, `ReaderBlock.kt`, `ListenBar.kt` (overlay variant only if needed); tests under `app/src/test/java/app/dinle/ui/reader/` (new files) |
+| 2B brightness, picker, licenses | `ui/reader/BrightnessStrip.kt`, `ui/reader/ReaderWindowBrightness.kt`, `ui/reader/TextThemeSheet.kt`, new `ui/reader/FontPickerSheet.kt`, `assets/licenses.md`, `res/values*/strings.xml` (wording fixes only, no key renames); tests for any pure logic it adds |
+| 2C font backup | `core/.../backup/BackupArchive.kt` (+ `BackupArchiveTest.kt`), `app/.../backup/*` (`BackupApi.kt`, `BackupRepository.kt`, `BackupSnapshot.kt`, `PreferencesBackup.kt`, new `FontBackup.kt`), `ui/backup/*`; tests under `app/src/test/java/app/dinle/backup/` and `ui/backup/` |
+
+2C uses `CustomFontRepository.adoptVerified(...)` and `CustomFontRepository.fontsSnapshot()` from 1B unchanged; if
+it needs more, it adds a function in `FontBackup.kt` that composes the public API.
+
+### Wave 3: orchestrator
+
+Merge, review the six edge cases (§10.2) in code and tests, add the release-APK check, run the gate (§10.3).
+
+## 10. Verification
+
+### 10.1 Unit tests (JVM)
+
+`:core`: v1.3 files decode unchanged; round-trip with and without the new fields; v1.3-shaped data hashes
+identically; malformed new fields rejected. `:app`: paginator coverage/no-gap/no-empty/split-at-line/tall-line/
+empty-chapter/anchor stability; validator (size, magic, probe); repository (atomic index, dedupe, delete active →
+Literata, corrupt index); settings round-trip and clamping; brightness helpers; preferences restore with missing font;
+archive font entries (STORED, zip-slip, size, hash).
+
+### 10.2 Edge cases the orchestrator verifies in code and tests
+
+1. VERTICAL ↔ HORIZONTAL while TTS plays: no crash, lands on the audible sentence's page.
+2. Deleting the active custom font: instant return to Literata; reader and paginator keep working.
+3. Slider floor `0.01f` (never `0.0f`) and `BRIGHTNESS_OVERRIDE_NONE` restored when leaving the reader.
+4. Half-written font files in `cacheDir/restore_staging/` removed at start.
+5. JSON-only restore from another phone with a missing custom font: silently Literata.
+6. HORIZONTAL long-press: no page turn; bookmark/quote `charOffset` is the sentence's chapter offset.
+
+### 10.3 Gate (all with 0 errors)
+
+```bash
+./gradlew :core:test :app:testDebugUnitTest
+./gradlew :app:lintDebug
+./gradlew :app:clean :app:assembleRelease -Pksp.incremental=false
+$ANDROID_HOME/build-tools/36.1.0/aapt2 dump permissions app/build/outputs/apk/release/app-release-unsigned.apk
+$ANDROID_HOME/build-tools/36.1.0/zipalign -c -P 16 -v 4 app/build/outputs/apk/release/app-release-unsigned.apk
+scripts/verify_release_apk.sh app/build/outputs/apk/release/app-release-unsigned.apk
+```
+
+Lint: 0 errors and no more warnings than v1.3.0. `verify_release_apk.sh` checks that every `res/font/*` file and
+`drawable/media3_notification_small_icon` is in the release APK with its source size (fonts are stored byte-exact).
