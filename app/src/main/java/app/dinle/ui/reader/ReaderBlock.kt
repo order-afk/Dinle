@@ -34,10 +34,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.unit.dp
 import app.dinle.R
 import app.dinle.core.model.BlockKind
@@ -85,24 +81,8 @@ fun ReaderBlock(
     /** v1.2: long-press on a sentence (opens its actions); TalkBack gets it as a custom action on the block's first one. */
     onLongPress: (localOffset: Int) -> Unit = {},
 ) {
-    val style = remember(kind, bookStyle) {
-        when (kind) {
-            // Literata stops at SemiBold (spec §5.1).
-            BlockKind.HEADING -> bookStyle.copy(
-                fontWeight = FontWeight.SemiBold,
-                fontSize = bookStyle.fontSize * 1.3f,
-                lineHeight = bookStyle.lineHeight * 1.3f,
-            )
-            BlockKind.QUOTE -> bookStyle.copy(fontStyle = FontStyle.Italic)
-            BlockKind.PREFORMATTED -> bookStyle.copy(
-                fontFamily = FontFamily.Monospace,
-                fontSize = bookStyle.fontSize * 0.9f,
-                lineHeight = bookStyle.lineHeight * 0.9f,
-                hyphens = Hyphens.None,
-            )
-            BlockKind.PARAGRAPH, BlockKind.LIST_ITEM -> bookStyle
-        }
-    }
+    // Shared with the paginator's measurer (spec §3.2), so pages are measured with the style they are drawn with.
+    val style = remember(kind, bookStyle) { readerBlockStyle(kind, bookStyle) }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val colors = LocalReaderColors.current
     val savedBar = MaterialTheme.colorScheme.primary
