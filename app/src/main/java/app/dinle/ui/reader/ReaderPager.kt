@@ -1,7 +1,6 @@
 package app.dinle.ui.reader
 
 import android.util.Log
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +20,6 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -51,7 +49,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -86,6 +83,7 @@ import app.dinle.ui.reader.paging.followVoiceTarget
 import app.dinle.ui.reader.paging.fragmentMarks
 import app.dinle.ui.reader.paging.pageFragments
 import app.dinle.ui.reader.paging.pageIndexFor
+import app.dinle.ui.reader.paging.pageRowContent
 import app.dinle.ui.reader.paging.pendingSplitTurn
 import app.dinle.ui.reader.paging.readerPageGeometry
 import app.dinle.ui.reader.paging.splitTurnArmed
@@ -132,7 +130,7 @@ internal fun ReaderPager(
     onBack: () -> Unit,
     savedStarts: Set<Int>,
     onToggleChrome: () -> Unit,
-    /** §13.3: the scrubber exists only while the chrome shows. */
+    /** §14.3: the compact page row (scrubber, `‹ X`, tappable counter) exists only while the chrome shows. */
     chromeVisible: Boolean,
 ) {
     // Saveable here, above the pagination: rotation re-paginates (ChapterPages leaves composition meanwhile), and an
@@ -379,8 +377,8 @@ private fun ChapterPages(
 
     /**
      * §14.2: go back to the page the last scrubber or "Go to page" jump left ([pageReturn]'s `fromPage`), as a user
-     * jump that records nothing, so the way back is cleared. No UI calls it yet: Wave 2B wires it to the compact row's
-     * `‹ X` link (`reader_back_to_page_short`, TalkBack label `reader_back_to_page`), shown while [pageReturn] is set.
+     * jump that records nothing, so the way back is cleared. Called by the compact row's `‹ X` link, shown while
+     * [pageReturn] is set.
      */
     fun returnToPage() {
         val back = pageReturn ?: return
@@ -389,10 +387,9 @@ private fun ChapterPages(
     }
 
     val currentSlice = pages.sliceIndexOf(pagerState.currentPage)
-    val scrubberShown = PagerOverlayLayout.scrubberShown(chromeVisible, slices.size)
 
     Box(Modifier.fillMaxSize()) {
-        PagerColumn(pagerState, pagerHeight, currentSlice, slices.size, onOpenGoTo = { goToOpen.value = true }) { page ->
+        PagerColumn(pagerState, pagerHeight) { page ->
             PageGestures(onTurn = ::turn, onToggleChrome = onToggleChrome) { hitTester ->
                 val slice = pages.sliceIndexOf(page)
                 when {
@@ -408,22 +405,25 @@ private fun ChapterPages(
                 }
             }
         }
-        // Overlays over the page area's bottom: none resizes the pager, so none re-paginates (D14). Composed only
-        // while the chrome shows: hidden, the scrubber takes no touches and has no TalkBack node (§13.8 case 3).
-        if (scrubberShown && currentSlice != null) {
-            PageScrubber(
-                currentPage = currentSlice,
-                pageCount = slices.size,
-                onJump = { userJump(it, record = true) },
-                railMaxWidth = PAGE_MAX_WIDTH,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = BAND_HEIGHT),
-            )
-        }
         PagerChipsRow(
             returnVisible = listen.active && !state.follow,
             onReturn = vm::returnToAudio,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
+        // §14.3 the compact page row, an overlay over the band: it never resizes the pager, so a chrome toggle never
+        // re-paginates (D14). Hidden chrome composes only the passive counter: the row takes no touches and has no
+        // TalkBack node (§14.6 case 5). Drawn after the chips so the drag bubble stays on top.
+        if (currentSlice != null) {
+            CompactPageRow(
+                content = pageRowContent(chromeVisible, currentSlice, slices.size, pageReturn),
+                currentSlice = currentSlice,
+                maxWidth = PAGE_MAX_WIDTH,
+                onJump = { userJump(it, record = true) },
+                onReturnToPage = ::returnToPage,
+                onOpenGoTo = { goToOpen.value = true },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
     }
 
     if (goToOpen.value && currentSlice != null) {
@@ -439,46 +439,19 @@ private fun ChapterPages(
     }
 }
 
-/** The pager over the `Page X of Y` band; the band is the only part of the page area that is not a page. */
+/**
+ * The pager over the 40 dp band; the band is the only part of the page area that is not a page. It is empty here: the
+ * compact row (or, with the chrome hidden, the passive counter) is drawn over it, so its height never depends on the
+ * chrome.
+ */
 @Composable
-private fun PagerColumn(
-    pagerState: PagerState,
-    pagerHeight: Dp,
-    currentSlice: Int?,
-    sliceCount: Int,
-    onOpenGoTo: () -> Unit,
-    page: @Composable (Int) -> Unit,
-) {
+private fun PagerColumn(pagerState: PagerState, pagerHeight: Dp, page: @Composable (Int) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxWidth().height(pagerHeight),
         ) { page(it) }
-        Box(Modifier.fillMaxWidth().height(BAND_HEIGHT), contentAlignment = Alignment.Center) {
-            if (currentSlice != null) PageIndicator(currentSlice, sliceCount, onOpenGoTo)
-        }
-    }
-}
-
-/**
- * `Page X of Y` (spec §3.1), also the way into "Go to page" (§13.3): a button for TalkBack, with a 48 dp target
- * although its band is 40 dp (the target overhangs the band; the scrubber above, drawn later, keeps its own touches).
- */
-@Composable
-private fun PageIndicator(slice: Int, count: Int, onClick: () -> Unit) {
-    val goTo = stringResource(R.string.reader_go_to_page)
-    Box(
-        Modifier
-            .minimumInteractiveComponentSize()
-            .clickable(role = Role.Button, onClickLabel = goTo, onClick = onClick)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            stringResource(R.string.reader_page_of, slice + 1, count),
-            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = TABULAR_NUMS),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Spacer(Modifier.fillMaxWidth().height(BAND_HEIGHT))
     }
 }
 
