@@ -457,6 +457,13 @@
     <string name="pending_delete_title">Bu kitap silinsin mi?</string>
     <string name="pending_delete_body">Alıntıları Yer İmleri ve Alıntılar bölümünde kalır. Telaffuz kuralları kaldırılır.</string>
     <string name="pending_delete_confirm">Sil</string>
+    <!-- v1.4 rc3: içindekiler ağacı, sessiz sayfa dönüşü, sade sayfa satırı (docs/specs/v1-4-reading-experience.md §14.4) -->
+    <string name="reader_back_to_page_short">‹ %1$d</string>
+    <string name="reader_page_counter">%1$d / %2$d</string>
+    <string name="cd_toc_expand">Genişlet: %1$s</string>
+    <string name="cd_toc_collapse">Daralt: %1$s</string>
+    <string name="contents_expanded">Açık</string>
+    <string name="contents_collapsed">Kapalı</string>
     <!-- v1.4 rc2: okuyucuda gezinme, arama, buradan dinle (docs/specs/v1-4-reading-experience.md §13.6) -->
     <string name="sentence_listen_from_here">Buradan dinle</string>
     <string name="reader_go_to_page">Sayfaya git</string>

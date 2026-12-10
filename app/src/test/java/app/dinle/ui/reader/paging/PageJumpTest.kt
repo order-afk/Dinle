@@ -1,9 +1,8 @@
 package app.dinle.ui.reader.paging
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PageJumpTest {
@@ -86,43 +85,24 @@ class PageJumpTest {
     }
 
     @Test
-    fun aOnePageJumpHasNoChip() {
-        assertNull(PageJumpHistory.recordJump(from = 10, to = 11, nowMs = 0L))
-        assertNull(PageJumpHistory.recordJump(from = 10, to = 9, nowMs = 0L))
-        assertNull(PageJumpHistory.recordJump(from = 10, to = 10, nowMs = 0L))
+    fun aJumpOfLessThanTwoPagesNeedsNoWayBack() {
+        assertNull(PageReturn.after(from = 10, to = 11))
+        assertNull(PageReturn.after(from = 10, to = 9))
+        assertNull(PageReturn.after(from = 10, to = 10))
     }
 
     @Test
-    fun aJumpOfTwoPagesEitherWayHasAChip() {
-        val forward = requireNotNull(PageJumpHistory.recordJump(from = 10, to = 12, nowMs = 100L))
-        assertEquals(PageJumpHistory(10, 12, 100L), forward)
-        assertEquals(10, forward.back())
-        val backward = requireNotNull(PageJumpHistory.recordJump(from = 84, to = 3, nowMs = 0L))
-        assertEquals(84, backward.back())
+    fun aJumpOfTwoPagesEitherWayReturnsToWhereItStarted() {
+        assertEquals(PageReturn(10), PageReturn.after(from = 10, to = 12))
+        assertEquals(PageReturn(10), PageReturn.after(from = 10, to = 8))
+        assertEquals(84, requireNotNull(PageReturn.after(from = 84, to = 3)).fromPage)
+        assertEquals(3, requireNotNull(PageReturn.after(from = 3, to = 84)).fromPage)
     }
 
     @Test
-    fun chipShowsForFiveSecondsExactly() {
-        val jump = PageJumpHistory(fromPage = 3, toPage = 84, atMs = 1_000L)
-        assertTrue(jump.isVisible(1_000L))
-        assertEquals(5_000L, jump.remainingMs(1_000L))
-        assertTrue(jump.isVisible(5_999L)) // 4 999 ms old
-        assertEquals(1L, jump.remainingMs(5_999L))
-        assertFalse(jump.isVisible(6_000L)) // 5 000 ms old
-        assertEquals(0L, jump.remainingMs(6_000L))
-    }
-
-    @Test
-    fun aClockBeforeTheJumpHidesTheChip() {
-        val jump = PageJumpHistory(fromPage = 3, toPage = 84, atMs = 1_000L)
-        assertFalse(jump.isVisible(999L))
-        assertEquals(0L, jump.remainingMs(999L))
-    }
-
-    @Test
-    fun aShortJumpBuiltDirectlyIsNeverVisible() {
-        val jump = PageJumpHistory(fromPage = 3, toPage = 4, atMs = 0L)
-        assertFalse(jump.isVisible(0L))
-        assertEquals(0L, jump.remainingMs(0L))
+    fun theThresholdIsTwoPages() {
+        assertEquals(2, PageReturn.MIN_JUMP_PAGES)
+        assertNotNull(PageReturn.after(from = 0, to = PageReturn.MIN_JUMP_PAGES))
+        assertNull(PageReturn.after(from = 0, to = PageReturn.MIN_JUMP_PAGES - 1))
     }
 }

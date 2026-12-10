@@ -466,6 +466,13 @@
     <string name="pending_delete_title">Delete this book?</string>
     <string name="pending_delete_body">Its quotes stay in Bookmarks &amp; Quotes. Its pronunciation rules are removed.</string>
     <string name="pending_delete_confirm">Delete</string>
+    <!-- v1.4 rc3: contents tree, quiet page return, compact page row (docs/specs/v1-4-reading-experience.md §14.4) -->
+    <string name="reader_back_to_page_short">‹ %1$d</string>
+    <string name="reader_page_counter">%1$d / %2$d</string>
+    <string name="cd_toc_expand">Expand %1$s</string>
+    <string name="cd_toc_collapse">Collapse %1$s</string>
+    <string name="contents_expanded">Expanded</string>
+    <string name="contents_collapsed">Collapsed</string>
     <!-- v1.4 rc2: reader navigation, search, listen from here (docs/specs/v1-4-reading-experience.md §13.6) -->
     <string name="sentence_listen_from_here">Listen from here</string>
     <string name="reader_go_to_page">Go to page</string>
