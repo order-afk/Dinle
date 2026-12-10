@@ -403,6 +403,34 @@ per page (a press is a tap or a long-press, never both).
 9. **TalkBack + Turkish UI**: page actions (Previous page / Next page / Show or hide reader controls), the (A) toggle,
    slider read as "%37", font rows and "… fontunu kaldır"; no all-caps text.
 
+10. **[D1] Split-sentence turn (rc2).** Pages mode, a long sentence crossing a page break: long-press it → Listen
+    from here. The page turns about when the voice reaches the break, not at the next sentence, and "Return to audio"
+    does not appear. At maximum font size, a sentence over three pages turns twice, in order. Pause just before the
+    expected turn: no turn; resume: it turns after the remaining time. Change speed mid-sentence after the turn: the
+    reader goes back to the sentence's first page and turns again at the new speed. Swipe or tap the right quarter
+    mid-sentence: no automatic turn follows and "Return to audio" shows.
+11. **[D2] Listen from here (rc2).** In both modes, long-press a sentence whose paragraph began on the previous page →
+    the sheet's first row "Buradan dinle": the sheet closes and the voice starts at that sentence (edge case 2 of
+    §13.8). Single taps still turn pages (outer quarters) or toggle the chrome (middle) with no extra delay.
+12. **[A] Scrubber, Go to page, Back to page (rc2).** Middle tap hides the chrome: the scrubber is gone and TalkBack
+    finds no "Page slider"; middle tap again: it is back above `Page X of Y` and the text does not reflow. Drag the
+    thumb: a `Page N of M` label follows it and the page moves only on release; "Back to page X" shows for about
+    5 s and returns on tap. Tap `Page X of Y`: the dialog has the current page selected; 0, 999 or empty → "Enter a
+    page from 1 to N" and Go disabled; a valid page + Done jumps. While listening, jump: "Back to page X" and
+    "Return to audio" sit side by side, never overlapping. Not listening, jump, wait 1 s, `adb shell am force-stop
+    app.dinle`, reopen: the jumped-to page.
+13. **[B] Search (rc2).** Top bar › search icon (left of Contents): the field is focused. In a Turkish book type `isik`
+    → results for "ışık"/"IŞIK" with the match in ember; `istanbul` finds "İstanbul". One letter → "En az 2 karakter
+    yazın"; a missing word → "Bu kitapta eşleşme yok"; a common word in a large book → "200+ sonuç". In Pages mode
+    tap a hit in another chapter: that chapter opens on the page with the match, the sentence selected (edge case 4).
+    Repeat in Scroll mode and while listening (follow off, "Return to audio"). Close and reopen: same query and
+    results at once.
+14. **[C] Contents tabs (rc2).** `adb shell wm size 990x2156 && adb shell wm density 440`, `adb shell settings put
+    system font_scale 1.3`, app language Turkish: Contents shows "Bölümler · Yer İmleri · Alıntılar", each on one line
+    with no ellipsis or clipping (edge case 5). Bookmarks lists only bookmarks, Quotes only quotes with their notes;
+    a row opens its sentence in both modes. Reset: `adb shell wm size reset && adb shell wm density reset && adb shell
+    settings put system font_scale 1.0`.
+
 ## 13. v1.4.0-rc2: device-test fixes and reader navigation
 
 Same branch, same release: `versionCode = 5`, `versionName = "1.4.0"`. Every §1 invariant still holds: frozen playback
@@ -592,3 +620,20 @@ it stays frozen. The reader therefore estimates, entirely in the UI layer:
    (`jumpTo` → `anchorOffset` → `pageIndexFor`, tests and review).
 5. The three Contents tabs fit at 360 dp with font scale 1.3 in Turkish (label-width estimate in a test, plus
    NEEDS-DEVICE).
+
+### 13.9 Gate results (2026-12-10, `b1b5326`)
+
+| Check | Result |
+|---|---|
+| `./gradlew :core:test --rerun :app:testDebugUnitTest --rerun -Pksp.incremental=false` | core 180 passed (159 rc1 + 21), app 608 passed (523 rc1 + 85); 0 failures, 0 errors, 0 skipped |
+| `./gradlew :app:lintDebug` | 0 errors, 6 warnings: exactly the v1.3 baseline |
+| `./gradlew :app:clean :app:assembleRelease -Pksp.incremental=false` | BUILD SUCCESSFUL (APK 37.5 MB) |
+| `aapt2 dump permissions` | FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK, WAKE_LOCK, POST_NOTIFICATIONS and androidx's DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION; no network, storage or WRITE_SETTINGS |
+| `zipalign -c -P 16 -v 4` | Verification successful |
+| `scripts/verify_release_apk.py` | 40 fonts byte-identical; `media3_notification_small_icon` → `ic_stat_dinle`, 980-byte vector |
+| `aapt2 dump badging` | versionCode 5, versionName 1.4.0 |
+| Locked files since rc1 (`c80a565`) | Manifest, Gradle files, `libs.versions.toml`, Room entities/DAOs/schema, playback core, Navigator, `:core` model/tts/text, fonts: unchanged; `ReaderScreen.kt`'s protected block hashes as in `ec20c66` |
+
+Deviations: no scrubber on a one-page chapter (nowhere to go); tab labels use 8 dp padding and auto-shrink (Material's
+24 dp padding cannot fit three Turkish labels at 1.3×); the Back-to-page chip is dropped on re-pagination (page numbers
+change); while a new query runs, the previous results stay listed under "Searching…".
