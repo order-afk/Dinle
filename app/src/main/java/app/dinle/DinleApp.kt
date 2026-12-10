@@ -23,6 +23,9 @@ class DinleApp : Application() {
             // Spec §7: restore staging left behind by a process killed while a preview waited.
             runCatching { container.backupRepository.cleanStaging() }
                 .onFailure { Log.w(TAG, "restore staging cleanup failed", it) }
+            // v1.4 spec §4.2: a font import killed mid-copy leaves a partial file in cacheDir/font_import/.
+            runCatching { container.customFontRepository.cleanTemp() }
+                .onFailure { Log.w(TAG, "font import cleanup failed", it) }
             runCatching { container.contentHashBackfill.run() }
                 .onFailure { Log.w(TAG, "content hash backfill failed", it) }
         }
