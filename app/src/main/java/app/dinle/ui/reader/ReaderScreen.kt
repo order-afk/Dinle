@@ -293,17 +293,21 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
                             ReaderPager(
                                 book, state, chapter, listen, bookStyle, vm, probe, onBack, saved,
                                 onToggleChrome = { chromeHidden = !chromeHidden },
+                                chromeVisible = chromeVisible,
                             )
                         } else {
                             ChapterList(book, state, chapter, listen, bookStyle, vm, probe, onBack, saved)
                         }
                     }
-                    ReturnPill(
-                        visible = listen.active && !state.follow,
-                        onClick = vm::returnToAudio,
-                        // HORIZONTAL: above the page indicator, which stays readable under the chip.
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (horizontal) 40.dp else 16.dp),
-                    )
+                    // HORIZONTAL draws "Return to audio" itself, in one row with "Back to page X" (§13.3), so the
+                    // two never overlap; VERTICAL keeps the v1.3 pill.
+                    if (!horizontal) {
+                        ReturnPill(
+                            visible = listen.active && !state.follow,
+                            onClick = vm::returnToAudio,
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+                        )
+                    }
                 }
             }
             // v1.4 §5: an overlay below the pinned top bar; it never moves the text (D14). Part of the chrome.
@@ -515,9 +519,9 @@ private fun ReaderErrorView(error: ReaderError, onRetry: () -> Unit, onBack: () 
     }
 }
 
-/** Overlays the list (it never resizes the viewport); only while listening and not following. */
+/** Overlays the list or pages (it never resizes the viewport); only while listening and not following. */
 @Composable
-private fun ReturnPill(visible: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ReturnPill(visible: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
