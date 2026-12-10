@@ -241,7 +241,12 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             ChromeSlot(chromeVisible, onReveal = { chromeHidden = false }) {
-                ReaderTopBar(book, state.chapterIndex, onBack, onContents = { sheet = ReaderSheet.Contents }, onText = { sheet = ReaderSheet.Text })
+                ReaderTopBar(
+                    book, state.chapterIndex, onBack,
+                    onSearch = { sheet = ReaderSheet.Search },
+                    onContents = { sheet = ReaderSheet.Contents },
+                    onText = { sheet = ReaderSheet.Text },
+                )
             }
         },
         bottomBar = {
@@ -319,6 +324,15 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
                 onDismiss = { sheet = null },
             )
         }
+        ReaderSheet.Search -> book?.let {
+            SearchSheet(
+                vm.search,
+                it,
+                // Same path as a quote opened from the Journal: both modes land on the hit's sentence (§13.4).
+                onOpen = { hit -> sheet = null; vm.jumpTo(ReaderJump(hit.chapterIndex, hit.charOffset)) },
+                onDismiss = { sheet = null },
+            )
+        }
         ReaderSheet.Text -> TextThemeSheet(settings, vm, container.customFontRepository, onDismiss = { sheet = null })
         ReaderSheet.Listening -> ListeningSheet(
             listen, engine, settings.speed, voice, vm,
@@ -361,11 +375,12 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
                 sheet = ReaderSheet.Pronunciation
             },
             onDismiss = vm::closeSentenceActions,
+            onListenFromHere = { vm.listenFrom(actionSegment) },
         )
     }
 }
 
-private enum class ReaderSheet { Contents, Text, Listening, Pronunciation }
+private enum class ReaderSheet { Search, Contents, Text, Listening, Pronunciation }
 
 /**
  * v1.4 §3.1: a change of page-flip mode while a chapter is shown lands the new view on the audible sentence (while
@@ -407,7 +422,14 @@ private fun savedOffsets(bookmarks: List<app.dinle.data.db.BookmarkEntity>, chap
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ReaderTopBar(book: Book?, chapterIndex: Int, onBack: () -> Unit, onContents: () -> Unit, onText: () -> Unit) {
+private fun ReaderTopBar(
+    book: Book?,
+    chapterIndex: Int,
+    onBack: () -> Unit,
+    onSearch: () -> Unit,
+    onContents: () -> Unit,
+    onText: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     // Pinned (D14): the viewport height must not change while a chapter is shown.
     TopAppBar(
@@ -434,6 +456,10 @@ private fun ReaderTopBar(book: Book?, chapterIndex: Int, onBack: () -> Unit, onC
             }
         },
         actions = {
+            // v1.4 rc2 §13.4: search sits directly left of Contents.
+            IconButton(onClick = onSearch, enabled = book != null) {
+                Icon(painterResource(R.drawable.ic_search), contentDescription = stringResource(R.string.reader_search))
+            }
             IconButton(onClick = onContents, enabled = book != null) {
                 Icon(painterResource(R.drawable.ic_toc), contentDescription = stringResource(R.string.reader_contents))
             }

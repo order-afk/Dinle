@@ -134,6 +134,9 @@ class ReaderViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
+    /** v1.4 rc2 §13.4: in-book search; chapter texts come from the cache without entering its LRU. */
+    val search: BookSearch = BookSearch(viewModelScope, { _state.value.book }, { book, index -> cache.read(book, index) })
+
     /** A jump asked for before the book finished loading (the reader opened from a saved quote). */
     private var pendingJump: ReaderJump? = null
 
@@ -216,6 +219,19 @@ class ReaderViewModel(
     }
 
     fun closeSentenceActions() = _state.update { it.copy(actionSegment = null) }
+
+    /**
+     * v1.4 rc2 §13.2 "Listen from here": play from sentence [segmentIndex] of the displayed chapter. The index comes
+     * from the long-press (`segmentAtBlockOffset`), so a paragraph continued from the previous page names the right
+     * sentence. It is §3.1 rule 1 (the anchor wins), and the reader follows the voice from there.
+     */
+    fun listenFrom(segmentIndex: Int) {
+        val st = _state.value
+        val chapter = st.chapter ?: return
+        if (segmentIndex !in chapter.segments.indices) return
+        _state.update { it.copy(selectedSegment = null, actionSegment = null, follow = true) }
+        controller.play(bookId, SegmentRef(st.chapterIndex, segmentIndex))
+    }
 
     /** v1.2: the long-pressed sentence's text (copy, pronunciation preview). */
     fun sentenceText(segmentIndex: Int): String? {
