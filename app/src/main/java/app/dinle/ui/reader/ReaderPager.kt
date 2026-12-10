@@ -1,12 +1,15 @@
 package app.dinle.ui.reader
 
+import android.os.SystemClock
 import android.util.Log
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,14 +23,17 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -47,6 +53,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -64,21 +71,26 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.dinle.R
 import app.dinle.core.model.Book
 import app.dinle.core.model.ChapterText
 import app.dinle.ui.reader.paging.ChapterPaginator
 import app.dinle.ui.reader.paging.PageFragment
+import app.dinle.ui.reader.paging.PageJumpHistory
 import app.dinle.ui.reader.paging.PageSlice
+import app.dinle.ui.reader.paging.PagerOverlayLayout
 import app.dinle.ui.reader.paging.PagerPages
 import app.dinle.ui.reader.paging.TapZone
 import app.dinle.ui.reader.paging.TextMeasurerBlockMeasurer
 import app.dinle.ui.reader.paging.blockLocalOffset
-import app.dinle.ui.reader.paging.followTargetPage
+import app.dinle.ui.reader.paging.followVoiceTarget
 import app.dinle.ui.reader.paging.fragmentMarks
 import app.dinle.ui.reader.paging.pageFragments
 import app.dinle.ui.reader.paging.pageIndexFor
+import app.dinle.ui.reader.paging.pendingSplitTurn
 import app.dinle.ui.reader.paging.readerPageGeometry
+import app.dinle.ui.reader.paging.splitTurnArmed
 import app.dinle.ui.reader.paging.tapZone
 import app.dinle.ui.theme.TABULAR_NUMS
 import kotlinx.coroutines.CancellationException
@@ -96,7 +108,7 @@ private val PAGE_SIDE_PADDING = 24.dp
 private val PAGE_TOP_PADDING = 16.dp
 
 /** The page indicator's band under the page area; never part of the paginated height. */
-private val INDICATOR_HEIGHT = 32.dp
+private val INDICATOR_HEIGHT = PagerOverlayLayout.INDICATOR_DP.dp
 
 /** Page 1's compact chapter header ("Chapter n of m", the title, a rule); passed to the paginator as its reserve. */
 private val HEADER_RESERVE = 88.dp
@@ -122,7 +134,12 @@ internal fun ReaderPager(
     onBack: () -> Unit,
     savedStarts: Set<Int>,
     onToggleChrome: () -> Unit,
+    /** §13.3: the scrubber exists only while the chrome shows. */
+    chromeVisible: Boolean,
 ) {
+    // Saveable here, above the pagination: rotation re-paginates (ChapterPages leaves composition meanwhile), and an
+    // open "Go to page" dialog should survive it. ReaderScreen keys this per chapter, so a chapter change closes it.
+    val goToOpen = rememberSaveable { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val pageWidthPx = with(density) { minOf(maxWidth, PAGE_MAX_WIDTH).roundToPx() }
@@ -134,10 +151,17 @@ internal fun ReaderPager(
         if (slices == null) {
             // Never a stale page: until this chapter is paginated for this box and style, only a spinner.
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(32.dp), strokeWidth = 3.dp)
+            // "Return to audio" must not vanish while a font change re-paginates.
+            PagerChipsRow(
+                backPage = null, onBack = {}, returnVisible = listen.active && !state.follow, onReturn = vm::returnToAudio,
+                scrubberShown = false, modifier = Modifier.align(Alignment.BottomCenter),
+            )
         } else {
             ChapterPages(
                 book, state, chapter, listen, bookStyle, vm, probe, onBack, savedStarts, onToggleChrome, slices,
                 pagerHeight = with(density) { pagerHeightPx.toDp() },
+                chromeVisible = chromeVisible,
+                goToOpen = goToOpen,
             )
         }
     }
@@ -195,8 +219,11 @@ private fun paginate(key: PaginationKey, resolver: FontFamily.Resolver, density:
 
 /** Plain flags read from gesture and lifecycle callbacks; not state, nothing recomposes on them. */
 private class PagerFlags {
-    /** Set around follow's animateScrollToPage, so it is never taken for the user (spec §3.1). */
-    var programmatic: Boolean = false
+    /**
+     * How many voice-driven animations (follow, the §13.1 split turn) are running, so neither is taken for the user
+     * (spec §3.1). A count, not a flag: one finishing must not clear the guard while the other still runs.
+     */
+    var programmatic: Int = 0
 
     /** The user turned a page that is not saved yet (MANUAL write after 800 ms idle, or at stop). */
     var unsaved: Boolean = false
@@ -216,6 +243,8 @@ private fun ChapterPages(
     onToggleChrome: () -> Unit,
     slices: List<PageSlice>,
     pagerHeight: Dp,
+    chromeVisible: Boolean,
+    goToOpen: MutableState<Boolean>,
 ) {
     val chapterIndex = state.chapterIndex
     val pages = PagerPages(hasPrevious = chapterIndex > 0, sliceCount = slices.size)
@@ -245,23 +274,50 @@ private fun ChapterPages(
         vm.restoreDone()
     }
 
-    // §3.1 TTS follow: animate to the audible sentence's page, guarded so the drag listener never sees it as the user.
+    // A voice-driven page turn: animated, and guarded so the drag listener never sees it as the user.
+    suspend fun voiceTurn(slice: Int) {
+        flags.programmatic++
+        try {
+            pagerState.animateScrollToPage(pages.pagerPageOf(slice))
+        } finally {
+            flags.programmatic--
+        }
+    }
+
+    val speed = vm.settings.collectAsStateWithLifecycle().value.speed
+    val audible = listen.current?.takeIf { it.chapterIndex == chapterIndex }
+
+    // §3.1 TTS follow: show the audible sentence's page. Keyed on the sentence start only, so it never re-runs on a
+    // page settle or an anchor update; when it does re-run mid-sentence (resume, Return to audio, a fresh pager after
+    // re-pagination), the §13.1 estimate keeps a page the split turn already reached instead of pulling back.
     val followStart = spoken?.start?.takeIf { listen.active && state.follow && state.restore == null }
     LaunchedEffect(followStart, pagerState) {
         val current = pages.sliceIndexOf(pagerState.currentPage) ?: -1
-        val target = followTargetPage(slices, followStart, current) ?: return@LaunchedEffect
-        flags.programmatic = true
-        try {
-            pagerState.animateScrollToPage(pages.pagerPageOf(target))
-        } finally {
-            flags.programmatic = false
-        }
+        val turns = if (followStart != null && spoken != null) vm.splitTurns(slices, spoken.start, spoken.end, speed) else emptyList()
+        val elapsed = audible?.let(vm::sentenceElapsedMs) ?: 0L
+        val target = followVoiceTarget(slices, followStart, turns, elapsed, current) ?: return@LaunchedEffect
+        voiceTurn(target)
+    }
+
+    // §13.1: a sentence split across pages turns the page when the voice is estimated to cross the boundary. Every
+    // key that changes the estimate or the permission re-keys (cancels) the wait: a new sentence, pause or
+    // buffering, a speed change, re-pagination, a settled page (the turn itself, or the user's), follow turning off
+    // (a user swipe, tap turn, scrubber or dialog jump) and a pending restore.
+    val settledSlice = pages.sliceIndexOf(pagerState.settledPage)
+    LaunchedEffect(audible, listen.status, speed, slices, settledSlice, state.follow, state.restore, pagerState) {
+        if (!splitTurnArmed(listen.status, state.follow, state.restore != null, audible, chapterIndex)) return@LaunchedEffect
+        val seg = audible?.let { chapter.segments.getOrNull(it.segmentIndex) } ?: return@LaunchedEffect
+        val current = settledSlice ?: return@LaunchedEffect
+        val turns = vm.splitTurns(slices, seg.start, seg.end, speed)
+        val next = pendingSplitTurn(turns, current, vm.sentenceElapsedMs(audible)) ?: return@LaunchedEffect
+        delay(next.delayMs)
+        voiceTurn(next.pageIndex)
     }
 
     // A user swipe turns follow off while listening (the Return to audio chip appears) and marks the page unsaved.
     LaunchedEffect(pagerState) {
         pagerState.interactionSource.interactions.collect {
-            if (it is DragInteraction.Start && !flags.programmatic) {
+            if (it is DragInteraction.Start && flags.programmatic == 0) {
                 flags.unsaved = true
                 vm.onUserDrag()
             }
@@ -304,11 +360,32 @@ private fun ChapterPages(
         scope.launch { pagerState.animateScrollToPage(target) }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxWidth().height(pagerHeight),
-        ) { page ->
+    // §13.3 "Back to page X": the last scrubber or dialog jump. Remembered with the pager, so a re-pagination (new
+    // page numbers) drops it; ReaderScreen keys the pager per chapter, so a chapter change drops it too.
+    var jump by remember(pagerState) { mutableStateOf<PageJumpHistory?>(null) }
+    LaunchedEffect(jump) {
+        val shown = jump ?: return@LaunchedEffect
+        delay(shown.remainingMs(SystemClock.elapsedRealtime()))
+        if (jump === shown) jump = null
+    }
+
+    // A scrubber, dialog or chip jump is the user's: like a swipe it breaks follow while listening and is saved after
+    // 800 ms idle (the settled-page collector). It goes straight to the page: animating through 80 pages helps nobody.
+    fun userJump(slice: Int, record: Boolean) {
+        val from = pages.sliceIndexOf(pagerState.currentPage)
+        if (slice == from) return
+        flags.unsaved = true
+        vm.onUserDrag()
+        // A new jump replaces the chip; the chip's own way back clears it.
+        jump = if (record && from != null) PageJumpHistory.recordJump(from, slice, SystemClock.elapsedRealtime()) else null
+        scope.launch { pagerState.scrollToPage(pages.pagerPageOf(slice)) }
+    }
+
+    val currentSlice = pages.sliceIndexOf(pagerState.currentPage)
+    val scrubberShown = PagerOverlayLayout.scrubberShown(chromeVisible, slices.size)
+
+    Box(Modifier.fillMaxSize()) {
+        PagerColumn(pagerState, pagerHeight, currentSlice, slices.size, onOpenGoTo = { goToOpen.value = true }) { page ->
             PageGestures(onTurn = ::turn, onToggleChrome = onToggleChrome) { hitTester ->
                 val slice = pages.sliceIndexOf(page)
                 when {
@@ -324,16 +401,103 @@ private fun ChapterPages(
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().height(INDICATOR_HEIGHT), contentAlignment = Alignment.Center) {
-            val slice = pages.sliceIndexOf(pagerState.currentPage)
-            if (slice != null) {
-                Text(
-                    stringResource(R.string.reader_page_of, slice + 1, slices.size),
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = TABULAR_NUMS),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        // Overlays over the page area's bottom: none resizes the pager, so none re-paginates (D14). Composed only
+        // while the chrome shows: hidden, the scrubber takes no touches and has no TalkBack node (§13.8 case 3).
+        if (scrubberShown && currentSlice != null) {
+            PageScrubber(
+                currentPage = currentSlice,
+                pageCount = slices.size,
+                onJump = { userJump(it, record = true) },
+                railMaxWidth = PAGE_MAX_WIDTH,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = INDICATOR_HEIGHT),
+            )
         }
+        PagerChipsRow(
+            backPage = jump?.back()?.plus(1),
+            onBack = { jump?.back()?.let { userJump(it, record = false) } },
+            returnVisible = listen.active && !state.follow,
+            onReturn = vm::returnToAudio,
+            scrubberShown = scrubberShown,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    }
+
+    if (goToOpen.value && currentSlice != null) {
+        GoToPageDialog(
+            currentPage = currentSlice,
+            pageCount = slices.size,
+            onGo = { page ->
+                goToOpen.value = false
+                userJump(page, record = true)
+            },
+            onDismiss = { goToOpen.value = false },
+        )
+    }
+}
+
+/** The pager over the `Page X of Y` band; the band is the only part of the page area that is not a page. */
+@Composable
+private fun PagerColumn(
+    pagerState: PagerState,
+    pagerHeight: Dp,
+    currentSlice: Int?,
+    sliceCount: Int,
+    onOpenGoTo: () -> Unit,
+    page: @Composable (Int) -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxWidth().height(pagerHeight),
+        ) { page(it) }
+        Box(Modifier.fillMaxWidth().height(INDICATOR_HEIGHT), contentAlignment = Alignment.Center) {
+            if (currentSlice != null) PageIndicator(currentSlice, sliceCount, onOpenGoTo)
+        }
+    }
+}
+
+/**
+ * `Page X of Y` (spec §3.1), also the way into "Go to page" (§13.3): a button for TalkBack, with a 48 dp target
+ * although its band is 32 dp (the target overhangs the band; the scrubber above, drawn later, keeps its own touches).
+ */
+@Composable
+private fun PageIndicator(slice: Int, count: Int, onClick: () -> Unit) {
+    val goTo = stringResource(R.string.reader_go_to_page)
+    Box(
+        Modifier
+            .minimumInteractiveComponentSize()
+            .clickable(role = Role.Button, onClickLabel = goTo, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            stringResource(R.string.reader_page_of, slice + 1, count),
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = TABULAR_NUMS),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * §13.3: "Back to page X" ([backPage], 1-based, null while hidden) and "Return to audio" in one bottom-centred row,
+ * so they never overlap. Above the scrubber while it shows, else just above the page indicator.
+ */
+@Composable
+private fun PagerChipsRow(
+    backPage: Int?,
+    onBack: () -> Unit,
+    returnVisible: Boolean,
+    onReturn: () -> Unit,
+    scrubberShown: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier.padding(bottom = PagerOverlayLayout.chipsBottomDp(scrubberShown).dp),
+        horizontalArrangement = Arrangement.spacedBy(PagerOverlayLayout.chipsGapDp(backPage != null, returnVisible).dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BackToPageChip(backPage, onBack)
+        ReturnPill(visible = returnVisible, onClick = onReturn)
     }
 }
 

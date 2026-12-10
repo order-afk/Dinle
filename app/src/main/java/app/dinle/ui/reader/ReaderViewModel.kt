@@ -1,5 +1,6 @@
 package app.dinle.ui.reader
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.ViewModel
@@ -33,7 +34,11 @@ import app.dinle.playback.PlaybackEngine
 import app.dinle.playback.PlaybackEvent
 import app.dinle.playback.ProfileResolver
 import app.dinle.ui.nav.ReaderJump
+import app.dinle.ui.reader.paging.CompletedSentence
 import app.dinle.ui.reader.paging.PageSlice
+import app.dinle.ui.reader.paging.PageTurn
+import app.dinle.ui.reader.paging.SentenceClock
+import app.dinle.ui.reader.paging.SplitSentenceTurnScheduler
 import app.dinle.ui.reader.paging.anchorAfterSettle
 import app.dinle.ui.reader.paging.firstSentenceStartOn
 import app.dinle.ui.reader.paging.modeSwitchAnchor
@@ -158,7 +163,25 @@ class ReaderViewModel(
     var anchorOffset: Int = 0
         private set
 
+    /**
+     * v1.4 rc2 §13.1: the audible time spent in the current sentence and the calibrated reading rate. One of each per
+     * reader, so the calibration survives chapter changes and page-flip mode switches. Touched on the main thread
+     * only (the listen collector below and the pager's effects).
+     */
+    private val sentenceClock = SentenceClock()
+    private val turnScheduler = SplitSentenceTurnScheduler()
+
+    /** The sentence [sentenceClock] last saw, so a pager that runs ahead of the collector never reads a stale time. */
+    private var clockRef: SegmentRef? = null
+
     init {
+        // §13.1: feed the clock every state (and speed), from the start, independent of the book load below.
+        viewModelScope.launch {
+            combine(listen, settingsRepository.settings.map { it.speed }.distinctUntilChanged(), ::Pair).collect { (l, speed) ->
+                clockRef = l.current
+                sentenceClock.onState(l.status, l.current, speed, SystemClock.elapsedRealtime())?.let(::calibrate)
+            }
+        }
         viewModelScope.launch {
             val stored = books.book(bookId)?.takeIf { opensInReader(books.isEpubMissing(bookId)) }
             if (stored == null) {
@@ -368,6 +391,30 @@ class ReaderViewModel(
         val l = listen.value
         anchorOffset = modeSwitchAnchor(chapter, anchorOffset, l.active, l.current)
         if (mode == PageFlipMode.VERTICAL) _state.update { it.copy(restore = restoreTarget(chapter, anchorOffset)) }
+    }
+
+    /**
+     * v1.4 rc2 §13.1: audible ms already heard of sentence [ref]; 0 while the clock has not seen [ref] yet (the
+     * sentence has only just become audible).
+     */
+    fun sentenceElapsedMs(ref: SegmentRef): Long =
+        if (ref == clockRef) sentenceClock.elapsedMs(SystemClock.elapsedRealtime()) else 0L
+
+    /**
+     * v1.4 rc2 §13.1: every estimated mid-sentence turn for the sentence `[segStart, segEnd)` at [speed], one per page
+     * boundary of [slices] inside it, in order. Empty when the sentence is on one page.
+     */
+    fun splitTurns(slices: List<PageSlice>, segStart: Int, segEnd: Int, speed: Float): List<PageTurn> =
+        turnScheduler.turnsFor(slices, segStart, segEnd, speed)
+
+    /**
+     * §13.1 calibration: a sentence heard without interruption into its successor teaches the reading rate. Only a
+     * sentence of the displayed chapter can be measured in characters (the only ChapterText held here).
+     */
+    private fun calibrate(done: CompletedSentence) {
+        val chapter = _state.value.chapter?.takeIf { it.chapterIndex == done.ref.chapterIndex } ?: return
+        val seg = chapter.segments.getOrNull(done.ref.segmentIndex) ?: return
+        turnScheduler.recordSentence(seg.end - seg.start, done.audibleMs, done.speed)
     }
 
     /** A user drag (never a programmatic scroll) during playback stops following the voice. */
