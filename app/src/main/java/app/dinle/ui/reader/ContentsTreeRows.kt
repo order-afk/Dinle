@@ -66,3 +66,12 @@ internal fun isNumberedTree(contents: List<TocNode>?, chapters: List<Chapter>): 
 
 /** The row's own title, or null when blank: the sheet then shows "Chapter n" with `chapterIndex + 1`. */
 internal fun rowTitleOrNull(node: TocNode): String? = node.title.takeIf { it.isNotBlank() }
+
+/** Indent levels drawn; deeper rows stay at this level so a 360 dp sheet keeps room for the title. */
+internal const val MAX_INDENT_LEVELS: Int = 4
+
+/**
+ * §14.1: a row's start padding, 16 dp plus 16 dp per level. Capped at [MAX_INDENT_LEVELS], so a depth-8 entry does
+ * not eat 144 dp of a phone-width sheet; its place in the tree still shows through the expanded branch above it.
+ */
+internal fun rowIndentDp(depth: Int): Int = 16 + 16 * depth.coerceIn(0, MAX_INDENT_LEVELS)

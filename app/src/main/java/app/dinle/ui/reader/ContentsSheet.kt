@@ -226,7 +226,7 @@ private fun TreeRowItem(
                 .clickable(onClick = onOpen)
                 .semantics { if (state.isNotEmpty()) stateDescription = state }
                 .padding(
-                    start = (16 + 16 * row.depth).dp,
+                    start = rowIndentDp(row.depth).dp,
                     end = if (row.hasChildren) 0.dp else 16.dp,
                     top = 8.dp,
                     bottom = 8.dp,

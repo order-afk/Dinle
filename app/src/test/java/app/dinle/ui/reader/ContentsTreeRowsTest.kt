@@ -161,4 +161,13 @@ class ContentsTreeRowsTest {
         assertNull(rowTitleOrNull(node("   ", 3)))
         assertEquals("SCENE I", rowTitleOrNull(node("SCENE I", 1)))
     }
+
+    @Test
+    fun indentGrowsPerLevelAndStopsAtTheCap() {
+        assertEquals(16, rowIndentDp(0))
+        assertEquals(32, rowIndentDp(1))
+        assertEquals(16 + 16 * MAX_INDENT_LEVELS, rowIndentDp(MAX_INDENT_LEVELS))
+        assertEquals(rowIndentDp(MAX_INDENT_LEVELS), rowIndentDp(8))
+        assertEquals(16, rowIndentDp(-1))
+    }
 }
