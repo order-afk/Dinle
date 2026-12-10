@@ -1,5 +1,6 @@
 package app.dinle.ui.reader
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,13 +12,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
@@ -25,9 +23,13 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.dinle.R
+import app.dinle.core.epub.TocNavigation
 import app.dinle.core.epub.TocNode
 import app.dinle.core.model.Book
 import app.dinle.data.db.BookmarkEntity
@@ -115,8 +118,7 @@ fun ContentsSheet(
                 onOpenBookmark,
                 onDeleteBookmark,
             )
-            // CONTRACT: Wave 2A replaces this flat list with the §14.1 tree over `contents`.
-            else -> ChapterList(book, current, listen, onPick = { onOpenEntry(it, 0) })
+            else -> ChapterTree(book, current, currentOffset, listen, contents, audible, onOpenEntry)
         }
     }
 }
@@ -140,50 +142,135 @@ private fun TabLabel(text: String) {
     )
 }
 
+/**
+ * §14.1: the contents tree. Ancestors of the active entry start expanded and the list starts with that entry in
+ * view; a row's text opens its entry, its chevron only expands or collapses it.
+ */
 @Composable
-private fun ChapterList(book: Book, current: Int, listen: ListenState, onPick: (Int) -> Unit) {
+private fun ChapterTree(
+    book: Book,
+    current: Int,
+    currentOffset: Int,
+    listen: ListenState,
+    contents: List<TocNode>?,
+    audible: Pair<Int, Int>?,
+    onOpenEntry: (chapterIndex: Int, charOffset: Int) -> Unit,
+) {
+    val tree = remember(contents, book.chapters) { contents ?: TocNavigation.contentsTree(book.chapters, emptyList()) }
+    val numbered = remember(contents, book.chapters) { isNumberedTree(contents, book.chapters) }
+    val activePath = remember(tree, current, currentOffset) { TocNavigation.activePath(tree, current, currentOffset) }
+    val activeKey = tocKey(activePath)
+    val waveKey = remember(tree, audible, listen.engaged) {
+        audible?.takeIf { listen.engaged }?.let { (ch, off) -> tocKey(TocNavigation.activePath(tree, ch, off)) }
+    }
+    // Keyed on the tree's content: when `contents` arrives and replaces the loading fallback, the expansion and the
+    // scroll start over for the real tree (and its active branch). Equal data hashes equally across a restore.
+    key(remember(tree) { tree.hashCode() }) {
+        var expanded by rememberSaveable(saver = ExpandedSaver) { mutableStateOf(initialExpanded(activePath)) }
+        val rows = remember(tree, expanded) { visibleRows(tree, expanded) }
+        val listState = rememberLazyListState(initialFirstVisibleItemIndex = max(0, rowIndexFor(rows, activePath) - 2))
+        LazyColumn(state = listState) {
+            items(rows, key = { it.key }) { row ->
+                TreeRowItem(
+                    row = row,
+                    numbered = numbered,
+                    isActive = row.key == activeKey,
+                    isPlaying = row.key == waveKey,
+                    onOpen = { onOpenEntry(row.node.chapterIndex, row.node.charOffset) },
+                    onToggle = { expanded = if (row.isExpanded) expanded - row.key else expanded + row.key },
+                )
+            }
+        }
+    }
+}
+
+/** The expanded keys as a string list, which a `Bundle` keeps across rotation and process death. */
+private val ExpandedSaver: Saver<MutableState<Set<String>>, ArrayList<String>> = Saver(
+    save = { ArrayList(it.value) },
+    restore = { mutableStateOf(it.toSet()) },
+)
+
+/**
+ * One tree row: the text area (indented 16 dp a level) opens the entry; a parent's trailing chevron, a separate
+ * 48 dp target, only toggles it. v1.3's colours: `surfaceContainerLow`, the active entry in `primary`.
+ */
+@Composable
+private fun TreeRowItem(
+    row: TreeRow,
+    numbered: Boolean,
+    isActive: Boolean,
+    isPlaying: Boolean,
+    onOpen: () -> Unit,
+    onToggle: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
-    val currentLabel = stringResource(R.string.contents_current)
-    LazyColumn(state = rememberLazyListState(initialFirstVisibleItemIndex = max(0, current - 2))) {
-        itemsIndexed(book.chapters) { i, ch ->
-            val isCurrent = i == current
-            ListItem(
-                leadingContent = {
-                    Text(
-                        "${i + 1}",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TABULAR_NUMS),
-                        color = colors.onSurfaceVariant,
-                        modifier = Modifier.width(32.dp),
-                    )
-                },
-                headlineContent = {
-                    Text(
-                        ch.title.ifBlank { stringResource(R.string.chapter_number, i + 1) },
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (isCurrent) FontWeight.Medium else null,
-                        color = if (isCurrent) colors.primary else colors.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                trailingContent = if (listen.engaged && listen.current?.chapterIndex == i) {
-                    {
-                        Icon(
-                            painterResource(R.drawable.ic_graphic_eq),
-                            contentDescription = stringResource(R.string.contents_playing),
-                            tint = colors.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                } else {
-                    null
-                },
-                colors = ListItemDefaults.colors(containerColor = colors.surfaceContainerLow),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onPick(i) }
-                    .semantics { if (isCurrent) stateDescription = currentLabel },
+    val node = row.node
+    val title = rowTitleOrNull(node) ?: stringResource(R.string.chapter_number, node.chapterIndex + 1)
+    // "Current chapter, Expanded": both states on the one focusable text area.
+    val state = listOfNotNull(
+        if (isActive) stringResource(R.string.contents_current) else null,
+        when {
+            !row.hasChildren -> null
+            row.isExpanded -> stringResource(R.string.contents_expanded)
+            else -> stringResource(R.string.contents_collapsed)
+        },
+    ).joinToString(", ")
+    Row(
+        Modifier.fillMaxWidth().background(colors.surfaceContainerLow),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier
+                .weight(1f)
+                .heightIn(min = 56.dp)
+                .clickable(onClick = onOpen)
+                .semantics { if (state.isNotEmpty()) stateDescription = state }
+                .padding(
+                    start = (16 + 16 * row.depth).dp,
+                    end = if (row.hasChildren) 0.dp else 16.dp,
+                    top = 8.dp,
+                    bottom = 8.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (numbered) {
+                // v1.3's leading number: 32 dp of figures plus ListItem's 16 dp gap.
+                Text(
+                    "${node.chapterIndex + 1}",
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TABULAR_NUMS),
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.width(48.dp),
+                )
+            }
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (isActive) FontWeight.Medium else null,
+                color = if (isActive) colors.primary else colors.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
+            if (isPlaying) {
+                Icon(
+                    painterResource(R.drawable.ic_graphic_eq),
+                    contentDescription = stringResource(R.string.contents_playing),
+                    tint = colors.primary,
+                    modifier = Modifier.padding(start = 16.dp).size(20.dp),
+                )
+            }
+        }
+        if (row.hasChildren) {
+            IconButton(onClick = onToggle) {
+                Icon(
+                    painterResource(if (row.isExpanded) R.drawable.ic_expand_less else R.drawable.ic_expand_more),
+                    contentDescription = stringResource(
+                        if (row.isExpanded) R.string.cd_toc_collapse else R.string.cd_toc_expand,
+                        title,
+                    ),
+                    tint = colors.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -218,7 +305,7 @@ private fun SavedList(
                 ?: item.chapterTitleSnapshot?.takeIf { it.isNotBlank() }
                 ?: stringResource(R.string.chapter_number, item.chapterIndex + 1)
             val kind = if (item.isQuote) quoteLabel else bookmarkLabel
-            // A plain row: the deprecated ListItem overload is kept only for the unchanged chapter list.
+            // A plain row, like the contents tree's: not the deprecated ListItem overload.
             Row(
                 Modifier
                     .fillMaxWidth()
