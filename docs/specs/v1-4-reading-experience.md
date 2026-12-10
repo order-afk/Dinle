@@ -341,8 +341,8 @@ archive font entries (STORED, zip-slip, size, hash).
 ./gradlew :app:clean :app:assembleRelease -Pksp.incremental=false
 $ANDROID_HOME/build-tools/36.1.0/aapt2 dump permissions app/build/outputs/apk/release/app-release-unsigned.apk
 $ANDROID_HOME/build-tools/36.1.0/zipalign -c -P 16 -v 4 app/build/outputs/apk/release/app-release-unsigned.apk
-scripts/verify_release_apk.sh app/build/outputs/apk/release/app-release-unsigned.apk
+scripts/verify_release_apk.py app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
-Lint: 0 errors and no more warnings than v1.3.0. `verify_release_apk.sh` checks that every `res/font/*` file and
+Lint: 0 errors and no more warnings than v1.3.0. `verify_release_apk.py` checks that every `res/font/*` file and
 `drawable/media3_notification_small_icon` is in the release APK with its source size (fonts are stored byte-exact).
