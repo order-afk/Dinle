@@ -92,6 +92,7 @@ import app.dinle.core.model.ChapterText
 import app.dinle.core.model.TextSegment
 import app.dinle.core.tts.EngineKind
 import app.dinle.data.db.BookmarkKind
+import app.dinle.fonts.resolveReaderFont
 import app.dinle.playback.PlaybackEvent
 import app.dinle.playback.ResourceGovernor
 import app.dinle.ui.nav.ReaderJump
@@ -159,6 +160,8 @@ fun ReaderScreen(
     // §4.6: the whole reader (bars, sheets, dialogs) takes the reader theme's palette.
     val palette = settings.readerTheme.resolve(systemDark)
     SystemBarsFor(palette, systemDark)
+    // v1.4 §5: the reader window's own brightness; restored to the system's when the reader leaves.
+    ReaderWindowBrightness(settings, palette)
     DinleTheme(palette) {
         ReaderContent(container, vm, onBack, onOpenModels)
     }
@@ -213,6 +216,12 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
     val book = state.book
     val chapter = state.chapter
     val engine = listen.engine ?: settings.engine
+    // v1.4 §4.1: the chosen font; an id that no longer resolves (deleted custom font) reads as Literata.
+    val fontRepository = container.customFontRepository
+    val customFonts by fontRepository.fonts.collectAsStateWithLifecycle()
+    val readerFont = remember(settings.fontId, customFonts) {
+        resolveReaderFont(settings.fontId, customFonts, fontRepository::loadFamily)
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -250,7 +259,10 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
                 )
                 book == null || chapter == null -> Loading(Modifier.align(Alignment.Center))
                 else -> {
-                    val bookStyle = bookTextStyle(settings.fontScale, settings.lineHeight, rememberReaderTextShaping(book.language), MaterialTheme.colorScheme.onSurface)
+                    val bookStyle = bookTextStyle(
+                        settings.fontScale, settings.lineHeight, rememberReaderTextShaping(book.language),
+                        MaterialTheme.colorScheme.onSurface, readerFont.family,
+                    )
                     // key: a new chapter gets a fresh list state and layout cache.
                     key(state.chapterIndex) {
                         ChapterList(book, state, chapter, listen, bookStyle, vm, probe, onBack, savedOffsets(bookmarks, state.chapterIndex))
@@ -262,6 +274,8 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
                     )
                 }
             }
+            // v1.4 §5: an overlay below the pinned top bar; it never moves the text (D14).
+            BrightnessStrip(settings, vm::updateSettings, Modifier.align(Alignment.TopCenter))
         }
     }
 
@@ -278,7 +292,7 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
                 onDismiss = { sheet = null },
             )
         }
-        ReaderSheet.Text -> TextThemeSheet(settings, vm, onDismiss = { sheet = null })
+        ReaderSheet.Text -> TextThemeSheet(settings, vm, container.customFontRepository, onDismiss = { sheet = null })
         ReaderSheet.Listening -> ListeningSheet(
             listen, engine, settings.speed, voice, vm,
             pronunciationRuleCount = ruleCount,

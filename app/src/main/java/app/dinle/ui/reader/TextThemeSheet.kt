@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import app.dinle.R
 import app.dinle.data.Settings
+import app.dinle.fonts.CustomFontRepository
 import app.dinle.ui.common.DinleSheet
 import app.dinle.ui.common.SectionTitle
 import app.dinle.ui.common.Stepper
@@ -11,9 +12,12 @@ import app.dinle.ui.common.ThemeSwatches
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** Spec §10.5: theme, text size and line spacing, applied live (recomposition and reflow only). */
+/**
+ * Spec §10.5: theme, text size and line spacing, applied live (recomposition and reflow only). v1.4 adds the font
+ * picker ([fonts]: bundled plus imported) and page turning; both are settings edits through [vm].
+ */
 @Composable
-fun TextThemeSheet(settings: Settings, vm: ReaderViewModel, onDismiss: () -> Unit) {
+fun TextThemeSheet(settings: Settings, vm: ReaderViewModel, fonts: CustomFontRepository, onDismiss: () -> Unit) {
     DinleSheet(title = stringResource(R.string.reader_text_and_theme), onDismiss = onDismiss) {
         SectionTitle(stringResource(R.string.theme_title))
         ThemeSwatches(selected = settings.readerTheme, onSelect = vm::setReaderTheme)

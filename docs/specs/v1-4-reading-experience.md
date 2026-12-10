@@ -296,8 +296,11 @@ This spec; the 36 new `res/font/` files; `app/build.gradle.kts` version.
 ### Orchestrator, between waves (commit `v1.4: wave 1 merge and wave 2 contracts`)
 
 Merge Wave 1; add all §8 strings (EN/TR); make `ReaderViewModel.updateSettings` public; give `TextThemeSheet` its
-v1.4 signature `TextThemeSheet(settings, vm, fonts: CustomFontRepository, onDismiss)` and add stub
-`BrightnessStrip(...)` / `ReaderWindowBrightness(...)` composables with their final signatures for Wave 2.
+v1.4 signature `TextThemeSheet(settings, vm, fonts: CustomFontRepository, onDismiss)`; add the stubs
+`BrightnessStrip(settings, onUpdate: ((Settings) -> Settings) -> Unit, modifier)` (palette from `LocalPalette`) and
+`ReaderWindowBrightness(settings, palette)`, already called from `ReaderScreen`; resolve `settings.fontId` in
+`ReaderContent` (`resolveReaderFont(...)`) and pass the family to `bookTextStyle`. The paginator's cut also moves back
+to a word start when an automatic hyphen would split a word across pages.
 
 ### Wave 2 (parallel)
 

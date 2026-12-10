@@ -39,6 +39,19 @@ class ChapterPaginatorTest {
         assertEquals(listOf(0, chapter.blocks[2].start), slices.map { it.startCharOffset })
     }
 
+    @Test fun aPageNeverEndsInsideAHyphenatedWord() {
+        // Like Hyphens.Auto, this measurer starts a line every 10 chars, even inside a word. "abc " repeats every 4
+        // chars, so the 3-line cut at 30 falls inside a word ("ab|c"): the page ends at that word's start, 28.
+        val hyphenating = object : BlockMeasurer {
+            override fun measure(text: String, kind: BlockKind, maxWidthPx: Int): MeasuredText =
+                FakeMeasured(IntArray((text.length + 9) / 10) { it * 10 }, 20f)
+        }
+        val chapter = chapterOf(PARAGRAPH to List(30) { "abc" }.joinToString(" "))
+        val slices = paginateChecked(chapter, tenLines.copy(pageHeightPx = 60f), hyphenating)
+        assertEquals(28, slices.first().endCharOffset)
+        slices.drop(1).forEach { assertEquals("page starts at a word: $it", ' ', chapter.text[it.startCharOffset - 1]) }
+    }
+
     @Test fun aLongBlockIsSplitAtLineStarts() {
         val chapter = chapterOf(PARAGRAPH to words(50)) // 25 lines of 10 chars
         assertEquals(

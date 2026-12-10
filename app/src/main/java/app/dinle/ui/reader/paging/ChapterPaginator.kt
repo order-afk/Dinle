@@ -115,7 +115,7 @@ class ChapterPaginator(private val measurer: BlockMeasurer) {
             var k = fitting
             var attempt = 0
             while (k >= 1) {
-                val cut = s + m.lineStart(k)
+                val cut = wordSafe(s, s + m.lineStart(k))
                 if (cut > s) {
                     val fragment = measurer.measure(text.substring(s, cut), kind, width)
                     if (fragment.height <= limit) return cut
@@ -124,6 +124,19 @@ class ChapterPaginator(private val measurer: BlockMeasurer) {
                 attempt++
             }
             return if (hasContent) -1 else forcedCut(window)
+        }
+
+        /**
+         * With `Hyphens.Auto` a line can start inside a word (after an automatic hyphen). Drawn alone, the fragment
+         * would end mid-word without the hyphen and the next page would start with a word stub, so the cut moves back
+         * to that word's start. When the whole fragment is one word, the cut stays: progress beats typography.
+         */
+        private fun wordSafe(s: Int, cut: Int): Int {
+            if (cut <= s || cut >= text.length) return cut
+            if (!text[cut - 1].isLetterOrDigit() || !text[cut].isLetterOrDigit()) return cut
+            var i = cut - 1
+            while (i > s && !text[i - 1].isWhitespace()) i--
+            return if (i > s) i else cut
         }
 
         /** One line on a page of its own: the line is taller than the room a page offers. */

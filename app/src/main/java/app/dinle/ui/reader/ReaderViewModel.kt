@@ -376,7 +376,8 @@ class ReaderViewModel(
         return viewportAnchorOffset(chapter, viewport.firstBlock, lineStart)
     }
 
-    private fun updateSettings(transform: (Settings) -> Settings) {
+    /** v1.4: reader preferences (font, page turning, brightness) are plain settings edits made from the sheets. */
+    fun updateSettings(transform: (Settings) -> Settings) {
         viewModelScope.launch { settingsRepository.update(transform) }
     }
 
