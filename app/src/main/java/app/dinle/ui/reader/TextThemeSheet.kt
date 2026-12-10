@@ -1,10 +1,38 @@
 package app.dinle.ui.reader
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.dinle.R
+import app.dinle.data.PageFlipMode
 import app.dinle.data.Settings
 import app.dinle.fonts.CustomFontRepository
+import app.dinle.fonts.ReaderFont
+import app.dinle.fonts.resolveReaderFont
 import app.dinle.ui.common.DinleSheet
 import app.dinle.ui.common.SectionTitle
 import app.dinle.ui.common.Stepper
@@ -18,16 +46,87 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun TextThemeSheet(settings: Settings, vm: ReaderViewModel, fonts: CustomFontRepository, onDismiss: () -> Unit) {
+    var pickerOpen by rememberSaveable { mutableStateOf(false) }
+    val customFonts by fonts.fonts.collectAsStateWithLifecycle()
+    // The same resolution as the reader, so the row names the face the book is actually drawn in.
+    val current = remember(settings.fontId, customFonts) {
+        resolveReaderFont(settings.fontId, customFonts, fonts::loadFamily)
+    }
+
     DinleSheet(title = stringResource(R.string.reader_text_and_theme), onDismiss = onDismiss) {
         SectionTitle(stringResource(R.string.theme_title))
         ThemeSwatches(selected = settings.readerTheme, onSelect = vm::setReaderTheme)
+        CurrentFontRow(current, onClick = { pickerOpen = true })
         TextSteppers(
             fontScale = settings.fontScale,
             lineHeight = settings.lineHeight,
             onFontScale = vm::setFontScale,
             onLineHeight = vm::setLineHeight,
         )
+        PageFlipChoice(settings.pageFlipMode) { mode -> vm.updateSettings { it.copy(pageFlipMode = mode) } }
     }
+
+    if (pickerOpen) {
+        FontPickerSheet(
+            selectedId = current.id,
+            fonts = fonts,
+            onSelect = { id -> vm.updateSettings { it.copy(fontId = id) } },
+            onDismiss = { pickerOpen = false },
+        )
+    }
+}
+
+/** "Font" with the current face's name drawn in that face; opens the picker. */
+@Composable
+private fun CurrentFontRow(font: ReaderFont, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .heightIn(min = 56.dp)
+            .clickable(role = Role.Button, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.font_title), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Text(
+            font.displayName,
+            style = MaterialTheme.typography.bodyLarge.copy(fontFamily = font.family),
+            color = colors.primary,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false).widthIn(max = 200.dp),
+        )
+        Icon(
+            painterResource(R.drawable.ic_chevron_right),
+            contentDescription = null,
+            tint = colors.onSurfaceVariant,
+            modifier = Modifier.padding(start = 8.dp),
+        )
+    }
+}
+
+/** v1.4 spec §3.1: scrolling (the v1.3 reader) or swiped pages. */
+@Composable
+private fun PageFlipChoice(selected: PageFlipMode, onSelect: (PageFlipMode) -> Unit) {
+    SectionTitle(stringResource(R.string.reader_page_flip))
+    val modes = PageFlipMode.entries
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        modes.forEachIndexed { i, mode ->
+            SegmentedButton(
+                selected = mode == selected,
+                onClick = { onSelect(mode) },
+                shape = SegmentedButtonDefaults.itemShape(i, modes.size),
+                label = { Text(stringResource(mode.labelRes())) },
+            )
+        }
+    }
+}
+
+private fun PageFlipMode.labelRes(): Int = when (this) {
+    PageFlipMode.VERTICAL -> R.string.page_flip_vertical
+    PageFlipMode.HORIZONTAL -> R.string.page_flip_horizontal
 }
 
 /** Text size and line spacing steppers; [onFontScale] and [onLineHeight] take a ±0.1 step. Shared with Settings. */
