@@ -431,6 +431,26 @@ per page (a press is a tap or a long-press, never both).
     a row opens its sentence in both modes. Reset: `adb shell wm size reset && adb shell wm density reset && adb shell
     settings put system font_scale 1.0`.
 
+15. **[B+D] Contents tree (rc3).** Open a Hamlet-style EPUB (cover first, ACT → SCENE nav): Contents › Chapters
+    shows the book's own titles, no "1 Chapter 1". The branch holding the current place is expanded and its row
+    highlighted, with the wave icon on the audible entry while listening. Tap a 48 dp chevron: ACT I opens to
+    SCENE I–V; TalkBack reads "Expand ACT I" / "Genişlet: ACT I" and the state "Expanded" / "Açık". Tap SCENE III
+    in Pages and in Scroll mode: the reader lands on that scene's heading. While listening, the same tap detaches
+    follow and "Return to audio" shows. A book with no TOC, or a broken one: a numbered flat list, no crash. Open
+    Contents during the first second after opening a large book: the list appears without a crash. Rotate with a
+    branch open: the sheet survives.
+16. **[A+C] Compact page row (rc3).** Pages mode with the chrome visible: one row of about 40 dp, `‹ X` (only after a
+    jump), a slim neutral slider, and `5 / 158`. No Ember anywhere on the row; the ListenBar below it keeps its
+    divider and Ember. Drag the thumb: a bubble shows the target page and the page moves only on release; then `‹ 5`
+    appears at the left, with no floating chip. TalkBack on `‹ 5` reads "Back to page 5" / "5. sayfaya dön"; a tap
+    returns and the link goes away. Change font size, rotate or move to another chapter: the link is cleared. Tap
+    `5 / 158`: Go to page opens. While listening, jump: "Return to audio" sits above the row and never overlaps it.
+    Middle tap hides the chrome: only a passive `5 / 158` stays, TalkBack finds no slider or link, and the text does
+    not move; `adb shell uiautomator dump` shows no clickable node in the band. A one-page chapter: no slider.
+    Check in Paper, Ink and Ember (night) themes.
+17. **[B+D] First open (rc3).** Import a cover-first book and open it for the first time: the reader lands on the
+    first real text, not the cover. Read a page, force-stop, reopen: the saved place, not the landing point.
+
 ## 13. v1.4.0-rc2: device-test fixes and reader navigation
 
 Same branch, same release: `versionCode = 5`, `versionName = "1.4.0"`. Every §1 invariant still holds: frozen playback
@@ -810,3 +830,25 @@ an `onOpenEntry(chapterIndex, charOffset)` callback.
    unchanged.
 6. On first open of an unread cover-first book, the reader lands on the first real text. A book with a saved
    position opens there, unchanged.
+
+### 14.7 Gate results (2026-12-10, `5efff50`)
+
+| Check | Result |
+|---|---|
+| `./gradlew :core:test --rerun :app:testDebugUnitTest --rerun -Pksp.incremental=false` | core 225 passed (180 rc2 + 45), app 631 passed (608 rc2 + 23); 0 failures, 0 errors, 0 skipped; 0 compiler warnings |
+| `./gradlew :app:lintDebug` | 0 errors, 6 warnings: exactly the v1.3 baseline |
+| `./gradlew :app:clean :app:assembleRelease -Pksp.incremental=false` | BUILD SUCCESSFUL (APK 37.5 MB) |
+| `aapt2 dump permissions` | FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK, WAKE_LOCK, POST_NOTIFICATIONS and androidx's DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION; no network, storage or WRITE_SETTINGS |
+| `zipalign -c -P 16 -v 4` | Verification successful (389 entries OK) |
+| `scripts/verify_release_apk.py` | 40 fonts byte-identical; `media3_notification_small_icon` → `ic_stat_dinle`, 980-byte vector |
+| `aapt2 dump badging` | versionCode 5, versionName 1.4.0 |
+| Locked files since rc2 (`ff5beb0`) | Manifest, Gradle files, `libs.versions.toml`, Room entities/DAOs/schema, playback core, Navigator, `:core` model/tts/text (`TEXT_PIPELINE_VERSION` = 1), fonts, golden files: unchanged; `ReaderScreen.kt`'s protected block hashes as in `ec20c66` |
+
+Deviations: TOC anchors resolve to the start of the block holding the `id` (no finer); when the chrome is hidden a
+passive, non-clickable `5 / 158` stays centred in the band (the row's controls leave composition, so no touch or
+TalkBack target remains; edge case 5 holds for the controls); tree rows show the book's titles unnumbered, while the flat
+fallback stays numbered; indentation stops growing after 4 levels; the nav document falls back to `toc.ncx` when it
+maps no entry; nesting deeper than 8 levels is flattened into level 8; the row's touch slot is 48 dp, so its content
+sits about 4 dp above the band's centre; the drag bubble uses `inverseSurface` (neutral, not Ember); ListenBar needed
+no change; tree expansion resets when the tab is switched or the sheet is reopened; first open waits up to 500 ms for
+the TOC before falling back to the flat landing.
