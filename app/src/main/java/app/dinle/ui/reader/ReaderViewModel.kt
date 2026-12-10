@@ -17,10 +17,11 @@ import app.dinle.core.tts.PlaybackState
 import app.dinle.core.tts.PlaybackStatus
 import app.dinle.core.tts.SleepTimer
 import app.dinle.data.BookRepository
-import app.dinle.data.InstalledModel
-import app.dinle.data.ReaderTheme
 import app.dinle.data.ChapterTextCache
+import app.dinle.data.InstalledModel
+import app.dinle.data.PageFlipMode
 import app.dinle.data.PositionRepository
+import app.dinle.data.ReaderTheme
 import app.dinle.data.Settings
 import app.dinle.data.SettingsRepository
 import app.dinle.data.db.BookmarkEntity
@@ -32,6 +33,13 @@ import app.dinle.playback.PlaybackEngine
 import app.dinle.playback.PlaybackEvent
 import app.dinle.playback.ProfileResolver
 import app.dinle.ui.nav.ReaderJump
+import app.dinle.ui.reader.paging.PageSlice
+import app.dinle.ui.reader.paging.anchorAfterSettle
+import app.dinle.ui.reader.paging.firstSentenceStartOn
+import app.dinle.ui.reader.paging.modeSwitchAnchor
+import app.dinle.ui.reader.paging.pageBlocks
+import app.dinle.ui.reader.paging.segmentAtBlockOffset
+import app.dinle.ui.reader.paging.segmentOnPage
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -138,6 +146,15 @@ class ReaderViewModel(
     /** Where an unreadable chapter was being opened, so "Try again" returns to that offset. */
     private var failedOffset: Int = 0
 
+    /**
+     * v1.4 §3.3: the reading place in the displayed chapter, a chapter offset. Set by every load (the restore
+     * offset), then by the view: the first sentence of a page the user or the voice turned to (HORIZONTAL), the line
+     * at the restore gap (VERTICAL). Re-pagination and mode switches land on it. UI state only, never persisted; this
+     * Activity-scoped ViewModel already outlives rotation, so it needs no saved-state copy.
+     */
+    var anchorOffset: Int = 0
+        private set
+
     init {
         viewModelScope.launch {
             val stored = books.book(bookId)?.takeIf { opensInReader(books.isEpubMissing(bookId)) }
@@ -187,18 +204,14 @@ class ReaderViewModel(
     /** Tap → segment; tapping the selected segment again clears the selection. */
     fun onTap(blockIndex: Int, localOffset: Int) {
         val chapter = _state.value.chapter ?: return
-        val block = chapter.blocks.getOrNull(blockIndex) ?: return
-        val seg = chapter.segmentIndexAt(block.start + localOffset)
-        if (seg < 0 || chapter.segments[seg].blockIndex != blockIndex) return
+        val seg = segmentAtBlockOffset(chapter, blockIndex, localOffset) ?: return
         _state.update { it.copy(selectedSegment = if (it.selectedSegment == seg) null else seg) }
     }
 
     /** v1.2: long-press → that sentence becomes the anchor (Play starts there) and its action sheet opens. */
     fun onLongPress(blockIndex: Int, localOffset: Int) {
         val chapter = _state.value.chapter ?: return
-        val block = chapter.blocks.getOrNull(blockIndex) ?: return
-        val seg = chapter.segmentIndexAt(block.start + localOffset)
-        if (seg < 0 || chapter.segments[seg].blockIndex != blockIndex) return
+        val seg = segmentAtBlockOffset(chapter, blockIndex, localOffset) ?: return
         _state.update { it.copy(selectedSegment = seg, actionSegment = seg) }
     }
 
@@ -278,6 +291,69 @@ class ReaderViewModel(
         write(_state.value.chapterIndex, anchorOffset(chapter, viewport), PositionSource.MANUAL)
     }
 
+    /**
+     * v1.4 §3.1: swiping left past the first page opens the previous chapter at its last page. Same semantics as
+     * [openChapter]: a manual departure while listening (follow off), otherwise a JUMP position, here at the start of
+     * the chapter's last sentence. The anchor is the chapter end, which every pagination puts on its last page.
+     */
+    fun openChapterAtEnd(index: Int) {
+        val st = _state.value
+        val book = st.book ?: return
+        if (index !in book.chapters.indices || index == st.chapterIndex || st.error != null) return
+        val listening = listen.value.active
+        if (listening) _state.update { it.copy(follow = false) }
+        viewModelScope.launch {
+            val chapter = load(book, index, Int.MAX_VALUE) ?: return@launch
+            if (!listening) write(index, chapter.segments.lastOrNull()?.start ?: 0, PositionSource.JUMP)
+        }
+    }
+
+    /**
+     * v1.4 §3.3: the VERTICAL list reports the sentence at its restore gap. Ignored while a restore is pending (the
+     * list has not been positioned yet, or it belongs to the chapter being left).
+     */
+    fun onVerticalAnchor(chapterIndex: Int, offset: Int) {
+        val st = _state.value
+        if (st.chapter == null || st.chapterIndex != chapterIndex || st.restore != null) return
+        anchorOffset = offset
+    }
+
+    /** v1.4 §3.3: the pager settled on [pageIndex] of [slices] (any settle: user, voice or landing). */
+    fun onPageShown(chapterIndex: Int, slices: List<PageSlice>, pageIndex: Int) {
+        val st = _state.value
+        val chapter = st.chapter ?: return
+        if (st.chapterIndex != chapterIndex || st.restore != null) return
+        anchorOffset = anchorAfterSettle(chapter, slices, pageIndex, anchorOffset)
+    }
+
+    /**
+     * v1.4 §3.1: 800 ms after the user settles on [page] (and on Activity stop if still unsaved), the HORIZONTAL twin
+     * of [onViewportSettled] with the same guards: no write while listening, and a TTS position whose sentence is
+     * still on this page is kept. Writes the first sentence that starts on the page, else the page start.
+     */
+    fun onPageSettled(chapterIndex: Int, page: PageSlice) {
+        val st = _state.value
+        val chapter = st.chapter ?: return
+        if (st.chapterIndex != chapterIndex) return
+        if (listen.value.active) return
+        val spoken = lastSpoken(chapter)
+        if (spoken != null && spoken.chapterIndex == chapterIndex && segmentOnPage(chapter, spoken.segmentIndex, page)) return
+        write(chapterIndex, firstSentenceStartOn(chapter, page), PositionSource.MANUAL)
+    }
+
+    /**
+     * v1.4 §3.1: the page-flip mode changed while this chapter is shown. Playback keeps running; the new view lands
+     * on the audible sentence while listening, else on the anchor. VERTICAL gets it as a restore target, which its
+     * RestoreEffect applies like any other; HORIZONTAL paginates and lands on [anchorOffset].
+     */
+    fun onPageFlipModeChanged(mode: PageFlipMode) {
+        val st = _state.value
+        val chapter = st.chapter ?: return
+        val l = listen.value
+        anchorOffset = modeSwitchAnchor(chapter, anchorOffset, l.active, l.current)
+        if (mode == PageFlipMode.VERTICAL) _state.update { it.copy(restore = restoreTarget(chapter, anchorOffset)) }
+    }
+
     /** A user drag (never a programmatic scroll) during playback stops following the voice. */
     fun onUserDrag() {
         if (listen.value.active) _state.update { it.copy(follow = false) }
@@ -287,6 +363,29 @@ class ReaderViewModel(
     fun returnToAudio() {
         _state.update { it.copy(follow = true) }
         followChapter(listen.value)
+    }
+
+    /**
+     * v1.4: ListenBar's big button in HORIZONTAL. The page is the viewport: rule 2 (the last spoken sentence) applies
+     * when that sentence is on [page], and the viewport anchor is the first sentence starting on it.
+     */
+    fun onPlayPausePage(page: PageSlice?) {
+        if (listen.value.active) {
+            controller.pause()
+            return
+        }
+        val st = _state.value
+        val chapter = st.chapter ?: return
+        val anchor = st.selectedSegment?.let { SegmentRef(st.chapterIndex, it) }
+        val pageAnchor = SegmentRef(
+            st.chapterIndex,
+            page?.let { chapter.segmentIndexAt(firstSentenceStartOn(chapter, it)) }?.coerceAtLeast(0) ?: 0,
+        )
+        val spoken = lastSpoken(chapter)?.takeIf { it.chapterIndex == st.chapterIndex && page != null && segmentOnPage(chapter, it.segmentIndex, page) }
+        val visible = page?.let { VisibleBlocks(chapter, pageBlocks(chapter, it)) }
+        val from = resolvePlayStart(anchor, spoken, visible, pageAnchor)
+        _state.update { it.copy(selectedSegment = null, follow = true) }
+        controller.play(bookId, from)
     }
 
     /** ListenBar's big button: pause while active, otherwise resolve where to start (§3.1) and play. */
@@ -386,7 +485,8 @@ class ReaderViewModel(
         load(book, ref.chapterIndex, offset ?: 0)
     }
 
-    private suspend fun load(book: Book, index: Int, charOffset: Int) {
+    /** Loads chapter [index] with [charOffset] as its restore target and anchor; null when it cannot be read. */
+    private suspend fun load(book: Book, index: Int, charOffset: Int): ChapterText? {
         val chapter = try {
             cache.get(book, index)
         } catch (e: Exception) {
@@ -394,8 +494,11 @@ class ReaderViewModel(
             Log.w(TAG, "Cannot open chapter $index: ${e.message}")
             failedOffset = charOffset
             _state.update { it.copy(book = book, chapterIndex = index, chapter = null, restore = null, error = ReaderError.ChapterUnreadable) }
-            return
+            return null
         }
+        // Set before the state: a view that sees the new chapter must also see its anchor (an offset past the end,
+        // from openChapterAtEnd, is the chapter end, i.e. the last page).
+        anchorOffset = charOffset.coerceIn(0, chapter.text.length)
         _state.update {
             ReaderUiState(
                 book = book,
@@ -405,6 +508,7 @@ class ReaderViewModel(
                 follow = it.follow,
             )
         }
+        return chapter
     }
 
     private fun write(chapterIndex: Int, charOffset: Int, source: PositionSource) {
