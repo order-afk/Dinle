@@ -300,8 +300,8 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
                             ChapterList(book, state, chapter, listen, bookStyle, vm, probe, onBack, saved)
                         }
                     }
-                    // HORIZONTAL draws "Return to audio" itself, in one row with "Back to page X" (§13.3), so the
-                    // two never overlap; VERTICAL keeps the v1.3 pill.
+                    // HORIZONTAL draws "Return to audio" itself, just above its page band (§14.3), so it never
+                    // overlaps the page row; VERTICAL keeps the v1.3 pill.
                     if (!horizontal) {
                         ReturnPill(
                             visible = listen.active && !state.follow,

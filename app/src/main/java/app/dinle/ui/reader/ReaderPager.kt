@@ -291,7 +291,7 @@ private fun ChapterPages(
     val followStart = spoken?.start?.takeIf { listen.active && state.follow && state.restore == null }
     LaunchedEffect(followStart, listen.status, speed, pagerState) {
         val current = pages.sliceIndexOf(pagerState.currentPage) ?: -1
-        val turns = if (followStart != null && spoken != null) vm.splitTurns(slices, spoken.start, spoken.end, speed) else emptyList()
+        val turns = if (followStart != null) vm.splitTurns(slices, spoken.start, spoken.end, speed) else emptyList()
         val elapsed = audible?.let(vm::sentenceElapsedMs) ?: 0L
         val target = followVoiceTarget(slices, followStart, turns, elapsed, current) ?: return@LaunchedEffect
         voiceTurn(target)
