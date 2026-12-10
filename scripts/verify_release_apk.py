@@ -55,7 +55,8 @@ def parse_table(dump: str) -> tuple[dict[str, str], dict[str, str], dict[str, st
         f = re.search(r"\(file\) (\S+)", line)
         if f and current not in files:
             files[current] = f.group(1)
-        r = re.search(r"@(0x[0-9a-f]+)", line)
+        # aapt2 prints a reference by name ("@drawable/ic_stat_dinle") or, when unnamed, by id ("@0x7f040001").
+        r = re.search(r"\(\) @(\S+)", line)
         if r and current not in refs and current not in files:
             refs[current] = r.group(1)
     return files, refs, ids
@@ -95,7 +96,8 @@ def main() -> int:
         seen: set[str] = set()
         while name not in files and name in refs and name not in seen:
             seen.add(name)
-            name = ids.get(refs[name], "")
+            ref = refs[name]
+            name = ids.get(ref, "") if ref.startswith("0x") else ref
         path = files.get(name)
         if path is None:
             failures.append(f"drawable/{ICON}: does not resolve to a file")

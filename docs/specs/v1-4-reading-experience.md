@@ -349,3 +349,56 @@ scripts/verify_release_apk.py app/build/outputs/apk/release/app-release-unsigned
 
 Lint: 0 errors and no more warnings than v1.3.0. `verify_release_apk.py` checks that every `res/font/*` file and
 `drawable/media3_notification_small_icon` is in the release APK with its source size (fonts are stored byte-exact).
+
+## 11. Gate results (2026-12-10, branch `feat/v1-4-reading-experience`, merge `e320622` plus fix-ups)
+
+| Check | Result |
+|---|---|
+| `./gradlew :core:test --rerun :app:testDebugUnitTest --rerun -Pksp.incremental=false` | core 159 passed (126 v1.3 + 33), app 523 passed (372 v1.3 + 151); 0 failures, 0 errors, 0 skipped |
+| `./gradlew :app:lintDebug` | 0 errors, 6 warnings: the v1.3 baseline (OldTargetApi, UnusedAttribute, ChromeOsAbiSupport, DataExtractionRules, UnusedResources on `ic_stat_dinle` and `media3_notification_small_icon`) |
+| `./gradlew :app:clean :app:assembleRelease -Pksp.incremental=false` | BUILD SUCCESSFUL (APK 37.5 MB) |
+| `aapt2 dump permissions` | FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK, WAKE_LOCK, POST_NOTIFICATIONS, plus androidx's own DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION (as in v1.3). No network, storage or WRITE_SETTINGS. `AndroidManifest.xml` is byte-identical to v1.3.0. |
+| `zipalign -c -P 16 -v 4` | Verification successful |
+| `scripts/verify_release_apk.py` | 40 fonts byte-identical (size and SHA-256) after R8 resource shortening; `media3_notification_small_icon` → `ic_stat_dinle`, a 980-byte vector with path data |
+| `aapt2 dump badging` | versionCode 5, versionName 1.4.0 |
+| Frozen files, Room schema, `libs.versions.toml`, dependencies | Untouched (diff against `ec20c66`); the protected block of `ReaderScreen.kt` hashes identically; `app/build.gradle.kts` changes only the version |
+
+Edge cases (§10.2), where each is proven: (1) `ModeLandingTest` (audible sentence wins on a mode switch, both directions);
+(2) `CustomFontRepositoryTest.deletingTheActiveFontResetsTheReaderToLiterata` (fontId reset, stale id resolves to
+Literata), pagination failures fall back to one page instead of crashing; (3) `BrightnessControlsTest`,
+`ReaderBrightnessTest` (floor 0.01, AUTO = -1f), `ReaderWindowBrightness` restores `BRIGHTNESS_OVERRIDE_NONE` on
+dispose and ON_STOP; (4) `StagingCleanupTest` (nested `<token>/fonts/*` removed at start), `FontBackupTest`;
+(5) `PreferencesBackupTest`, `FontBackupTest.zipRoundTrip…` (missing custom font → Literata, silently); (6)
+`ModeLandingTest.longPressOnAFragmentThatStartsMidBlockMapsToTheRightSentence` and the single `detectTapGestures`
+per page (a press is a tap or a long-press, never both).
+
+## 12. NEEDS-DEVICE
+
+1. **Pages.** Text & theme → Page turning → Pages. Swipe through a chapter: `Page X of Y` counts; right/left quarter
+   taps turn pages; a middle tap fades the top bar, brightness strip and ListenBar without moving the text. Last page →
+   swipe left opens the next chapter at page 1; page 1 → swipe right opens the previous chapter on its last page.
+2. **TTS follow.** Play with no anchor: starts at the first sentence starting on the page; across a page end the pager
+   slides by itself. Swipe while playing → "Return to audio" → tap → back to the audible page. Switch Scroll ↔ Pages
+   while playing: playback continues and both views land on the audible sentence (edge case 1).
+3. **Long-press** a sentence whose paragraph started on the previous page: the sheet opens, no page turn; bookmark it,
+   then Contents › Bookmarks opens that sentence (edge case 6).
+4. **Re-pagination.** Change font, size, line height, rotate: brief spinner, same place. Three Scroll ↔ Pages round
+   trips without upward drift. Turn a page, wait 1 s, `adb shell am force-stop app.dinle`, reopen: same page.
+5. **Page fit on real fonts.** For each of the 14 fonts in Pages mode, no page's last line is clipped at the bottom
+   (the paginator measures with the same style; this confirms it on hardware). Check hyphenated words never split
+   across pages.
+6. **Brightness.** Turn (A) off, drag: brightness follows live; drag fully left: dim, not black (0.01). `adb shell
+   dumpsys window windows | grep -i screenBrightness` shows the value while reading and -1.0 after Back. Paper → Night
+   switches to the dark slot's value. Home restores system brightness; returning restores the reader's (edge case 3).
+   Collapse the strip, force-stop, reopen: still collapsed.
+7. **Fonts.** Font → Import: a .ttf is added and selected; the same file again → "already in your fonts"; a .ttc/.txt →
+   localized error, no crash. Delete the active custom font → Literata at once, reader keeps working (edge case 2).
+   Turkish book in OpenDyslexic, Alice, a custom font: no `fi` ligature swallowing the dot; Alice draws `ğ ş İ` from
+   the system fallback (known, §2).
+8. **Backup.** Export `.dinle.zip` with a custom font → `pm clear` → restore: preview "Custom fonts 1", result "Custom
+   fonts added 1", reader in Pages with that font and brightness. JSON-only restore with the font deleted → Literata
+   silently (edge case 5). Force-stop during "Reading backup…", relaunch, wait 6 s: `adb shell run-as app.dinle ls -R
+   cache/restore_staging` is empty (edge case 4). A tampered `fonts/*.ttf` → "A font in the archive does not match its
+   name."
+9. **TalkBack + Turkish UI**: page actions (Previous page / Next page / Show or hide reader controls), the (A) toggle,
+   slider read as "%37", font rows and "… fontunu kaldır"; no all-caps text.
