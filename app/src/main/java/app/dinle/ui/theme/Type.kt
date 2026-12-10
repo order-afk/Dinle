@@ -60,11 +60,18 @@ const val TABULAR_NUMS: String = "tnum"
 /**
  * Spec §5.3: the book text. [shaping] gives the locale (hyphenation, Turkish `locl`) and, for Turkish, turns the
  * `fi` ligature off (N8, which supersedes D9). No lineHeightStyle is set: the probe was tuned on the defaults.
+ * v1.4 §4.1: [fontFamily] is the reader's chosen font; the shaping applies to it whether bundled or imported.
  */
-fun bookTextStyle(fontScale: Float, lineHeight: Float, shaping: ReaderTextShaping, color: Color = Color.Unspecified): TextStyle =
+fun bookTextStyle(
+    fontScale: Float,
+    lineHeight: Float,
+    shaping: ReaderTextShaping,
+    color: Color = Color.Unspecified,
+    fontFamily: FontFamily = Literata,
+): TextStyle =
     shaping.applyTo(
         TextStyle(
-            fontFamily = Literata,
+            fontFamily = fontFamily,
             fontSize = 18.sp * fontScale,
             lineHeight = 18.sp * fontScale * lineHeight,
             color = color,

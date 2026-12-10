@@ -13,6 +13,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import app.dinle.core.model.BookLanguage
 import app.dinle.core.tts.EngineKind
 import app.dinle.domain.stats.StreakCalculator
+import app.dinle.fonts.FontCatalog
+import app.dinle.ui.reader.ReaderBrightness
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -27,6 +29,9 @@ enum class ReaderTheme { AUTO, PAPER, SEPIA, NIGHT, BLACK }
 
 /** v1.1 §3.3: how the Library shows books. */
 enum class LibraryViewMode { COVERS, SPINES }
+
+/** v1.4 spec §3.1: VERTICAL is the v1.3 scrolling reader; HORIZONTAL shows the chapter as swiped pages. */
+enum class PageFlipMode { VERTICAL, HORIZONTAL }
 
 data class Settings(
     val engine: EngineKind = EngineKind.QUALITY,
@@ -47,6 +52,17 @@ data class Settings(
     /** v1.1: minutes a day for the goal ring, always within 5..180 (StreakCalculator.clampGoal). */
     val dailyGoalMinutes: Int = StreakCalculator.DEFAULT_GOAL_MINUTES,
     val libraryViewMode: LibraryViewMode = LibraryViewMode.COVERS,
+    /** v1.4 spec §6: reader preferences. */
+    val pageFlipMode: PageFlipMode = PageFlipMode.VERTICAL,
+    /** `builtin:<name>` or `custom:<sha256>`; any value is kept, resolution falls back to Literata. */
+    val fontId: String = FontCatalog.DEFAULT_ID,
+    /** True: the reader window follows the system brightness (BRIGHTNESS_OVERRIDE_NONE). */
+    val brightnessAuto: Boolean = true,
+    /** Paper and Sepia; always within ReaderBrightness.MIN..MAX. */
+    val lightBrightness: Float = DEFAULT_LIGHT_BRIGHTNESS,
+    /** Night and Black; always within ReaderBrightness.MIN..MAX. */
+    val darkBrightness: Float = DEFAULT_DARK_BRIGHTNESS,
+    val brightnessStripExpanded: Boolean = true,
 ) {
     fun modelIdFor(kind: EngineKind, language: BookLanguage): String? = when (kind) {
         EngineKind.QUALITY -> qualityModelIds[language]
@@ -63,6 +79,11 @@ data class Settings(
     fun withVoice(kind: EngineKind, language: BookLanguage, voiceId: Int): Settings = when (kind) {
         EngineKind.QUALITY -> copy(qualityVoiceIds = qualityVoiceIds + (language to voiceId))
         EngineKind.ECO -> copy(ecoVoiceIds = ecoVoiceIds + (language to voiceId))
+    }
+
+    companion object {
+        const val DEFAULT_LIGHT_BRIGHTNESS: Float = 0.6f
+        const val DEFAULT_DARK_BRIGHTNESS: Float = 0.3f
     }
 }
 
@@ -92,6 +113,12 @@ private object Keys {
     val appLanguage = stringPreferencesKey("app_language")
     val dailyGoalMinutes = intPreferencesKey("daily_goal_minutes")
     val libraryViewMode = stringPreferencesKey("library_view_mode")
+    val pageFlipMode = stringPreferencesKey("page_flip_mode")
+    val fontId = stringPreferencesKey("font_id")
+    val brightnessAuto = booleanPreferencesKey("brightness_auto")
+    val lightBrightness = floatPreferencesKey("light_brightness")
+    val darkBrightness = floatPreferencesKey("dark_brightness")
+    val brightnessStripExpanded = booleanPreferencesKey("brightness_strip_expanded")
     fun qualityModel(l: BookLanguage) = stringPreferencesKey("quality_model_${l.tag}")
     fun ecoModel(l: BookLanguage) = stringPreferencesKey("eco_model_${l.tag}")
     fun qualityVoice(l: BookLanguage) = intPreferencesKey("quality_voice_${l.tag}")
@@ -125,6 +152,13 @@ private fun Preferences.toSettings(): Settings {
         appLanguage = AppLanguage.entries.firstOrNull { it.name == this[Keys.appLanguage] } ?: d.appLanguage,
         dailyGoalMinutes = StreakCalculator.clampGoal(this[Keys.dailyGoalMinutes] ?: d.dailyGoalMinutes),
         libraryViewMode = LibraryViewMode.entries.firstOrNull { it.name == this[Keys.libraryViewMode] } ?: d.libraryViewMode,
+        pageFlipMode = PageFlipMode.entries.firstOrNull { it.name == this[Keys.pageFlipMode] } ?: d.pageFlipMode,
+        fontId = this[Keys.fontId] ?: d.fontId,
+        brightnessAuto = this[Keys.brightnessAuto] ?: d.brightnessAuto,
+        // Clamped on read too: a value written by an older build or a bad restore must never darken the panel to 0.
+        lightBrightness = ReaderBrightness.clamp(this[Keys.lightBrightness] ?: d.lightBrightness, d.lightBrightness),
+        darkBrightness = ReaderBrightness.clamp(this[Keys.darkBrightness] ?: d.darkBrightness, d.darkBrightness),
+        brightnessStripExpanded = this[Keys.brightnessStripExpanded] ?: d.brightnessStripExpanded,
     )
 }
 
@@ -145,4 +179,10 @@ private fun MutablePreferences.write(s: Settings) {
     this[Keys.appLanguage] = s.appLanguage.name
     this[Keys.dailyGoalMinutes] = StreakCalculator.clampGoal(s.dailyGoalMinutes)
     this[Keys.libraryViewMode] = s.libraryViewMode.name
+    this[Keys.pageFlipMode] = s.pageFlipMode.name
+    this[Keys.fontId] = s.fontId
+    this[Keys.brightnessAuto] = s.brightnessAuto
+    this[Keys.lightBrightness] = ReaderBrightness.clamp(s.lightBrightness, Settings.DEFAULT_LIGHT_BRIGHTNESS)
+    this[Keys.darkBrightness] = ReaderBrightness.clamp(s.darkBrightness, Settings.DEFAULT_DARK_BRIGHTNESS)
+    this[Keys.brightnessStripExpanded] = s.brightnessStripExpanded
 }
