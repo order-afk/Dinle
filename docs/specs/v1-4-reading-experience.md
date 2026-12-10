@@ -637,3 +637,176 @@ it stays frozen. The reader therefore estimates, entirely in the UI layer:
 Deviations: no scrubber on a one-page chapter (nowhere to go); tab labels use 8 dp padding and auto-shrink (Material's
 24 dp padding cannot fit three Turkish labels at 1.3×); the Back-to-page chip is dropped on re-pagination (page numbers
 change); while a new query runs, the previous results stay listed under "Searching…".
+
+## 14. v1.4.0-rc3: hierarchical contents, quiet page return, compact page row
+
+Same branch and release (`versionCode = 5`, `versionName = "1.4.0"`). Every §1 and §13 invariant holds: frozen
+playback core and `Navigator`; no manifest, dependency or `libs.versions.toml` change; Room v4 untouched; the protected
+`ReaderScreen.kt` block and the 40 fonts byte-identical; EN + TR, Paper/Ink/Ember, WCAG AA, no all-caps. Positions,
+bookmarks, quotes, search hits and backups keep `(chapterIndex = spine index, charOffset)`. The contents tree is a
+read-only map over them, derived from the EPUB on demand and never persisted.
+
+### 14.1 [B+D] The EPUB's own table of contents
+
+**Parser** (`:core`, `core/.../epub/EpubToc.kt`, pure, JVM-tested on in-memory EPUB fixtures):
+
+- `data class TocNode(val title: String, val chapterIndex: Int, val fragmentId: String?, val charOffset: Int,
+  val children: List<TocNode>)`.
+- Sources:
+  - EPUB 3 `nav.xhtml`: `<nav epub:type="toc">`, nested `<ol>/<li>` with `<a href>` or `<span>` labels.
+  - Otherwise EPUB 2 `toc.ncx`: `<navMap>` with nested `<navPoint>`, `navLabel/text`, `content@src`.
+  - The OPF already locates both (`OpfPackage.navHref` / `ncxHref`).
+- Each `href` is split into path and fragment. The path resolves like every other EPUB href
+  (`EpubArchive.resolve`: relative to the nav/NCX file, percent-decoded, `./..` collapsed). The fragment is
+  percent-decoded too.
+- The path maps to the spine `chapterIndex` whose `Chapter.href` equals it, matched case-insensitively as a
+  fallback. An entry that matches no linear spine item gets no node; its children move up one level. An entry with
+  an empty title is treated the same way.
+- **Anchors.** `XhtmlBlockExtractor` gains an anchor-collecting walk. Its block output is byte-identical to
+  `extract()` (same offsets and segments, no `TEXT_PIPELINE_VERSION` bump; the existing golden tests guard this).
+  - An element's `id` (or an `<a name>`) maps to the index of the block containing the element's first emitted
+    text, else the next block emitted after it.
+  - `charOffset` is that block's start in the assembled chapter text (blocks joined with one `\n`, as in
+    `BookIndexer.assemble`).
+  - A missing fragment, or one that is not found, gives `charOffset = 0`.
+  - Only chapters that some entry points into with a fragment are read.
+- **Entry point.** `BookIndexer.toc(file: File, chapters: List<Chapter>): List<TocNode>` returns the tree. It
+  returns an empty list for no TOC, an unparseable one, or one with no node that maps.
+  - It never throws on a malformed TOC: every failure is caught.
+  - A stack limit stops runaway nesting at depth 8; deeper entries become children of the depth-8 node.
+
+**Navigation helpers** (`:core`, `core/.../epub/TocNavigation.kt`, pure):
+
+- `contentsTree(chapters, toc)`: the TOC tree when it is not empty. Otherwise the flat spine fallback, one node per
+  chapter with `charOffset = 0` and no children.
+  - The fallback skips every textless chapter (`charCount == 0`, a cover or image-only page), so a Gutenberg cover
+    never shows as "1 Chapter 1".
+  - If every chapter is textless, the fallback keeps them all.
+  - A spine item missing from a real TOC stays reachable by turning pages; it is not added.
+- `activePath(tree, chapterIndex, charOffset)`: the path of child indices from a root down to the deepest node at or
+  before the reading position, in document order `(chapterIndex, charOffset)`. Before the first node, it is the first
+  root. On an empty tree it is empty.
+- `firstOpenPosition(chapters, tree)`: where an unread book opens.
+  - If chapter 0 is textless, it is the first tree node that points at a chapter with text (its `chapterIndex`,
+    `charOffset`); without one, the first chapter with text at offset 0.
+  - Otherwise it is `(0, 0)`.
+  - It is used only when the book has no saved position: saved positions, Room rows and backup matching are never
+    changed, and opening writes nothing.
+
+**Reader wiring** (`ReaderViewModel`):
+
+- The VM loads the tree once per book on `Dispatchers.IO`: `BookRepository.filePath` → `BookIndexer.toc`. It exposes
+  `val contents: StateFlow<List<TocNode>?>`, where null means loading or failed; then `ContentsSheet` uses the flat
+  fallback.
+- On first open with no saved position, the VM waits for the tree (500 ms timeout, then the flat rule) and opens at
+  `firstOpenPosition`.
+- A tree tap calls `vm.openContentsEntry(chapterIndex, charOffset)`, a contents jump that selects no sentence.
+  - It works for the chapter already shown, and in both modes: VERTICAL restores that line, HORIZONTAL lands on the
+    page containing the offset.
+  - While listening it is a manual departure: follow turns off and "Return to audio" shows. Otherwise it writes a
+    JUMP position, like `jumpTo`.
+
+**Chapters tab** (`ContentsSheet`, tree UI):
+
+- Rows are indented 16 dp per level. A node with children has a chevron on the right (`ic_expand_more` /
+  `ic_expand_less`, a 48 dp target). The row's text area navigates; the chevron only expands or collapses.
+- When the sheet opens, every ancestor on `activePath` is expanded and the list scrolls so the active row is visible.
+  - The active row has the current-chapter treatment (primary colour, medium weight, the "Current chapter" state
+    description).
+  - While listening, the existing wave icon marks the deepest node on the audible sentence's path.
+- The flat fallback looks like v1.3's list: chapter number, then title. TOC rows show the title only, because a
+  number would be a spine index, not the book's own.
+- TalkBack: the chevron's description is `cd_toc_expand` / `cd_toc_collapse` with the title, and the row's state
+  description is `contents_expanded` / `contents_collapsed`.
+
+### 14.2 [A] A quiet way back after a jump
+
+- The floating `Back to page X` chip and its 5 s timer are removed; `BackToPageChip.kt` is deleted. "Return to
+  audio" stays exactly as it is.
+- After a scrubber or "Go to page" jump of ≥ 2 pages, the compact row (§14.3) shows a plain, low-emphasis text link
+  `‹ 5` at its left.
+  - It is `reader_back_to_page_short`, `labelMedium` in `onSurfaceVariant`, with no box or container.
+  - Its TalkBack label is `reader_back_to_page` ("Back to page 5" / "5. sayfaya dön").
+  - It has a 48 dp target.
+- It has no expiry. A tap returns to that page and clears it. A new jump replaces it, and a jump of fewer than 2
+  pages clears it.
+- Re-pagination (font, size, line height, rotation) and a chapter change clear it: the state is keyed on the slices.
+- Pure state: `PageJump.kt`'s `PageJumpHistory` becomes `PageReturn(fromPage)`, made by `PageReturn.after(from, to)`,
+  which returns null when |to − from| < 2. `isVisible` and `remainingMs` go.
+
+### 14.3 [C] One compact page row, apart from the audio bar
+
+- The band under the pager is 40 dp, up from 32. It is part of the layout (it reduces the paginated height once,
+  never on toggle) and never part of a page.
+- **Chrome visible (HORIZONTAL):** the band holds one row, laid out left to right.
+  - Left: the optional `‹ 5` link (§14.2).
+  - Centre: the scrubber, with a flexible width.
+    - Its track is 2 dp, in `outlineVariant` inactive and `onSurfaceVariant` active. Its thumb is a 10 dp circle in
+      `onSurfaceVariant`.
+    - It has the `cd_page_scrubber` description and a `reader_page_of` state description.
+    - Its 48 dp touch height may overhang the band upward by up to 8 dp.
+    - While dragging, a `Page 84 of 158` bubble shows above the thumb. The jump happens on release.
+  - Right: the counter `5 / 158` (`reader_page_counter`, tabular figures). Tapping it opens the existing "Go to
+    page" dialog; its TalkBack label is `reader_page_of`, with the click label `reader_go_to_page`.
+  - The whole row is neutral ink: no Ember anywhere in it. There is no surface backing and no hairline: it sits on
+    the page colour, so it reads as part of the page, not of the dock.
+- **Chrome hidden:** the row is not composed (no touches, no TalkBack node). The band then shows only a passive,
+  centred `5 / 158` in `onSurfaceVariant`, which is not clickable. The text never moves, because the band height does
+  not change.
+- **Chips:** "Return to audio" sits centred 8 dp above the band in both chrome states (48 dp from the bottom of the
+  page area). The old 88 / 40 dp positions go. VERTICAL is unchanged (16 dp).
+- **ListenBar** is the audio bar: a 1 dp top divider (`outlineVariant`), the `surfaceContainerLow` surface, the Ember
+  progress line and the Ember transport. Those are kept, and checked to stay distinct from the page row: the page row
+  uses no `primary` and no container colour. Any ListenBar change is limited to strengthening that separation and
+  never changes its height.
+
+### 14.4 Strings (EN / TR, Wave 1B)
+
+| Key | EN | TR |
+|---|---|---|
+| `reader_back_to_page_short` | ‹ %1$d | ‹ %1$d |
+| `reader_page_counter` | %1$d / %2$d | %1$d / %2$d |
+| `cd_toc_expand` | Expand %1$s | Genişlet: %1$s |
+| `cd_toc_collapse` | Collapse %1$s | Daralt: %1$s |
+| `contents_expanded` | Expanded | Açık |
+| `contents_collapsed` | Collapsed | Kapalı |
+
+`reader_back_to_page` (Back to page %1$d / %1$d. sayfaya dön) is kept, as the `‹ X` link's TalkBack label.
+
+### 14.5 Ownership and waves
+
+**Orchestrator first** (commit `v1.4 rc3: spec §14`): this section.
+
+**Wave 1 (parallel)**
+
+| Agent | Owns |
+|---|---|
+| 1A TOC | new `core/.../epub/EpubToc.kt`, `core/.../epub/TocNavigation.kt`; `XhtmlBlockExtractor.kt` (anchors, output unchanged); `BookIndexer.kt` (`toc` only); tests under `core/src/test/kotlin/app/dinle/core/epub/` (a Hamlet-style nested ACT/SCENE fixture, NCX-only, malformed, no TOC, cover-first) |
+| 1B page return state and strings | `ui/reader/paging/PageJump.kt` (`PageReturn`), `ui/reader/paging/PagerOverlayLayout.kt` (40 dp band, 48 dp chips; scrubber stacking removed), `ReaderPager.kt` (chip removal, `PageReturn` state keyed on slices; no new UI), delete `BackToPageChip.kt`, `res/values*/strings.xml` (§14.4); tests |
+
+**Orchestrator between waves** (commit `v1.4 rc3: wave 1 merge and wave 2 contracts`): merge; add `vm.contents`,
+the first-open landing and `vm.openContentsEntry`; give `ContentsSheet` a `contents: List<TocNode>?` parameter and
+an `onOpenEntry(chapterIndex, charOffset)` callback.
+
+**Wave 2 (parallel)**
+
+| Agent | Owns |
+|---|---|
+| 2A contents tree | `ContentsSheet.kt` (Chapters tab), new pure `ui/reader/ContentsTreeRows.kt` (visible rows, expansion state); tests |
+| 2B compact row | `ReaderPager.kt`, `PageScrubber.kt`, `GoToPageDialog.kt` (only if needed), `PagerOverlayLayout.kt`, `ListenBar.kt` (separation only, height unchanged); tests |
+
+**Wave 3, orchestrator:** merge, the §14.6 checks, the §10.3 gate, and the device list in §12.
+
+### 14.6 Edge cases the orchestrator verifies
+
+1. In a Hamlet-style EPUB (cover spine 0, nested ACT → SCENE): no "1 Chapter 1"; ACT I expands to SCENE I–V; each
+   scene's `charOffset` is its heading's block start; a scene tap lands there in both modes.
+2. An EPUB with no TOC, or a malformed one (bad XML, dead hrefs, empty labels): the flat fallback, with the textless
+   cover skipped, and no crash.
+3. After a scrubber or dialog jump, no floating chip appears: only `‹ X` in the row. "Return to audio" works
+   independently.
+4. In HORIZONTAL, the band is 40 dp and the row uses no `primary` colour; ListenBar keeps its divider and Ember.
+5. With the chrome hidden, the row is not composed (no touches, no TalkBack focus); the protected block hash is
+   unchanged.
+6. On first open of an unread cover-first book, the reader lands on the first real text. A book with a saved
+   position opens there, unchanged.
