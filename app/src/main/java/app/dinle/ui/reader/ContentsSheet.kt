@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.dinle.R
+import app.dinle.core.epub.TocNode
 import app.dinle.core.model.Book
 import app.dinle.data.db.BookmarkEntity
 import app.dinle.ui.common.DinleSheet
@@ -70,7 +71,14 @@ fun ContentsSheet(
     current: Int,
     listen: ListenState,
     bookmarks: List<BookmarkEntity>,
-    onPick: (Int) -> Unit,
+    /** v1.4 rc3 §14.1: the contents tree (`vm.contents`); null while loading, then the flat fallback is shown. */
+    contents: List<TocNode>?,
+    /** The reading place in chapter [current] (`vm.anchorOffset`): picks the active entry and its open branch. */
+    currentOffset: Int,
+    /** The audible sentence's (chapterIndex, charOffset) while listening, for the wave mark; null otherwise. */
+    audible: Pair<Int, Int>?,
+    /** Opens a contents entry at its (chapterIndex, charOffset). */
+    onOpenEntry: (chapterIndex: Int, charOffset: Int) -> Unit,
     onOpenBookmark: (BookmarkEntity) -> Unit,
     onDeleteBookmark: (BookmarkEntity) -> Unit,
     onDismiss: () -> Unit,
@@ -107,7 +115,8 @@ fun ContentsSheet(
                 onOpenBookmark,
                 onDeleteBookmark,
             )
-            else -> ChapterList(book, current, listen, onPick)
+            // CONTRACT: Wave 2A replaces this flat list with the §14.1 tree over `contents`.
+            else -> ChapterList(book, current, listen, onPick = { onOpenEntry(it, 0) })
         }
     }
 }

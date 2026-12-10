@@ -5,6 +5,9 @@ import android.util.Log
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.dinle.core.epub.BookIndexer
+import app.dinle.core.epub.TocNavigation
+import app.dinle.core.epub.TocNode
 import app.dinle.core.model.Book
 import app.dinle.core.model.BookId
 import app.dinle.core.model.BookLanguage
@@ -45,7 +48,9 @@ import app.dinle.ui.reader.paging.modeSwitchAnchor
 import app.dinle.ui.reader.paging.pageBlocks
 import app.dinle.ui.reader.paging.segmentAtBlockOffset
 import app.dinle.ui.reader.paging.segmentOnPage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -60,6 +65,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 
 data class ReaderUiState(
     val book: Book? = null,
@@ -142,6 +150,13 @@ class ReaderViewModel(
     /** v1.4 rc2 §13.4: in-book search; chapter texts come from the cache without entering its LRU. */
     val search: BookSearch = BookSearch(viewModelScope, { _state.value.book }, { book, index -> cache.read(book, index) })
 
+    /**
+     * v1.4 rc3 §14.1: the Contents tree: the EPUB's own table of contents, else the flat spine list without textless
+     * covers. Null while it loads; the sheet then shows the flat fallback. Read-only: positions stay spine offsets.
+     */
+    private val _contents = MutableStateFlow<List<TocNode>?>(null)
+    val contents: StateFlow<List<TocNode>?> = _contents.asStateFlow()
+
     /** A jump asked for before the book finished loading (the reader opened from a saved quote). */
     private var pendingJump: ReaderJump? = null
 
@@ -189,6 +204,14 @@ class ReaderViewModel(
                 return@launch
             }
             val book = importer.reindexIfStale(stored)
+            // §14.1: parsed once per book off the main thread; a broken TOC yields the flat fallback, never a crash.
+            val tree = async {
+                val toc = withContext(Dispatchers.IO) {
+                    runCatching { books.filePath(bookId)?.let { BookIndexer.toc(File(it), book.chapters) } }.getOrNull()
+                }
+                TocNavigation.contentsTree(book.chapters, toc.orEmpty())
+            }
+            launch { _contents.value = tree.await() }
             // Settings › "Follow audio" is the default each time a book opens; a drag still turns it off.
             val followDefault = settingsRepository.settings.first().followAudio
             _state.update { it.copy(follow = followDefault) }
@@ -204,7 +227,16 @@ class ReaderViewModel(
                 loadAt(book, playing)
             } else {
                 val position = saved?.takeIf { it.chapterIndex in book.chapters.indices }
-                load(book, position?.chapterIndex ?: 0, position?.charOffset ?: 0)
+                if (position != null) {
+                    load(book, position.chapterIndex, position.charOffset)
+                } else {
+                    // §14.1 first open: skip a textless cover to the first real text. Nothing is written, and a saved
+                    // position (above) always wins. The tree gets 500 ms; after that the flat rule decides.
+                    val opening = withTimeoutOrNull(FIRST_OPEN_TOC_WAIT_MS) { tree.await() }
+                        ?: TocNavigation.contentsTree(book.chapters, emptyList())
+                    val (chapterIndex, charOffset) = TocNavigation.firstOpenPosition(book.chapters, opening)
+                    load(book, chapterIndex, charOffset)
+                }
             }
             launch { positions.observe(bookId).collect { saved = it } }
             launch { listen.collect { followChapter(it) } }
@@ -318,6 +350,18 @@ class ReaderViewModel(
             chapterTitle = book.chapters.getOrNull(st.chapterIndex)?.title,
             sentenceText = chapter.text.substring(seg.start, seg.end),
         )
+    }
+
+    /**
+     * v1.4 rc3 §14.1: a Contents tree entry, in both modes and also within the shown chapter. Like a chapter pick it is
+     * a manual departure while listening (follow off, "Return to audio") and a JUMP position otherwise; unlike a
+     * search hit or a bookmark it selects no sentence.
+     */
+    fun openContentsEntry(chapterIndex: Int, charOffset: Int) {
+        val book = _state.value.book ?: return
+        if (chapterIndex !in book.chapters.indices) return
+        if (listen.value.active) _state.update { it.copy(follow = false) } else write(chapterIndex, charOffset, PositionSource.JUMP)
+        viewModelScope.launch { load(book, chapterIndex, charOffset) }
     }
 
     /** Called 800 ms after a user scroll settles, and on Activity stop if a scroll is still unsaved (§3.1). */
@@ -582,5 +626,6 @@ class ReaderViewModel(
 
     private companion object {
         const val TAG = "ReaderViewModel"
+        const val FIRST_OPEN_TOC_WAIT_MS = 500L
     }
 }

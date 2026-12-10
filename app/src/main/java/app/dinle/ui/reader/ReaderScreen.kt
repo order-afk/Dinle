@@ -196,6 +196,7 @@ private fun SystemBarsFor(palette: Palette, systemDark: Boolean) {
 private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: () -> Unit, onOpenModels: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val bookmarks by vm.bookmarks.collectAsStateWithLifecycle()
+    val contents by vm.contents.collectAsStateWithLifecycle()
     val ruleCount by vm.pronunciationRuleCount.collectAsStateWithLifecycle()
     // The sentence the pronunciation sheet previews (the long-pressed one), or null when opened from Listening.
     var pronunciationSample by rememberSaveable { mutableStateOf<String?>(null) }
@@ -322,7 +323,13 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
                 state.chapterIndex,
                 listen,
                 bookmarks = bookmarks,
-                onPick = { i -> sheet = null; vm.openChapter(i) },
+                contents = contents,
+                currentOffset = vm.anchorOffset,
+                // The audible sentence's start when its chapter is the one shown; else that chapter's start.
+                audible = listen.current?.takeIf { listen.engaged }?.let { ref ->
+                    ref.chapterIndex to (chapter?.takeIf { it.chapterIndex == ref.chapterIndex }?.segments?.getOrNull(ref.segmentIndex)?.start ?: 0)
+                },
+                onOpenEntry = { chapterIndex, charOffset -> sheet = null; vm.openContentsEntry(chapterIndex, charOffset) },
                 onOpenBookmark = { b -> sheet = null; vm.jumpTo(ReaderJump(b.chapterIndex, b.charOffset)) },
                 onDeleteBookmark = { b -> vm.deleteBookmark(b.id) },
                 onDismiss = { sheet = null },
