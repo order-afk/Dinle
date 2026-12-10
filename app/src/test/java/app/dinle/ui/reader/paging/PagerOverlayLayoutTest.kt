@@ -1,7 +1,5 @@
 package app.dinle.ui.reader.paging
 
-import app.dinle.ui.reader.paging.PagerOverlayLayout.chipsBottomDp
-import app.dinle.ui.reader.paging.PagerOverlayLayout.chipsGapDp
 import app.dinle.ui.reader.paging.PagerOverlayLayout.scrubberLabelX
 import app.dinle.ui.reader.paging.PagerOverlayLayout.scrubberShown
 import org.junit.Assert.assertEquals
@@ -9,7 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** §13.3: the HORIZONTAL reader's bottom overlays stack without overlapping. */
+/** §14.3: the HORIZONTAL reader's bottom band and overlays never overlap. */
 class PagerOverlayLayoutTest {
     @Test fun scrubberOnlyWithTheChromeAndSomewhereToGo() {
         assertTrue(scrubberShown(chromeVisible = true, pageCount = 158))
@@ -19,21 +17,22 @@ class PagerOverlayLayoutTest {
         assertFalse(scrubberShown(chromeVisible = true, pageCount = 1))
     }
 
-    @Test fun chipsRowSitsAboveTheScrubberOrTheIndicator() {
-        // Indicator 32 + scrubber 48 + 8 dp of air.
-        assertEquals(88, chipsBottomDp(scrubberShown = true))
-        assertEquals(40, chipsBottomDp(scrubberShown = false))
-        // Above the scrubber's top edge, never on it.
-        assertTrue(chipsBottomDp(true) > PagerOverlayLayout.INDICATOR_DP + PagerOverlayLayout.SCRUBBER_DP)
-        // Without the scrubber, above the indicator band.
-        assertTrue(chipsBottomDp(false) > PagerOverlayLayout.INDICATOR_DP)
+    @Test fun theBandIs40dp() {
+        // §14.3: up from rc2's 32 dp indicator band.
+        assertEquals(40, PagerOverlayLayout.BAND_DP)
     }
 
-    @Test fun chipsAre8dpApartOnlyWhenBothShow() {
-        assertEquals(8, chipsGapDp(backShown = true, returnShown = true))
-        assertEquals(0, chipsGapDp(backShown = true, returnShown = false))
-        assertEquals(0, chipsGapDp(backShown = false, returnShown = true))
-        assertEquals(0, chipsGapDp(backShown = false, returnShown = false))
+    @Test fun chipsRowSits8dpAboveTheBandInBothChromeStates() {
+        // §14.3: 48 dp from the bottom of the page area; one constant, so a chrome toggle never moves the chip.
+        assertEquals(48, PagerOverlayLayout.CHIPS_BOTTOM_DP)
+        assertEquals(PagerOverlayLayout.BAND_DP + PagerOverlayLayout.GAP_DP, PagerOverlayLayout.CHIPS_BOTTOM_DP)
+    }
+
+    @Test fun scrubberOverhangStaysBelowTheChipsRow() {
+        // The 48 dp touch height overhangs the 40 dp band by at most 8 dp, so it never reaches the chips row.
+        val overhang = PagerOverlayLayout.SCRUBBER_DP - PagerOverlayLayout.BAND_DP
+        assertTrue(overhang in 0..8)
+        assertTrue(PagerOverlayLayout.BAND_DP + overhang <= PagerOverlayLayout.CHIPS_BOTTOM_DP)
     }
 
     @Test fun dragLabelIsCentredOverTheThumb() {

@@ -1,6 +1,5 @@
 package app.dinle.ui.reader
 
-import android.os.SystemClock
 import android.util.Log
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -77,7 +75,7 @@ import app.dinle.core.model.Book
 import app.dinle.core.model.ChapterText
 import app.dinle.ui.reader.paging.ChapterPaginator
 import app.dinle.ui.reader.paging.PageFragment
-import app.dinle.ui.reader.paging.PageJumpHistory
+import app.dinle.ui.reader.paging.PageReturn
 import app.dinle.ui.reader.paging.PageSlice
 import app.dinle.ui.reader.paging.PagerOverlayLayout
 import app.dinle.ui.reader.paging.PagerPages
@@ -107,8 +105,8 @@ private val PAGE_SIDE_PADDING = 24.dp
 /** Air between the top bar and a page's first line. */
 private val PAGE_TOP_PADDING = 16.dp
 
-/** The page indicator's band under the page area; never part of the paginated height. */
-private val INDICATOR_HEIGHT = PagerOverlayLayout.INDICATOR_DP.dp
+/** §14.3: the 40 dp band under the page area; it reduces the paginated height once and is never part of a page. */
+private val BAND_HEIGHT = PagerOverlayLayout.BAND_DP.dp
 
 /** Page 1's compact chapter header ("Chapter n of m", the title, a rule); passed to the paginator as its reserve. */
 private val HEADER_RESERVE = 88.dp
@@ -143,8 +141,8 @@ internal fun ReaderPager(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val pageWidthPx = with(density) { minOf(maxWidth, PAGE_MAX_WIDTH).roundToPx() }
-        val indicatorPx = with(density) { INDICATOR_HEIGHT.roundToPx() }
-        val pagerHeightPx = constraints.maxHeight - indicatorPx
+        val bandPx = with(density) { BAND_HEIGHT.roundToPx() }
+        val pagerHeightPx = constraints.maxHeight - bandPx
         val textHeightPx = pagerHeightPx - with(density) { PAGE_TOP_PADDING.roundToPx() }
         val reservePx = with(density) { HEADER_RESERVE.roundToPx() }
         val slices = rememberPagination(chapter, bookStyle, pageWidthPx, textHeightPx, reservePx)
@@ -153,8 +151,8 @@ internal fun ReaderPager(
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(32.dp), strokeWidth = 3.dp)
             // "Return to audio" must not vanish while a font change re-paginates.
             PagerChipsRow(
-                backPage = null, onBack = {}, returnVisible = listen.active && !state.follow, onReturn = vm::returnToAudio,
-                scrubberShown = false, modifier = Modifier.align(Alignment.BottomCenter),
+                returnVisible = listen.active && !state.follow, onReturn = vm::returnToAudio,
+                modifier = Modifier.align(Alignment.BottomCenter),
             )
         } else {
             ChapterPages(
@@ -362,25 +360,32 @@ private fun ChapterPages(
         scope.launch { pagerState.animateScrollToPage(target) }
     }
 
-    // §13.3 "Back to page X": the last scrubber or dialog jump. Remembered with the pager, so a re-pagination (new
-    // page numbers) drops it; ReaderScreen keys the pager per chapter, so a chapter change drops it too.
-    var jump by remember(pagerState) { mutableStateOf<PageJumpHistory?>(null) }
-    LaunchedEffect(jump) {
-        val shown = jump ?: return@LaunchedEffect
-        delay(shown.remainingMs(SystemClock.elapsedRealtime()))
-        if (jump === shown) jump = null
-    }
+    // §14.2 the quiet way back: the page the last scrubber or dialog jump left. No timer. Keyed on the slices, so a
+    // re-pagination (new page numbers) and a chapter change (new slices) drop it.
+    var pageReturn by remember(slices) { mutableStateOf<PageReturn?>(null) }
 
-    // A scrubber, dialog or chip jump is the user's: like a swipe it breaks follow while listening and is saved after
-    // 800 ms idle (the settled-page collector). It goes straight to the page: animating through 80 pages helps nobody.
+    // A scrubber, dialog or way-back jump is the user's: like a swipe it breaks follow while listening and is saved
+    // after 800 ms idle (the settled-page collector). It goes straight to the page: animating through 80 pages helps
+    // nobody.
     fun userJump(slice: Int, record: Boolean) {
         val from = pages.sliceIndexOf(pagerState.currentPage)
         if (slice == from) return
         flags.unsaved = true
         vm.onUserDrag()
-        // A new jump replaces the chip; the chip's own way back clears it.
-        jump = if (record && from != null) PageJumpHistory.recordJump(from, slice, SystemClock.elapsedRealtime()) else null
+        // A new jump replaces the way back, a jump of fewer than 2 pages clears it, and the way back clears itself.
+        pageReturn = if (record && from != null) PageReturn.after(from, slice) else null
         scope.launch { pagerState.scrollToPage(pages.pagerPageOf(slice)) }
+    }
+
+    /**
+     * §14.2: go back to the page the last scrubber or "Go to page" jump left ([pageReturn]'s `fromPage`), as a user
+     * jump that records nothing, so the way back is cleared. No UI calls it yet: Wave 2B wires it to the compact row's
+     * `‹ X` link (`reader_back_to_page_short`, TalkBack label `reader_back_to_page`), shown while [pageReturn] is set.
+     */
+    fun returnToPage() {
+        val back = pageReturn ?: return
+        pageReturn = null
+        userJump(back.fromPage, record = false)
     }
 
     val currentSlice = pages.sliceIndexOf(pagerState.currentPage)
@@ -411,15 +416,12 @@ private fun ChapterPages(
                 pageCount = slices.size,
                 onJump = { userJump(it, record = true) },
                 railMaxWidth = PAGE_MAX_WIDTH,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = INDICATOR_HEIGHT),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = BAND_HEIGHT),
             )
         }
         PagerChipsRow(
-            backPage = jump?.back()?.plus(1),
-            onBack = { jump?.back()?.let { userJump(it, record = false) } },
             returnVisible = listen.active && !state.follow,
             onReturn = vm::returnToAudio,
-            scrubberShown = scrubberShown,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
@@ -452,7 +454,7 @@ private fun PagerColumn(
             state = pagerState,
             modifier = Modifier.fillMaxWidth().height(pagerHeight),
         ) { page(it) }
-        Box(Modifier.fillMaxWidth().height(INDICATOR_HEIGHT), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(BAND_HEIGHT), contentAlignment = Alignment.Center) {
             if (currentSlice != null) PageIndicator(currentSlice, sliceCount, onOpenGoTo)
         }
     }
@@ -460,7 +462,7 @@ private fun PagerColumn(
 
 /**
  * `Page X of Y` (spec §3.1), also the way into "Go to page" (§13.3): a button for TalkBack, with a 48 dp target
- * although its band is 32 dp (the target overhangs the band; the scrubber above, drawn later, keeps its own touches).
+ * although its band is 40 dp (the target overhangs the band; the scrubber above, drawn later, keeps its own touches).
  */
 @Composable
 private fun PageIndicator(slice: Int, count: Int, onClick: () -> Unit) {
@@ -481,26 +483,16 @@ private fun PageIndicator(slice: Int, count: Int, onClick: () -> Unit) {
 }
 
 /**
- * §13.3: "Back to page X" ([backPage], 1-based, null while hidden) and "Return to audio" in one bottom-centred row,
- * so they never overlap. Above the scrubber while it shows, else just above the page indicator.
+ * §14.3: "Return to audio", centred 8 dp above the band (48 dp from the page area's bottom) in both chrome states, so
+ * a chrome toggle never moves it. The floating "Back to page X" chip is gone (§14.2).
  */
 @Composable
-private fun PagerChipsRow(
-    backPage: Int?,
-    onBack: () -> Unit,
-    returnVisible: Boolean,
-    onReturn: () -> Unit,
-    scrubberShown: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier.padding(bottom = PagerOverlayLayout.chipsBottomDp(scrubberShown).dp),
-        horizontalArrangement = Arrangement.spacedBy(PagerOverlayLayout.chipsGapDp(backPage != null, returnVisible).dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BackToPageChip(backPage, onBack)
-        ReturnPill(visible = returnVisible, onClick = onReturn)
-    }
+private fun PagerChipsRow(returnVisible: Boolean, onReturn: () -> Unit, modifier: Modifier = Modifier) {
+    ReturnPill(
+        visible = returnVisible,
+        onClick = onReturn,
+        modifier = modifier.padding(bottom = PagerOverlayLayout.CHIPS_BOTTOM_DP.dp),
+    )
 }
 
 /** Like VERTICAL's ManualSaveEffect: a page turned but not yet saved is saved at Activity stop or when leaving. */

@@ -4,31 +4,18 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * §13.3: the "Back to page X" chip's state after a scrubber or "Go to page" jump. Pages are slice indices (0-based).
- * Kept pure (no Compose) so the visibility window is JVM-tested; the UI only asks [isVisible] and waits
- * [remainingMs] in a LaunchedEffect.
+ * §14.2: the quiet way back after a scrubber or "Go to page" jump: the page the user jumped away from, shown as the
+ * `‹ X` link in the compact page row. Pages are slice indices (0-based). It has no expiry: it lasts until it is used,
+ * replaced by a new jump, cleared by a short one, or dropped with the pagination it belongs to (the caller keys it on
+ * the slices). Pure (no Compose, no clock) so the rule is JVM-tested.
  */
-data class PageJumpHistory(val fromPage: Int, val toPage: Int, val atMs: Long) {
-    /**
-     * A one-page jump is just a page turn, so it never earns a chip. A clock that went backwards (`nowMs < atMs`)
-     * hides it rather than showing it for longer than [CHIP_MS].
-     */
-    fun isVisible(nowMs: Long): Boolean =
-        abs(toPage - fromPage) >= MIN_JUMP_PAGES && nowMs >= atMs && nowMs - atMs < CHIP_MS
-
-    /** How long the chip still shows, for the delay that hides it; 0 once it is not visible. */
-    fun remainingMs(nowMs: Long): Long = if (isVisible(nowMs)) CHIP_MS - (nowMs - atMs) else 0L
-
-    /** The page one tap on the chip returns to: the one the user jumped away from. */
-    fun back(): Int = fromPage
-
+data class PageReturn(val fromPage: Int) {
     companion object {
+        /** A jump of fewer pages is just a page turn: it needs no way back. */
         const val MIN_JUMP_PAGES: Int = 2
-        const val CHIP_MS: Long = 5_000L
 
-        /** The history for a jump [from] → [to], or null when it is too short to need a way back. */
-        fun recordJump(from: Int, to: Int, nowMs: Long): PageJumpHistory? =
-            if (abs(to - from) >= MIN_JUMP_PAGES) PageJumpHistory(from, to, nowMs) else null
+        /** The way back after a jump [from] → [to], or null when it is too short to need one. */
+        fun after(from: Int, to: Int): PageReturn? = if (abs(to - from) >= MIN_JUMP_PAGES) PageReturn(from) else null
     }
 }
 
