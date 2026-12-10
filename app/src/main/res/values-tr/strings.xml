@@ -49,6 +49,7 @@
     <string name="reader_next_chapter">Sonraki bölüm</string>
     <string name="reader_the_end">Son</string>
     <string name="reader_empty_chapter">Bu bölümde metin yok.</string>
+    <string name="reader_cover">Kapak</string>
     <string name="reader_error_book_missing">Bu kitap artık bu telefonda yok.</string>
     <string name="reader_error_chapter">Bu bölüm açılamadı.</string>
     <string name="reader_return_to_audio">Sese dön</string>

@@ -197,6 +197,8 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
     val state by vm.state.collectAsStateWithLifecycle()
     val bookmarks by vm.bookmarks.collectAsStateWithLifecycle()
     val contents by vm.contents.collectAsStateWithLifecycle()
+    // v1.4.0 polish: the leading cover page's spine index, once its picture is confirmed.
+    val cover by vm.cover.collectAsStateWithLifecycle()
     val ruleCount by vm.pronunciationRuleCount.collectAsStateWithLifecycle()
     // The sentence the pronunciation sheet previews (the long-pressed one), or null when opened from Listening.
     var pronunciationSample by rememberSaveable { mutableStateOf<String?>(null) }
@@ -243,7 +245,7 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
         topBar = {
             ChromeSlot(chromeVisible, onReveal = { chromeHidden = false }) {
                 ReaderTopBar(
-                    book, state.chapterIndex, onBack,
+                    book, state.chapterIndex, cover, onBack,
                     onSearch = { sheet = ReaderSheet.Search },
                     onContents = { sheet = ReaderSheet.Contents },
                     onText = { sheet = ReaderSheet.Text },
@@ -295,9 +297,12 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
                                 book, state, chapter, listen, bookStyle, vm, probe, onBack, saved,
                                 onToggleChrome = { chromeHidden = !chromeHidden },
                                 chromeVisible = chromeVisible,
+                                cover = cover,
                             )
+                        } else if (cover != null && state.chapterIndex == cover) {
+                            CoverScroll(book, ReadableChapters.next(book.chapters, state.chapterIndex), vm, onBack)
                         } else {
-                            ChapterList(book, state, chapter, listen, bookStyle, vm, probe, onBack, saved)
+                            ChapterList(book, state, chapter, listen, bookStyle, vm, probe, onBack, saved, cover)
                         }
                     }
                     // HORIZONTAL draws "Return to audio" itself, just above its page band (§14.3), so it never
@@ -436,6 +441,7 @@ private fun savedOffsets(bookmarks: List<app.dinle.data.db.BookmarkEntity>, chap
 private fun ReaderTopBar(
     book: Book?,
     chapterIndex: Int,
+    cover: Int?,
     onBack: () -> Unit,
     onSearch: () -> Unit,
     onContents: () -> Unit,
@@ -451,7 +457,9 @@ private fun ReaderTopBar(
                 Text(
                     when {
                         book == null -> ""
-                        chapterTitle.isBlank() -> stringResource(R.string.chapter_number, chapterIndex + 1)
+                        // v1.4.0 polish: the cover page is "Cover" / "Kapak", never a numbered chapter.
+                        chapterIndex == cover -> stringResource(R.string.reader_cover)
+                        chapterTitle.isBlank() -> stringResource(R.string.chapter_number, ReadableChapters.displayNumber(book.chapters, chapterIndex))
                         else -> chapterTitle
                     },
                     style = MaterialTheme.typography.labelMedium,
@@ -578,6 +586,7 @@ private fun ChapterList(
     probe: ViewportProbe,
     onBack: () -> Unit,
     savedStarts: Set<Int>,
+    cover: Int?,
 ) {
     val listState = rememberLazyListState()
     // Book-derived titles are set in Literata too: they get the same shaping as the body (N8).
@@ -610,7 +619,7 @@ private fun ChapterList(
         verticalArrangement = Arrangement.spacedBy(blockGap),
     ) {
         item(key = "prev") {
-            ChapterHeader(book, chapter, state.chapterIndex, shaping, onPrevious = vm::openChapter)
+            ChapterHeader(book, chapter, state.chapterIndex, cover, shaping, onPrevious = vm::openChapter)
         }
         if (chapter.blocks.isEmpty()) {
             item(key = "empty") {
@@ -657,7 +666,11 @@ private fun ChapterList(
         }
         item(key = "next") {
             val next = ReadableChapters.next(book.chapters, state.chapterIndex)?.let { book.chapters[it] }
-            if (next != null) NextChapterCard(next.title, next.index, shaping, onOpen = { vm.openChapter(next.index) }) else TheEnd(onBack)
+            if (next != null) {
+                NextChapterCard(next.title, ReadableChapters.displayNumber(book.chapters, next.index), shaping, onOpen = { vm.openChapter(next.index) })
+            } else {
+                TheEnd(onBack)
+            }
         }
     }
 }
@@ -703,11 +716,11 @@ private fun gapAnchor(listState: LazyListState, chapter: ChapterText, layouts: M
 
 /** Item 0, the only place for the chapter header (I2): previous link, "Chapter n of m", the title and a rule. */
 @Composable
-private fun ChapterHeader(book: Book, chapter: ChapterText, index: Int, shaping: ReaderTextShaping, onPrevious: (Int) -> Unit) {
+private fun ChapterHeader(book: Book, chapter: ChapterText, index: Int, cover: Int?, shaping: ReaderTextShaping, onPrevious: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp)) {
-        // Textless spine items (a blank cover) are stepped over; none before means this is where the book starts.
-        val prev = ReadableChapters.previous(book.chapters, index)?.let { book.chapters[it] }
+        // Textless spine items are stepped over; before the first real chapter only the cover page, if there is one.
+        val prev = ReadableChapters.previous(book.chapters, index, cover)?.let { book.chapters[it] }
         if (prev != null) {
             TextButton(onClick = { onPrevious(prev.index) }) {
                 Text(stringResource(R.string.reader_previous_chapter), style = MaterialTheme.typography.labelLarge, color = colors.primary)
@@ -715,7 +728,8 @@ private fun ChapterHeader(book: Book, chapter: ChapterText, index: Int, shaping:
         }
         Spacer(Modifier.height(if (prev != null) 16.dp else 32.dp))
         Text(
-            stringResource(R.string.chapter_of, index + 1, book.chapters.size),
+            // Counted over the chapters with text: a cover-first book's spine 1 is "Chapter 1 of 12".
+            stringResource(R.string.chapter_of, ReadableChapters.displayNumber(book.chapters, index), ReadableChapters.displayTotal(book.chapters)),
             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = TABULAR_NUMS),
             color = colors.onSurfaceVariant,
         )
@@ -740,7 +754,7 @@ internal fun firstBlockRepeats(chapter: ChapterText, title: String): Boolean {
 }
 
 @Composable
-internal fun NextChapterCard(title: String, index: Int, shaping: ReaderTextShaping, onOpen: () -> Unit) {
+internal fun NextChapterCard(title: String, number: Int, shaping: ReaderTextShaping, onOpen: () -> Unit) {
     Box(Modifier.fillMaxWidth().padding(top = 32.dp, bottom = 48.dp)) {
         Surface(onClick = onOpen, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = CardShape, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -751,7 +765,8 @@ internal fun NextChapterCard(title: String, index: Int, shaping: ReaderTextShapi
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        title.ifBlank { stringResource(R.string.chapter_number, index + 1) },
+                        // [number] is the displayed one (ReadableChapters.displayNumber), not the spine index.
+                        title.ifBlank { stringResource(R.string.chapter_number, number) },
                         style = shaping.applyTo(MaterialTheme.typography.titleMedium),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,

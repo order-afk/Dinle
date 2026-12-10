@@ -69,6 +69,21 @@ object BookIndexer {
         emptyList()
     }
 
+    /**
+     * v1.4.0 polish: the images a cover page at [chapter] could show, best first: the one its own XHTML draws, then
+     * the OPF's cover image (EPUB3 `cover-image`, EPUB2 `<meta name="cover">`). Only entries that exist in the zip;
+     * empty when there are none or the EPUB cannot be read. Never throws.
+     */
+    fun coverImageCandidates(file: File, chapter: Chapter): List<String> = try {
+        EpubArchive(file).use { archive ->
+            val own = archive.readText(chapter.href)?.let { EpubCover.pageImageHref(chapter.href, it) }
+            val declared = runCatching { OpfParser.parse(archive).coverHref }.getOrNull()
+            listOfNotNull(own, declared).distinct().filter { archive.readBytes(it) != null }
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
     private fun blocks(archive: EpubArchive, href: String): List<RawBlock> =
         archive.readText(href)?.let { XhtmlBlockExtractor.extract(it) }.orEmpty()
 

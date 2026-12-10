@@ -173,6 +173,8 @@ private fun ChapterTree(
             items(rows, key = { it.key }) { row ->
                 TreeRowItem(
                     row = row,
+                    // v1.4.0 polish: counted over the chapters with text, like the reader's header.
+                    number = ReadableChapters.displayNumber(book.chapters, row.node.chapterIndex),
                     numbered = numbered,
                     isActive = row.key == activeKey,
                     isPlaying = row.key == waveKey,
@@ -197,6 +199,7 @@ private val ExpandedSaver: Saver<MutableState<Set<String>>, ArrayList<String>> =
 @Composable
 private fun TreeRowItem(
     row: TreeRow,
+    number: Int,
     numbered: Boolean,
     isActive: Boolean,
     isPlaying: Boolean,
@@ -205,7 +208,7 @@ private fun TreeRowItem(
 ) {
     val colors = MaterialTheme.colorScheme
     val node = row.node
-    val title = rowTitleOrNull(node) ?: stringResource(R.string.chapter_number, node.chapterIndex + 1)
+    val title = rowTitleOrNull(node) ?: stringResource(R.string.chapter_number, number)
     // "Current chapter, Expanded": both states on the one focusable text area.
     val state = listOfNotNull(
         if (isActive) stringResource(R.string.contents_current) else null,
@@ -236,7 +239,7 @@ private fun TreeRowItem(
             if (numbered) {
                 // v1.3's leading number: 32 dp of figures plus ListItem's 16 dp gap.
                 Text(
-                    "${node.chapterIndex + 1}",
+                    "$number",
                     style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TABULAR_NUMS),
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.width(48.dp),
@@ -303,7 +306,7 @@ private fun SavedList(
             // The book's live title wins; the snapshot covers a chapter list that changed since saving.
             val chapter = book.chapters.getOrNull(item.chapterIndex)?.title?.takeIf { it.isNotBlank() }
                 ?: item.chapterTitleSnapshot?.takeIf { it.isNotBlank() }
-                ?: stringResource(R.string.chapter_number, item.chapterIndex + 1)
+                ?: stringResource(R.string.chapter_number, ReadableChapters.displayNumber(book.chapters, item.chapterIndex))
             val kind = if (item.isQuote) quoteLabel else bookmarkLabel
             // A plain row, like the contents tree's: not the deprecated ListItem overload.
             Row(

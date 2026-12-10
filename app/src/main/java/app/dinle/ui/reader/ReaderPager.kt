@@ -97,8 +97,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** VERTICAL's column cap, so a page on a tablet keeps a readable measure. */
-private val PAGE_MAX_WIDTH = 640.dp
-private val PAGE_SIDE_PADDING = 24.dp
+internal val PAGE_MAX_WIDTH = 640.dp
+internal val PAGE_SIDE_PADDING = 24.dp
 
 /** Air between the top bar and a page's first line. */
 private val PAGE_TOP_PADDING = 16.dp
@@ -132,6 +132,8 @@ internal fun ReaderPager(
     onToggleChrome: () -> Unit,
     /** §14.3: the compact page row (scrubber, `‹ X`, tappable counter) exists only while the chrome shows. */
     chromeVisible: Boolean,
+    /** v1.4.0 polish: the confirmed cover page's spine index, if the book has one. */
+    cover: Int?,
 ) {
     // Saveable here, above the pagination: rotation re-paginates (ChapterPages leaves composition meanwhile), and an
     // open "Go to page" dialog should survive it. ReaderScreen keys this per chapter, so a chapter change closes it.
@@ -158,6 +160,7 @@ internal fun ReaderPager(
                 pagerHeight = with(density) { pagerHeightPx.toDp() },
                 chromeVisible = chromeVisible,
                 goToOpen = goToOpen,
+                cover = cover,
             )
         }
     }
@@ -241,15 +244,18 @@ private fun ChapterPages(
     pagerHeight: Dp,
     chromeVisible: Boolean,
     goToOpen: MutableState<Boolean>,
+    cover: Int?,
 ) {
     val chapterIndex = state.chapterIndex
-    // Textless spine items (a blank cover) are stepped over: past the first real chapter there is no previous page.
-    val previous = ReadableChapters.previous(book.chapters, chapterIndex)
+    // Textless spine items are stepped over; before the first real chapter only the cover page, if there is one.
+    val previous = ReadableChapters.previous(book.chapters, chapterIndex, cover)
+    val isCover = cover != null && chapterIndex == cover
     val pages = PagerPages(hasPrevious = previous != null, sliceCount = slices.size)
     val next = ReadableChapters.next(book.chapters, chapterIndex)?.let { book.chapters[it] }
     // A fresh pager per pagination, created on the anchor's page: landing needs no scroll and no saved page index
-    // from an older pagination can win over the anchor (the ViewModel keeps it across rotation).
-    val pagerState = remember(slices) {
+    // from an older pagination can win over the anchor (the ViewModel keeps it across rotation). Keyed on the
+    // previous page too: a cover confirmed late adds a page before page 1, and the pager must not slip by one.
+    val pagerState = remember(slices, pages.hasPrevious) {
         PagerState(currentPage = pages.pagerPageOf(slices.pageIndexFor(vm.anchorOffset))) { pages.pageCount }
     }
     val flags = remember(pagerState) { PagerFlags() }
@@ -395,6 +401,7 @@ private fun ChapterPages(
             PageGestures(onTurn = ::turn, onToggleChrome = onToggleChrome) { hitTester ->
                 val slice = pages.sliceIndexOf(page)
                 when {
+                    slice != null && isCover -> CoverPageContent(vm)
                     slice != null -> PageText(
                         book, chapter, chapterIndex, slices[slice], isFirst = slice == 0,
                         marks = { f -> fragmentMarks(chapter, f, spoken, listen.active, selected, savedStarts) },
@@ -402,7 +409,7 @@ private fun ChapterPages(
                         vm = vm,
                         hitTester = hitTester,
                     )
-                    pages.isPreviousSentinel(page) && previous != null -> PreviousChapterSentinel(book, previous)
+                    pages.isPreviousSentinel(page) && previous != null -> PreviousChapterSentinel(book, previous, isCover = previous == cover)
                     else -> NextChapterSentinel(book, next?.index, onBack, onOpen = { next?.let { vm.openChapter(it.index) } })
                 }
             }
@@ -415,7 +422,8 @@ private fun ChapterPages(
         // §14.3 the compact page row, an overlay over the band: it never resizes the pager, so a chrome toggle never
         // re-paginates (D14). Hidden chrome composes only the passive counter: the row takes no touches and has no
         // TalkBack node (§14.6 case 5). Drawn after the chips so the drag bubble stays on top.
-        if (currentSlice != null) {
+        // The cover page keeps the band clean: one picture, no page numbers (its name is in the top bar).
+        if (currentSlice != null && !isCover) {
             CompactPageRow(
                 content = pageRowContent(chromeVisible, currentSlice, slices.size, pageReturn),
                 currentSlice = currentSlice,
@@ -428,7 +436,7 @@ private fun ChapterPages(
         }
     }
 
-    if (goToOpen.value && currentSlice != null) {
+    if (goToOpen.value && currentSlice != null && !isCover) {
         GoToPageDialog(
             currentPage = currentSlice,
             pageCount = slices.size,
@@ -641,7 +649,12 @@ private fun CompactChapterHeader(book: Book, chapter: ChapterText, index: Int, s
     Column(Modifier.fillMaxWidth().height(HEADER_RESERVE).clipToBounds()) {
         Spacer(Modifier.height(8.dp))
         Text(
-            stringResource(R.string.chapter_of, index + 1, book.chapters.size),
+            // Counted over the chapters with text: a cover-first book's spine 1 is "Chapter 1 of 12".
+            stringResource(
+                R.string.chapter_of,
+                ReadableChapters.displayNumber(book.chapters, index),
+                ReadableChapters.displayTotal(book.chapters),
+            ),
             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = TABULAR_NUMS),
             color = colors.onSurfaceVariant,
         )
@@ -660,9 +673,9 @@ private fun CompactChapterHeader(book: Book, chapter: ChapterText, index: Int, s
     }
 }
 
-/** The page before page 1: settling here opens the previous chapter at its last page. */
+/** The page before page 1: settling here opens the previous chapter at its last page, or the [isCover] page. */
 @Composable
-private fun PreviousChapterSentinel(book: Book, index: Int) {
+private fun PreviousChapterSentinel(book: Book, index: Int, isCover: Boolean) {
     val shaping = rememberReaderTextShaping(book.language)
     Column(
         Modifier.fillMaxSize().padding(horizontal = PAGE_SIDE_PADDING),
@@ -675,7 +688,11 @@ private fun PreviousChapterSentinel(book: Book, index: Int) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            book.chapters.getOrNull(index)?.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.chapter_number, index + 1),
+            when {
+                isCover -> stringResource(R.string.reader_cover)
+                else -> book.chapters.getOrNull(index)?.title?.takeIf { it.isNotBlank() }
+                    ?: stringResource(R.string.chapter_number, ReadableChapters.displayNumber(book.chapters, index))
+            },
             style = shaping.applyTo(MaterialTheme.typography.titleMedium),
             textAlign = TextAlign.Center,
             maxLines = 2,
@@ -691,6 +708,6 @@ private fun NextChapterSentinel(book: Book, nextIndex: Int?, onBack: () -> Unit,
     val shaping = rememberReaderTextShaping(book.language)
     Box(Modifier.fillMaxSize().widthIn(max = PAGE_MAX_WIDTH).padding(horizontal = PAGE_SIDE_PADDING), contentAlignment = Alignment.Center) {
         val next = nextIndex?.let { book.chapters.getOrNull(it) }
-        if (next != null) NextChapterCard(next.title, next.index, shaping, onOpen) else TheEnd(onBack)
+        if (next != null) NextChapterCard(next.title, ReadableChapters.displayNumber(book.chapters, next.index), shaping, onOpen) else TheEnd(onBack)
     }
 }

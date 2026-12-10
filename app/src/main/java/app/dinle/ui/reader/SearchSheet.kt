@@ -73,7 +73,7 @@ fun SearchSheet(search: BookSearch, book: Book, onOpen: (SearchHit) -> Unit, onD
         // Weighted, so the sheet takes the full height even before there are results (no jump on the first hit).
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
             items(state.hits, key = { "${it.chapterIndex}:${it.charOffset}" }) { hit ->
-                ResultRow(hit, titleStyle, snippetStyle, highlight, onClick = { onOpen(hit) })
+                ResultRow(hit, ReadableChapters.displayNumber(book.chapters, hit.chapterIndex), titleStyle, snippetStyle, highlight, onClick = { onOpen(hit) })
             }
         }
     }
@@ -156,6 +156,8 @@ private fun SearchStatus(state: BookSearchState, modifier: Modifier = Modifier) 
 @Composable
 private fun ResultRow(
     hit: SearchHit,
+    /** The chapter's displayed number (over chapters with text), for a hit in a chapter without a title. */
+    number: Int,
     titleStyle: TextStyle,
     snippetStyle: TextStyle,
     highlight: SpanStyle,
@@ -171,7 +173,7 @@ private fun ResultRow(
             .padding(vertical = 10.dp),
     ) {
         Text(
-            hit.chapterTitle.ifBlank { stringResource(R.string.chapter_number, hit.chapterIndex + 1) },
+            hit.chapterTitle.ifBlank { stringResource(R.string.chapter_number, number) },
             style = titleStyle,
             color = colors.onSurfaceVariant,
             maxLines = 1,
