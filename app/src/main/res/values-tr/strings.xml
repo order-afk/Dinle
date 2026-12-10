@@ -476,14 +476,14 @@
     <string name="font_section_decorative">Dekoratif</string>
     <string name="font_preview_sample">Çığ öğüş İı · The quick brown fox</string>
     <string name="font_delete_title">Bu font kaldırılsın mı?</string>
-    <string name="font_delete_body">%1$s bu telefondan kaldırılacak. Bu fontu kullanan kitaplar Literata\'ya geçer.</string>
+    <string name="font_delete_body">“%1$s” bu telefondan kaldırılacak. Bu fontla okuyorsanız okuyucu Literata\'ya geçer.</string>
     <string name="font_delete_confirm">Kaldır</string>
     <string name="font_import_too_large">Bu font 15 MB\'tan büyük.</string>
     <string name="font_import_not_a_font">Bu dosya bir TrueType veya OpenType fontu değil.</string>
     <string name="font_import_unreadable">Bu font yüklenemedi.</string>
     <string name="font_import_added">Font eklendi: %1$s</string>
-    <string name="font_import_already">%1$s zaten fontlarınız arasında.</string>
-    <string name="cd_font_delete">%1$s kaldır</string>
+    <string name="font_import_already">“%1$s” zaten fontlarınız arasında.</string>
+    <string name="cd_font_delete">%1$s fontunu kaldır</string>
     <string name="brightness_auto">A</string>
     <string name="cd_brightness_auto_on">Otomatik parlaklık açık</string>
     <string name="cd_brightness_auto_off">Otomatik parlaklık kapalı</string>
