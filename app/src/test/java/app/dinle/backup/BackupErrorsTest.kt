@@ -32,6 +32,7 @@ class BackupErrorsTest {
             ArchiveRejection.TOO_LARGE to BackupError.TOO_LARGE,
             ArchiveRejection.TOO_MANY_ENTRIES to BackupError.TOO_LARGE,
             ArchiveRejection.HASH_MISMATCH to BackupError.EPUB_MISMATCH,
+            ArchiveRejection.FONT_MISMATCH to BackupError.FONT_MISMATCH,
             ArchiveRejection.MANIFEST_MISSING to BackupError.NOT_A_BACKUP,
             ArchiveRejection.CORRUPT to BackupError.NOT_A_BACKUP,
         )

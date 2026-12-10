@@ -1,6 +1,7 @@
 package app.dinle.backup
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -35,6 +36,29 @@ class StagingCleanupTest {
         val root = tmp.newFolder("restore_staging")
         staged(root, "dead")
         File(root, "stray.tmp").writeText("x")
+        BackupIo.removeStagingExcept(root, emptySet())
+        assertEquals(emptyList<String>(), root.list()!!.toList())
+    }
+
+    /**
+     * v1.4 edge case 4: a process killed while a .dinle.zip was being staged leaves half-written fonts in
+     * `<token>/fonts/`. The archive reader puts them inside the token's own dir, so the start-up cleanup (which runs
+     * with nothing live) removes them with it; a live preview keeps its staged fonts.
+     */
+    @Test
+    fun `half-written fonts nested in a dead token are removed at start, a live token keeps its fonts`() {
+        val root = tmp.newFolder("restore_staging")
+        val dead = staged(root, "dead")
+        val deadFonts = File(dead, "fonts").apply { mkdirs() }
+        File(deadFonts, "b".repeat(64) + ".ttf").writeBytes(ByteArray(300))
+        File(deadFonts, "c".repeat(64) + ".otf").writeBytes(ByteArray(7)) // cut off mid-write
+        val live = staged(root, "live")
+        val liveFont = File(File(live, "fonts").apply { mkdirs() }, "d".repeat(64) + ".ttf").apply { writeBytes(ByteArray(64)) }
+
+        BackupIo.removeStagingExcept(root, setOf("live"))
+        assertFalse(dead.exists())
+        assertTrue(liveFont.isFile)
+
         BackupIo.removeStagingExcept(root, emptySet())
         assertEquals(emptyList<String>(), root.list()!!.toList())
     }

@@ -214,8 +214,32 @@ class BackupViewModelTest {
         assertEquals(RestorePhase.Idle, vm.state.value.restore)
     }
 
+    @Test fun fontCountsReachTheScreen() = runTest {
+        val vm = newVm()
+        val withFonts = PREVIEW.copy(fonts = 2)
+        vm.prepareWith { PrepareResult.Ready(withFonts) }
+        advanceUntilIdle()
+        assertEquals(RestorePhase.Preview(withFonts, restorePrefs = true), vm.state.value.restore)
+        vm.confirmRestore()
+        advanceUntilIdle()
+        assertEquals(RestorePhase.Result(SUMMARY), vm.state.value.restore)
+        assertEquals(1, (vm.state.value.restore as RestorePhase.Result).summary.fontsAdded)
+
+        service.exportResult = ExportResult.Done(ExportSummary(1, 0, 2, 3, 4, 0, fonts = 3))
+        vm.exportWith(includeEpubs = true) { service.exportResult }
+        advanceUntilIdle()
+        assertEquals(3, (vm.state.value.export as ExportPhase.Done).summary.fonts)
+    }
+
+    @Test fun aFontMismatchShowsItsOwnError() = runTest {
+        val vm = newVm()
+        vm.prepareWith { PrepareResult.Rejected(BackupError.FONT_MISMATCH) }
+        advanceUntilIdle()
+        assertEquals(RestorePhase.Failed(BackupError.FONT_MISMATCH), vm.state.value.restore)
+    }
+
     private companion object {
         val PREVIEW = RestorePreview("tok", 1_765_000_000_000L, "1.3.0", 3, 0, 5, 7, 2, hasPreferences = true)
-        val SUMMARY = RestoreSummary(booksLinked = 1, booksPending = 2, bookmarksAdded = 5, sessionsAdded = 7, rulesAdded = 2)
+        val SUMMARY = RestoreSummary(booksLinked = 1, booksPending = 2, bookmarksAdded = 5, sessionsAdded = 7, rulesAdded = 2, fontsAdded = 1)
     }
 }

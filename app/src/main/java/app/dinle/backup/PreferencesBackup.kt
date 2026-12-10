@@ -1,13 +1,18 @@
 package app.dinle.backup
 
 import app.dinle.core.backup.BackupPreferences
+import app.dinle.core.backup.BackupReaderPreferences
 import app.dinle.core.model.BookLanguage
 import app.dinle.core.tts.EngineKind
 import app.dinle.data.GovernorMode
 import app.dinle.data.LibraryViewMode
+import app.dinle.data.PageFlipMode
 import app.dinle.data.ReaderTheme
 import app.dinle.data.Settings
 import app.dinle.domain.stats.StreakCalculator
+import app.dinle.fonts.CustomFont
+import app.dinle.fonts.FontCatalog
+import app.dinle.ui.reader.ReaderBrightness
 
 /**
  * Settings ↔ the backup's device-independent preferences (plan §2). Model ids and the app language stay on the phone:
@@ -63,6 +68,49 @@ object PreferencesBackup {
         )
         return s
     }
+
+    /** v1.4 spec §6: the reader settings that travel. The strip's expanded state is a layout detail and stays here. */
+    fun toReaderBackup(s: Settings): BackupReaderPreferences = BackupReaderPreferences(
+        pageFlipMode = s.pageFlipMode.name,
+        fontId = s.fontId,
+        brightnessAuto = s.brightnessAuto,
+        lightBrightness = s.lightBrightness.toDouble(),
+        darkBrightness = s.darkBrightness.toDouble(),
+    )
+
+    /**
+     * v1.4 spec §7.2, as forgiving as [applyPreferences]: an unknown page-flip mode or a brightness outside
+     * 0.01..1.0 leaves that setting alone. [customFontShas] are the custom fonts usable on this device after the
+     * restore's own fonts were adopted; the font id is resolved against them by [restoredFontId].
+     */
+    fun applyReaderPreferences(settings: Settings, p: BackupReaderPreferences, customFontShas: Set<String>): Settings {
+        var s = settings
+        p.pageFlipMode?.let { name -> PageFlipMode.entries.firstOrNull { it.name == name } }?.let { s = s.copy(pageFlipMode = it) }
+        p.fontId?.let { s = s.copy(fontId = restoredFontId(it, customFontShas)) }
+        p.brightnessAuto?.let { s = s.copy(brightnessAuto = it) }
+        p.lightBrightness.brightness()?.let { s = s.copy(lightBrightness = it) }
+        p.darkBrightness.brightness()?.let { s = s.copy(darkBrightness = it) }
+        return s
+    }
+
+    /**
+     * Edge case 5: a font id this device cannot draw becomes Literata, silently. That is an unknown built-in, or a
+     * custom font whose file did not come along (a .dinle.json never carries fonts) and is not imported here either.
+     * Unlike other fields an unusable id is replaced rather than ignored: the backup did ask for a different font.
+     */
+    fun restoredFontId(fontId: String, customFontShas: Set<String>): String {
+        if (fontId.startsWith(FontCatalog.BUILTIN_PREFIX) && FontCatalog.builtIn(fontId) != null) return fontId
+        val sha = CustomFont.shaOf(fontId)
+        if (sha != null && sha in customFontShas) return fontId
+        return FontCatalog.DEFAULT_ID
+    }
+
+    /**
+     * Compared as a Float, the type Settings keeps: an exported 0.01f reads back as 0.009999999776…, just under the
+     * floor as a Double, and must still restore as the floor.
+     */
+    private fun Double?.brightness(): Float? =
+        this?.toFloat()?.takeIf { it.isFinite() && it >= ReaderBrightness.MIN && it <= ReaderBrightness.MAX }
 
     /** Known language tags only; a negative speaker id is not a speaker. */
     private fun voicesFor(byTag: Map<String, Int>?): Map<BookLanguage, Int> = byTag.orEmpty().mapNotNull { (tag, id) ->

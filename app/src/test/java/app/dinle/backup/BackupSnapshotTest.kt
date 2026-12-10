@@ -12,14 +12,23 @@ import app.dinle.backup.BackupFixtures.rule
 import app.dinle.backup.BackupFixtures.session
 import app.dinle.core.backup.BackupBookShelf
 import app.dinle.core.backup.BackupChapter
+import app.dinle.core.backup.BackupCodec
+import app.dinle.core.backup.BackupCustomFont
+import app.dinle.core.backup.BackupDecodeResult
+import app.dinle.core.backup.BackupEnvelope
 import app.dinle.core.backup.BackupPreferences
 import app.dinle.core.backup.BackupShelf
 import app.dinle.core.backup.Local
+import app.dinle.data.PageFlipMode
+import app.dinle.data.Settings
 import app.dinle.data.db.BookShelfCrossRef
+import app.dinle.fonts.CustomFont
 import app.dinle.data.db.ShelfEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackupSnapshotTest {
@@ -116,6 +125,39 @@ class BackupSnapshotTest {
     fun preferencesPassThrough() {
         val prefs = BackupPreferences(fontScale = 1.2)
         assertSame(prefs, BackupSnapshot.toBackupData(rows, prefs).data.preferences)
+    }
+
+    @Test
+    fun v13CallsLeaveTheV14FieldsOut() {
+        val data = BackupSnapshot.toBackupData(rows, null).data
+        assertNull(data.readerPreferences)
+        assertEquals(emptyList<BackupCustomFont>(), data.customFonts)
+        // v1.3-shaped data: neither key is written, so v1.3 hashes do not move.
+        val json = BackupCodec.encode(BackupEnvelope(appVersion = "1.4.0", exportedAt = "x", exportedAtEpochMs = 0, includesEpubs = false, data = data))
+        assertFalse(json.contains("readerPreferences"))
+        assertFalse(json.contains("customFonts"))
+    }
+
+    @Test
+    fun customFontsAndReaderPreferencesAreIncludedAndSurviveTheCodec() {
+        val sha = "c".repeat(64)
+        val fonts = FontBackup.toBackup(listOf(CustomFont(sha, "Garamond", "otf", 1_234, addedAt = 99)))
+        val reader = PreferencesBackup.toReaderBackup(
+            Settings(pageFlipMode = PageFlipMode.HORIZONTAL, fontId = "custom:$sha", brightnessAuto = false, lightBrightness = 0.8f),
+        )
+        val data = BackupSnapshot.toBackupData(rows, BackupPreferences(), reader, fonts).data
+        assertEquals(listOf(BackupCustomFont(sha, "Garamond", "otf", 1_234)), data.customFonts)
+        assertSame(reader, data.readerPreferences)
+
+        val json = BackupCodec.encode(BackupEnvelope(appVersion = "1.4.0", exportedAt = "x", exportedAtEpochMs = 0, includesEpubs = false, data = data))
+        assertFalse("addedAt is device-local", json.contains("\"addedAt\""))
+        val decoded = BackupCodec.decode(json)
+        assertTrue(decoded is BackupDecodeResult.Ok)
+        val back = (decoded as BackupDecodeResult.Ok).envelope.data
+        assertEquals(data.customFonts, back.customFonts)
+        assertEquals("HORIZONTAL", back.readerPreferences?.pageFlipMode)
+        assertEquals("custom:$sha", back.readerPreferences?.fontId)
+        assertEquals(false, back.readerPreferences?.brightnessAuto)
     }
 
     @Test

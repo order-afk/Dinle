@@ -15,9 +15,10 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /*
- * The `.dinle.zip` container (spec §7): manifest.json first, then books/<contentHash>.epub. The reader treats the file
- * as hostile: a strict name whitelist (zip-slip), caps on bytes actually decompressed (zip bombs: entry.size is the
- * attacker's claim), and a streamed SHA-256 check of every EPUB against its name.
+ * The `.dinle.zip` container (spec §7): manifest.json first, then books/<contentHash>.epub, then (v1.4 spec §7.2)
+ * fonts/<sha256>.<ext>. The reader treats the file as hostile: a strict name whitelist (zip-slip), caps on bytes
+ * actually decompressed (zip bombs: entry.size is the attacker's claim), and a streamed SHA-256 check of every EPUB
+ * and font against its name.
  */
 
 object BackupArchiveRules {
@@ -27,32 +28,58 @@ object BackupArchiveRules {
 
     private val EPUB_NAME: Regex = Regex("^books/([0-9a-f]{64})\\.epub$")
 
+    /** v1.4: only these two extensions, lowercase; any other name under fonts/ is as unsafe as an unknown entry. */
+    private val FONT_NAME: Regex = Regex("^fonts/([0-9a-f]{64})\\.(ttf|otf)$")
+
     fun epubEntryName(contentHash: String): String = "books/$contentHash.epub"
+
+    fun fontEntryName(sha256: String, ext: String): String = "fonts/$sha256.$ext"
 
     /** Null: the name is not allowed. Exact matches only, so "..", absolute paths and backslashes never pass. */
     fun classify(name: String): ArchiveEntry? {
         if (name == BackupFormat.MANIFEST_ENTRY) return ArchiveEntry.Manifest
-        val m = EPUB_NAME.matchEntire(name) ?: return null
-        return ArchiveEntry.Epub(m.groupValues[1])
+        EPUB_NAME.matchEntire(name)?.let { return ArchiveEntry.Epub(it.groupValues[1]) }
+        FONT_NAME.matchEntire(name)?.let { return ArchiveEntry.Font(it.groupValues[1], it.groupValues[2]) }
+        return null
     }
 }
 
 sealed interface ArchiveEntry {
     data object Manifest : ArchiveEntry
     data class Epub(val contentHash: String) : ArchiveEntry
+
+    /** v1.4: a custom font file, named by the SHA-256 of its bytes; [ext] is `ttf` or `otf`. */
+    data class Font(val sha256: String, val ext: String) : ArchiveEntry
 }
 
-enum class ArchiveRejection { UNSAFE_ENTRY, TOO_LARGE, TOO_MANY_ENTRIES, MANIFEST_MISSING, DUPLICATE_ENTRY, HASH_MISMATCH, CORRUPT }
+/**
+ * [HASH_MISMATCH] is an EPUB whose bytes do not hash to its name; [FONT_MISMATCH] is the same for a font, kept apart
+ * so the screen can say which kind of file is damaged.
+ */
+enum class ArchiveRejection {
+    UNSAFE_ENTRY, TOO_LARGE, TOO_MANY_ENTRIES, MANIFEST_MISSING, DUPLICATE_ENTRY, HASH_MISMATCH, FONT_MISMATCH, CORRUPT,
+}
 
 class BackupArchiveException(val reason: ArchiveRejection, message: String) : Exception(message)
 
-/** contentHash → staged file inside the staging dir. */
-data class StagedArchive(val manifestJson: String, val epubs: Map<String, File>)
+/**
+ * contentHash → staged EPUB, and (v1.4) font sha256 → staged font under `<stagingDir>/fonts/`. Every file lives inside
+ * the staging dir, so deleting that dir releases all of them.
+ */
+data class StagedArchive(
+    val manifestJson: String,
+    val epubs: Map<String, File>,
+    val fonts: Map<String, File> = emptyMap(),
+)
+
+/** A custom font to archive as fonts/<sha256>.<ext>. [sha256] must be the SHA-256 of [file]'s bytes. */
+data class ArchiveFontFile(val sha256: String, val ext: String, val file: File)
 
 /** The reader's caps; tests shrink them so they need no 200 MB fixtures. */
 internal data class ArchiveLimits(
     val maxManifestBytes: Long = BackupArchiveRules.MAX_MANIFEST_BYTES,
     val maxEpubBytes: Long = BackupArchiveRules.MAX_EPUB_BYTES,
+    val maxFontBytes: Long = BackupFormat.FONT_MAX_BYTES,
     val maxEntries: Int = BackupArchiveRules.MAX_ENTRIES,
 )
 
@@ -61,64 +88,79 @@ private const val BUFFER_BYTES: Int = 64 * 1024
 object BackupArchiveWriter {
 
     /**
-     * Writes manifest.json first (DEFLATED), then each EPUB STORED as books/<hash>.epub: EPUBs are already zips, so
-     * deflating them again costs time and saves nothing. STORED needs CRC32 and size up front, hence a first pass over
-     * each file. Finishes the zip but does not close [out]. [onBytes] reports cumulative EPUB bytes written.
+     * Writes manifest.json first (DEFLATED), then each EPUB STORED as books/<hash>.epub, then each font STORED as
+     * fonts/<sha256>.<ext>: EPUBs are already zips and fonts are mostly compressed tables, so deflating them again costs
+     * time and saves little. STORED needs CRC32 and size up front, hence a first pass over each file. Finishes the zip
+     * but does not close [out]. [onBytes] reports cumulative EPUB and font bytes written. A second font with the same
+     * sha256 is left out: the reader refuses an archive that names one font twice.
      */
     fun write(
         out: OutputStream,
         manifestJson: String,
         epubs: List<Pair<String, File>>,
+        fonts: List<ArchiveFontFile> = emptyList(),
         onBytes: (Long) -> Unit = {},
     ) {
         epubs.forEach { (hash, _) -> require(BackupFormat.CONTENT_HASH.matches(hash)) { "bad content hash: $hash" } }
+        fonts.forEach { f ->
+            require(BackupFormat.CONTENT_HASH.matches(f.sha256)) { "bad font hash: ${f.sha256}" }
+            require(f.ext in BackupFormat.FONT_EXTENSIONS) { "bad font extension: ${f.ext}" }
+        }
         val zip = ZipOutputStream(out)
         zip.setMethod(ZipOutputStream.DEFLATED)
         zip.putNextEntry(ZipEntry(BackupFormat.MANIFEST_ENTRY))
         zip.write(manifestJson.toByteArray(Charsets.UTF_8))
         zip.closeEntry()
 
-        var written = 0L
         val buf = ByteArray(BUFFER_BYTES)
-        for ((hash, file) in epubs) {
-            val crc = CRC32()
-            var size = 0L
-            FileInputStream(file).use { input ->
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    crc.update(buf, 0, n)
-                    size += n
-                }
-            }
-            val entry = ZipEntry(BackupArchiveRules.epubEntryName(hash)).apply {
-                method = ZipEntry.STORED
-                this.size = size
-                compressedSize = size
-                this.crc = crc.value
-            }
-            zip.putNextEntry(entry)
-            FileInputStream(file).use { input ->
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    zip.write(buf, 0, n)
-                    written += n
-                    onBytes(written)
-                }
-            }
-            zip.closeEntry()
+        var written = 0L
+        val report: (Int) -> Unit = { n ->
+            written += n
+            onBytes(written)
+        }
+        for ((hash, file) in epubs) writeStored(zip, BackupArchiveRules.epubEntryName(hash), file, buf, report)
+        for (font in fonts.distinctBy { it.sha256 }) {
+            writeStored(zip, BackupArchiveRules.fontEntryName(font.sha256, font.ext), font.file, buf, report)
         }
         zip.finish()
         out.flush()
+    }
+
+    private fun writeStored(zip: ZipOutputStream, name: String, file: File, buf: ByteArray, onChunk: (Int) -> Unit) {
+        val crc = CRC32()
+        var size = 0L
+        FileInputStream(file).use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                crc.update(buf, 0, n)
+                size += n
+            }
+        }
+        val entry = ZipEntry(name).apply {
+            method = ZipEntry.STORED
+            this.size = size
+            compressedSize = size
+            this.crc = crc.value
+        }
+        zip.putNextEntry(entry)
+        FileInputStream(file).use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                zip.write(buf, 0, n)
+                onChunk(n)
+            }
+        }
+        zip.closeEntry()
     }
 }
 
 object BackupArchiveReader {
 
     /**
-     * Streams [input]; the first entry must be manifest.json; each EPUB goes to stagingDir/<hash>.epub, hashed while
-     * streaming and verified. Throws [BackupArchiveException]. Never writes outside [stagingDir]. Does not close
+     * Streams [input]; the first entry must be manifest.json; each EPUB goes to stagingDir/<hash>.epub and each font to
+     * stagingDir/fonts/<sha256>.<ext>, hashed while streaming and verified. Throws [BackupArchiveException]. Never writes outside [stagingDir]. Does not close
      * [input]. The caller deletes [stagingDir] on failure.
      *
      * Input that is not a zip at all (no local file header) reads as zero entries, so it is reported as
@@ -143,6 +185,7 @@ object BackupArchiveReader {
         val seen = HashSet<String>()
         var manifest: String? = null
         val epubs = LinkedHashMap<String, File>()
+        val fonts = LinkedHashMap<String, File>()
         var count = 0
         while (true) {
             val entry = zip.nextEntry ?: break
@@ -161,13 +204,27 @@ object BackupArchiveReader {
                 }
                 is ArchiveEntry.Epub -> {
                     if (manifest == null) throw BackupArchiveException(ArchiveRejection.MANIFEST_MISSING, "manifest.json is not the first entry")
-                    epubs[kind.contentHash] = stageEpub(zip, stagingRoot, kind.contentHash, limits.maxEpubBytes)
+                    val target = File(stagingRoot, "${kind.contentHash}.epub")
+                    epubs[kind.contentHash] = stageVerified(
+                        zip, stagingRoot, target, name, kind.contentHash, limits.maxEpubBytes, ArchiveRejection.HASH_MISMATCH,
+                    )
+                }
+                is ArchiveEntry.Font -> {
+                    if (manifest == null) throw BackupArchiveException(ArchiveRejection.MANIFEST_MISSING, "manifest.json is not the first entry")
+                    // The same bytes under both extensions would be one font twice: refused like a repeated name.
+                    if (kind.sha256 in fonts) throw BackupArchiveException(ArchiveRejection.DUPLICATE_ENTRY, "duplicate font: $name")
+                    val fontsRoot = File(stagingRoot, FONTS_DIR).also { it.mkdirs() }.canonicalFile
+                    val target = File(fontsRoot, "${kind.sha256}.${kind.ext}")
+                    fonts[kind.sha256] = stageVerified(
+                        zip, fontsRoot, target, name, kind.sha256, limits.maxFontBytes, ArchiveRejection.FONT_MISMATCH,
+                    )
                 }
             }
         }
         return StagedArchive(
             manifestJson = manifest ?: throw BackupArchiveException(ArchiveRejection.MANIFEST_MISSING, "no manifest.json"),
             epubs = epubs,
+            fonts = fonts,
         )
     }
 
@@ -185,10 +242,21 @@ object BackupArchiveReader {
         return String(out.toByteArray(), Charsets.UTF_8)
     }
 
-    private fun stageEpub(zip: ZipInputStream, stagingRoot: File, hash: String, maxBytes: Long): File {
-        val target = File(stagingRoot, "$hash.epub")
+    /**
+     * Streams the current entry into [target] (a direct child of [parent]), refusing more than [maxBytes] as it reads
+     * and checking that the bytes hash to [expectedHash]. A refused or broken entry leaves no file behind.
+     */
+    private fun stageVerified(
+        zip: ZipInputStream,
+        parent: File,
+        target: File,
+        name: String,
+        expectedHash: String,
+        maxBytes: Long,
+        mismatch: ArchiveRejection,
+    ): File {
         // classify() already pins the name to 64 hex chars; this re-check keeps the guarantee local to the write.
-        check(target.canonicalFile.parentFile == stagingRoot) { "staging path escaped: $target" }
+        check(target.canonicalFile.parentFile == parent) { "staging path escaped: $target" }
         val digest = MessageDigest.getInstance("SHA-256")
         val buf = ByteArray(BUFFER_BYTES)
         var total = 0L
@@ -199,17 +267,20 @@ object BackupArchiveReader {
                     val n = zip.read(buf)
                     if (n < 0) break
                     total += n
-                    if (total > maxBytes) throw BackupArchiveException(ArchiveRejection.TOO_LARGE, "books/$hash.epub over $maxBytes bytes")
+                    if (total > maxBytes) throw BackupArchiveException(ArchiveRejection.TOO_LARGE, "$name over $maxBytes bytes")
                     digest.update(buf, 0, n)
                     out.write(buf, 0, n)
                 }
             }
             val actual = Sha256.toHex(digest.digest())
-            if (actual != hash) throw BackupArchiveException(ArchiveRejection.HASH_MISMATCH, "books/$hash.epub hashes to $actual")
+            if (actual != expectedHash) throw BackupArchiveException(mismatch, "$name hashes to $actual")
             ok = true
             return target
         } finally {
             if (!ok) target.delete()
         }
     }
+
+    /** Fonts are staged one level down, so a font can never take an EPUB's name in the staging dir. */
+    private const val FONTS_DIR: String = "fonts"
 }
