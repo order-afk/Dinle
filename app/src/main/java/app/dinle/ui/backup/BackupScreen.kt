@@ -121,9 +121,12 @@ fun BackupScreen(container: AppContainer, onBack: () -> Unit) {
                     {
                         SettingsSwitchRow(
                             title = stringResource(R.string.backup_include_epubs),
-                            detail = state.epubBytes?.takeIf { state.includeEpubs }?.let { bytes ->
-                                stringResource(R.string.backup_include_epubs_size, Formatter.formatShortFileSize(LocalContext.current, bytes))
-                            },
+                            detail = includeEpubsDetail(
+                                sizeText = state.epubBytes?.takeIf { state.includeEpubs }?.let { bytes ->
+                                    stringResource(R.string.backup_include_epubs_size, Formatter.formatShortFileSize(LocalContext.current, bytes))
+                                },
+                                fontsHint = stringResource(R.string.backup_export_fonts),
+                            ),
                             checked = state.includeEpubs,
                             onChange = vm::setIncludeEpubs,
                             enabled = state.canExport,
@@ -268,7 +271,8 @@ private fun PreviewCard(
     val rows = buildList<@Composable () -> Unit> {
         add { CardTitle(stringResource(R.string.backup_preview_title, date)) }
         add { CountRow(stringResource(R.string.backup_preview_books), preview.books) }
-        if (preview.epubs > 0) add { CountRow(stringResource(R.string.backup_preview_epubs), preview.epubs) }
+        if (preview.showsEpubs()) add { CountRow(stringResource(R.string.backup_preview_epubs), preview.epubs) }
+        if (preview.showsFonts()) add { CountRow(stringResource(R.string.backup_preview_fonts), preview.fonts) }
         add { CountRow(stringResource(R.string.backup_preview_quotes), preview.bookmarks) }
         add { CountRow(stringResource(R.string.backup_preview_sessions), preview.sessions) }
         add { CountRow(stringResource(R.string.backup_preview_rules), preview.rules) }
@@ -294,22 +298,21 @@ private fun PreviewCard(
 
 @Composable
 private fun ResultCard(summary: RestoreSummary, onDone: () -> Unit) {
-    SettingsGroup(
-        listOf(
-            { CardTitle(stringResource(R.string.backup_result_title), live = true) },
-            { CountRow(stringResource(R.string.backup_result_linked), summary.booksLinked) },
-            { CountRow(stringResource(R.string.backup_result_pending), summary.booksPending) },
-            { CountRow(stringResource(R.string.backup_result_quotes), summary.bookmarksAdded) },
-            { CountRow(stringResource(R.string.backup_result_sessions), summary.sessionsAdded) },
-            { CountRow(stringResource(R.string.backup_result_rules), summary.rulesAdded) },
-            {
-                Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.End) {
-                    Button(onClick = onDone) { Text(stringResource(R.string.backup_result_done)) }
-                }
-            },
-        ),
-        Modifier.padding(top = 16.dp),
-    )
+    val rows = buildList<@Composable () -> Unit> {
+        add { CardTitle(stringResource(R.string.backup_result_title), live = true) }
+        add { CountRow(stringResource(R.string.backup_result_linked), summary.booksLinked) }
+        add { CountRow(stringResource(R.string.backup_result_pending), summary.booksPending) }
+        add { CountRow(stringResource(R.string.backup_result_quotes), summary.bookmarksAdded) }
+        add { CountRow(stringResource(R.string.backup_result_sessions), summary.sessionsAdded) }
+        add { CountRow(stringResource(R.string.backup_result_rules), summary.rulesAdded) }
+        if (summary.showsFonts()) add { CountRow(stringResource(R.string.backup_result_fonts), summary.fontsAdded) }
+        add {
+            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.End) {
+                Button(onClick = onDone) { Text(stringResource(R.string.backup_result_done)) }
+            }
+        }
+    }
+    SettingsGroup(rows, Modifier.padding(top = 16.dp))
 }
 
 @Composable

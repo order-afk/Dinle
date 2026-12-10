@@ -195,6 +195,163 @@ class BackupArchiveTest {
         expectRejection(ArchiveRejection.CORRUPT, full.copyOf(full.size / 3))
     }
 
+    // ---- v1.4 custom fonts (spec §7.2) ----
+
+    private fun fontFile(name: String, bytes: ByteArray, ext: String = "ttf"): ArchiveFontFile {
+        val f = tmp.newFile(name)
+        f.writeBytes(bytes)
+        return ArchiveFontFile(Sha256.hex(bytes), ext, f)
+    }
+
+    private val ttfBytes: ByteArray = byteArrayOf(0, 1, 0, 0) + ByteArray(30_000) { (it * 7 % 253).toByte() }
+    private val otfBytes: ByteArray = "OTTO".toByteArray() + ByteArray(500) { it.toByte() }
+
+    @Test
+    fun fontsAreStoredWithSizeAndCrcAndRoundTrip() {
+        val book = epubFile("a.epub", "book".toByteArray())
+        val ttf = fontFile("a.ttf", ttfBytes)
+        val otf = fontFile("b.otf", otfBytes, ext = "otf")
+        val zipFile = tmp.newFile("fonts.dinle.zip")
+        val progress = ArrayList<Long>()
+        zipFile.outputStream().use { BackupArchiveWriter.write(it, manifest, listOf(book), listOf(ttf, otf)) { n -> progress += n } }
+        assertEquals(4L + ttfBytes.size + otfBytes.size, progress.last())
+
+        ZipFile(zipFile).use { z ->
+            val entries = z.entries().toList()
+            assertEquals(
+                listOf("manifest.json", "books/${book.first}.epub", "fonts/${ttf.sha256}.ttf", "fonts/${otf.sha256}.otf"),
+                entries.map { it.name },
+            )
+            for ((entry, bytes) in listOf(entries[2] to ttfBytes, entries[3] to otfBytes)) {
+                assertEquals(ZipEntry.STORED, entry.method)
+                assertEquals(bytes.size.toLong(), entry.size)
+                assertEquals(bytes.size.toLong(), entry.compressedSize)
+                assertEquals(java.util.zip.CRC32().apply { update(bytes) }.value, entry.crc)
+                assertArrayEquals(bytes, z.getInputStream(entry).readBytes())
+            }
+        }
+
+        val staging = File(tmp.root, "staging")
+        val staged = zipFile.inputStream().use { BackupArchiveReader.read(it, staging) }
+        assertEquals(setOf(book.first), staged.epubs.keys)
+        assertEquals(setOf(ttf.sha256, otf.sha256), staged.fonts.keys)
+        val stagedTtf = staged.fonts.getValue(ttf.sha256)
+        assertEquals(File(staging, "fonts").canonicalFile, stagedTtf.parentFile.canonicalFile)
+        assertEquals("${ttf.sha256}.ttf", stagedTtf.name)
+        assertEquals("${otf.sha256}.otf", staged.fonts.getValue(otf.sha256).name)
+        assertArrayEquals(ttfBytes, stagedTtf.readBytes())
+    }
+
+    @Test
+    fun aV13ArchiveHasNoFonts() {
+        val out = ByteArrayOutputStream()
+        BackupArchiveWriter.write(out, manifest, emptyList())
+        val staging = File(tmp.root, "s")
+        assertEquals(emptyMap<String, File>(), BackupArchiveReader.read(ByteArrayInputStream(out.toByteArray()), staging).fonts)
+        assertFalse(File(staging, "fonts").exists())
+    }
+
+    @Test
+    fun writerLeavesOutASecondCopyOfTheSameFont() {
+        val ttf = fontFile("a.ttf", ttfBytes)
+        val out = ByteArrayOutputStream()
+        BackupArchiveWriter.write(out, manifest, emptyList(), listOf(ttf, ttf.copy(ext = "otf")))
+        val staged = BackupArchiveReader.read(ByteArrayInputStream(out.toByteArray()), File(tmp.root, "s"))
+        assertEquals(setOf(ttf.sha256), staged.fonts.keys)
+    }
+
+    @Test
+    fun writerRefusesABadFontNameOrExtension() {
+        val ttf = fontFile("a.ttf", ttfBytes)
+        listOf(ttf.copy(sha256 = "nothex"), ttf.copy(ext = "woff"), ttf.copy(ext = "TTF")).forEach { bad ->
+            try {
+                BackupArchiveWriter.write(ByteArrayOutputStream(), manifest, emptyList(), listOf(bad))
+                fail("expected a refusal for $bad")
+            } catch (expected: IllegalArgumentException) {
+                // refused before anything is written
+            }
+        }
+    }
+
+    @Test
+    fun fontNamesAreClassifiedStrictly() {
+        val sha = Sha256.hex("font")
+        assertEquals(ArchiveEntry.Font(sha, "ttf"), BackupArchiveRules.classify("fonts/$sha.ttf"))
+        assertEquals(ArchiveEntry.Font(sha, "otf"), BackupArchiveRules.classify("fonts/$sha.otf"))
+        assertEquals("fonts/$sha.otf", BackupArchiveRules.fontEntryName(sha, "otf"))
+        listOf(
+            "fonts/../x", "fonts/../$sha.ttf", "fonts/a/b.ttf", "fonts/$sha/$sha.ttf", "fonts/${sha.uppercase()}.ttf",
+            "fonts/$sha.TTF", "fonts/$sha.woff", "fonts/$sha.woff2", "fonts/$sha.ttc", "fonts/", "fonts/x.ttf",
+            "fonts\\$sha.ttf", "/fonts/$sha.ttf", "./fonts/$sha.ttf", "fonts/$sha.ttf/", "Fonts/$sha.ttf", "font/$sha.ttf",
+            "fonts/$sha", "books/$sha.ttf", "fonts/$sha.epub",
+        ).forEach { assertNull(it, BackupArchiveRules.classify(it)) }
+    }
+
+    @Test
+    fun unsafeFontEntriesAreRejectedAndNothingIsWrittenOutside() {
+        val sha = Sha256.hex(ttfBytes)
+        listOf("fonts/../x", "fonts/a/b.ttf", "fonts/${sha.uppercase()}.ttf", "fonts/$sha.woff").forEach { name ->
+            val staging = expectRejection(ArchiveRejection.UNSAFE_ENTRY, zipOf("manifest.json" to manifest.toByteArray(), name to ttfBytes))
+            assertFalse(name, File(staging.parentFile, "x").exists())
+            assertTrue(name, staging.walkTopDown().none { it.isFile })
+        }
+    }
+
+    @Test
+    fun fontOverTheCapIsTooLargeAndThePartialFileIsRemoved() {
+        val staging = expectRejection(
+            ArchiveRejection.TOO_LARGE,
+            zipOf("manifest.json" to manifest.toByteArray(), "fonts/${Sha256.hex(ttfBytes)}.ttf" to ttfBytes),
+            ArchiveLimits(maxFontBytes = 4_096),
+        )
+        assertTrue(staging.walkTopDown().none { it.isFile })
+    }
+
+    @Test
+    fun fontCapDefaultsToFifteenMegabytes() {
+        assertEquals(BackupFormat.FONT_MAX_BYTES, ArchiveLimits().maxFontBytes)
+        assertEquals(15L * 1024 * 1024, ArchiveLimits().maxFontBytes)
+    }
+
+    @Test
+    fun fontHashMismatchIsAFontMismatch() {
+        val staging = expectRejection(
+            ArchiveRejection.FONT_MISMATCH,
+            zipOf("manifest.json" to manifest.toByteArray(), "fonts/${Sha256.hex("other")}.ttf" to ttfBytes),
+        )
+        assertTrue(staging.walkTopDown().none { it.isFile })
+    }
+
+    @Test
+    fun duplicateFontEntriesAreRejected() {
+        val name = "fonts/${Sha256.hex(ttfBytes)}.ttf"
+        val first = zipOf("manifest.json" to manifest.toByteArray(), name to ttfBytes)
+        expectRejection(ArchiveRejection.DUPLICATE_ENTRY, first.copyOf(centralDirOffset(first)) + zipOf(name to ttfBytes))
+        // The same bytes under the other extension are the same font twice.
+        val sha = Sha256.hex(ttfBytes)
+        expectRejection(
+            ArchiveRejection.DUPLICATE_ENTRY,
+            zipOf("manifest.json" to manifest.toByteArray(), "fonts/$sha.ttf" to ttfBytes, "fonts/$sha.otf" to ttfBytes),
+        )
+    }
+
+    @Test
+    fun fontBeforeTheManifestIsManifestMissing() {
+        expectRejection(
+            ArchiveRejection.MANIFEST_MISSING,
+            zipOf("fonts/${Sha256.hex(ttfBytes)}.ttf" to ttfBytes, "manifest.json" to manifest.toByteArray()),
+        )
+    }
+
+    @Test
+    fun fontsCountTowardTheEntryLimit() {
+        val book = "book".toByteArray()
+        val fonts = (0 until 2).map { i -> (ttfBytes + byteArrayOf(i.toByte())).let { "fonts/${Sha256.hex(it)}.ttf" to it } }
+        val bytes = zipOf("manifest.json" to manifest.toByteArray(), "books/${Sha256.hex(book)}.epub" to book, *fonts.toTypedArray())
+        expectRejection(ArchiveRejection.TOO_MANY_ENTRIES, bytes, ArchiveLimits(maxEntries = 3))
+        assertEquals(2, BackupArchiveReader.read(ByteArrayInputStream(bytes), File(tmp.root, "ok"), ArchiveLimits(maxEntries = 4)).fonts.size)
+    }
+
     /** Offset of the first central-directory header ("PK\u0001\u0002"). */
     private fun centralDirOffset(zip: ByteArray): Int {
         for (i in 0 until zip.size - 3) {

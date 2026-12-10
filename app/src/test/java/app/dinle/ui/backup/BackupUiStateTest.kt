@@ -3,6 +3,7 @@ package app.dinle.ui.backup
 import app.dinle.R
 import app.dinle.backup.BackupError
 import app.dinle.backup.RestorePreview
+import app.dinle.backup.RestoreSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -19,6 +20,7 @@ class BackupUiStateTest {
             BackupError.UNSAFE_ARCHIVE to R.string.backup_error_unsafe_archive,
             BackupError.TOO_LARGE to R.string.backup_error_too_large,
             BackupError.EPUB_MISMATCH to R.string.backup_error_epub_mismatch,
+            BackupError.FONT_MISMATCH to R.string.backup_error_font_mismatch,
             BackupError.EXPORT_FAILED to R.string.backup_error_export,
             BackupError.RESTORE_FAILED to R.string.backup_error_restore,
         )
@@ -56,6 +58,23 @@ class BackupUiStateTest {
         assertTrue(preview.canExport)
         assertFalse(preview.canPickRestore)
         assertTrue(BackupUiState(restore = RestorePhase.Failed(BackupError.MALFORMED)).canPickRestore)
+    }
+
+    @Test fun includeEpubsDetailAlwaysMentionsTheFonts() {
+        assertEquals("Fonts hint", includeEpubsDetail(sizeText = null, fontsHint = "Fonts hint"))
+        assertEquals("About 12 MB\nFonts hint", includeEpubsDetail(sizeText = "About 12 MB", fontsHint = "Fonts hint"))
+    }
+
+    @Test fun fontRowsAppearOnlyWithFonts() {
+        // A v1.3 preview (or a .dinle.json, which never carries font files) has no custom-font row.
+        assertFalse(PREVIEW.showsFonts())
+        assertFalse(PREVIEW.showsEpubs())
+        assertTrue(PREVIEW.copy(fonts = 2).showsFonts())
+        assertTrue(PREVIEW.copy(epubs = 1).showsEpubs())
+        val summary = RestoreSummary(booksLinked = 1, booksPending = 0, bookmarksAdded = 0, sessionsAdded = 0, rulesAdded = 0)
+        assertEquals(0, summary.fontsAdded)
+        assertFalse(summary.showsFonts())
+        assertTrue(summary.copy(fontsAdded = 1).showsFonts())
     }
 
     private companion object {

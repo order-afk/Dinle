@@ -108,6 +108,7 @@ class AppContainer(context: Context) {
             epubImporter = epubImporter,
             contentHashBackfill = contentHashBackfill,
             settingsRepository = settingsRepository,
+            fontRepository = customFontRepository,
             positionRepository = positionRepository,
             playback = playback,
             appVersion = BuildConfig.VERSION_NAME,

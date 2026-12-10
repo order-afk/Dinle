@@ -55,9 +55,24 @@ fun backupErrorText(error: BackupError): Int = when (error) {
     BackupError.UNSAFE_ARCHIVE -> R.string.backup_error_unsafe_archive
     BackupError.TOO_LARGE -> R.string.backup_error_too_large
     BackupError.EPUB_MISMATCH -> R.string.backup_error_epub_mismatch
+    BackupError.FONT_MISMATCH -> R.string.backup_error_font_mismatch
     BackupError.EXPORT_FAILED -> R.string.backup_error_export
     BackupError.RESTORE_FAILED -> R.string.backup_error_restore
 }
+
+/**
+ * The supporting text under "Include EPUB files": the size estimate when known, then (v1.4) the reminder that the
+ * archive also carries the custom fonts, so the user knows what the .dinle.zip choice adds beyond the books.
+ */
+fun includeEpubsDetail(sizeText: String?, fontsHint: String): String = listOfNotNull(sizeText, fontsHint).joinToString("\n")
+
+/** The preview card's optional rows: each appears only when the backup has something of that kind. */
+fun RestorePreview.showsEpubs(): Boolean = epubs > 0
+
+fun RestorePreview.showsFonts(): Boolean = fonts > 0
+
+/** The summary's custom-font row appears only when a font was actually added. */
+fun RestoreSummary.showsFonts(): Boolean = fontsAdded > 0
 
 /** The file name's date stamp: machine text, so Locale.ROOT (no locale digits or calendar leak in). */
 fun backupFileDate(date: LocalDate): String = date.format(DateTimeFormatter.ofPattern("yyyyMMdd", Locale.ROOT))
