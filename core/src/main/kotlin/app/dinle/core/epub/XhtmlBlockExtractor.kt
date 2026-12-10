@@ -31,20 +31,40 @@ object XhtmlBlockExtractor {
     private val footnoteTypes = setOf("footnote", "endnote", "rearnote")
     private val noteMarker = Regex("[\\d*\\s]+")
 
-    fun extract(xhtml: String): List<RawBlock> {
+    fun extract(xhtml: String): List<RawBlock> = walkDocument(xhtml, sink = null)
+
+    /**
+     * The same walk as [extract] (so `blocks` is byte-identical to it), also recording where each element `id`
+     * (and each `<a name>`) lands: the block holding the element's first emitted text, else the next block
+     * emitted after it. Elements inside dropped subtrees (script, nav, footnote asides, noterefs…) are not
+     * recorded, and neither is an id with no block after it.
+     */
+    fun extractWithAnchors(xhtml: String): AnchoredBlocks {
+        val sink = AnchorSink()
+        return AnchoredBlocks(walkDocument(xhtml, sink), sink.anchors)
+    }
+
+    private fun walkDocument(xhtml: String, sink: AnchorSink?): List<RawBlock> {
         val doc = parseXml(xhtml)
         val body = doc.descendantsNamed("body").firstOrNull() ?: doc
         val out = mutableListOf<RawBlock>()
-        walk(body, BlockKind.PARAGRAPH, out)
+        walk(body, BlockKind.PARAGRAPH, out, sink)
         return out
     }
 
-    /** Text sitting directly in a container becomes its own block; nested block elements recurse. */
-    private fun walk(container: Element, kind: BlockKind, out: MutableList<RawBlock>) {
+    /**
+     * Text sitting directly in a container becomes its own block; nested block elements recurse.
+     * [sink] only observes: it never changes what is emitted, which is what keeps [extract] stable.
+     */
+    private fun walk(container: Element, kind: BlockKind, out: MutableList<RawBlock>, sink: AnchorSink?) {
+        sink?.enter(container)
         val buffer = StringBuilder()
         fun flush() {
             val text = TextCleaner.clean(buffer.toString())
-            if (text.isNotEmpty()) out += RawBlock(kind, text)
+            if (text.isNotEmpty()) {
+                out += RawBlock(kind, text)
+                sink?.emitted(out.size - 1)
+            }
             buffer.setLength(0)
         }
         for (node in container.childNodes()) {
@@ -52,10 +72,11 @@ object XhtmlBlockExtractor {
                 is TextNode -> buffer.append(node.wholeText)
                 is Element -> when {
                     isSkipped(node) -> Unit
-                    isInline(node) -> appendInline(node, buffer)
+                    isInline(node) -> appendInline(node, buffer, sink)
                     else -> {
+                        // Flushing first also keeps a block element's id off the text that precedes it.
                         flush()
-                        walk(node, childKind(node.name(), kind), out)
+                        walk(node, childKind(node.name(), kind), out, sink)
                     }
                 }
             }
@@ -63,7 +84,8 @@ object XhtmlBlockExtractor {
         flush()
     }
 
-    private fun appendInline(el: Element, buffer: StringBuilder) {
+    private fun appendInline(el: Element, buffer: StringBuilder, sink: AnchorSink?) {
+        sink?.enter(el)
         if (el.name() == "br") {
             buffer.append(' ')
             return
@@ -71,7 +93,7 @@ object XhtmlBlockExtractor {
         for (node in el.childNodes()) {
             when (node) {
                 is TextNode -> buffer.append(node.wholeText)
-                is Element -> if (!isSkipped(node)) appendInline(node, buffer)
+                is Element -> if (!isSkipped(node)) appendInline(node, buffer, sink)
             }
         }
     }
@@ -94,4 +116,43 @@ object XhtmlBlockExtractor {
     }
 
     private fun Element.name(): String = localName.lowercase()
+
+    /**
+     * Ids wait in [pending] until the walk emits its next block: an element entered before (or while) a block's
+     * buffer fills belongs to the block that flush produces. The first occurrence of an id wins.
+     */
+    private class AnchorSink {
+        val anchors: LinkedHashMap<String, Int> = LinkedHashMap()
+        private val pending = ArrayList<String>()
+
+        fun enter(el: Element) {
+            el.attr("id").trim().takeIf { it.isNotEmpty() }?.let { pending += it }
+            if (el.name() == "a") el.attr("name").trim().takeIf { it.isNotEmpty() }?.let { pending += it }
+        }
+
+        fun emitted(blockIndex: Int) {
+            for (id in pending) anchors.putIfAbsent(id, blockIndex)
+            pending.clear()
+        }
+    }
+}
+
+/**
+ * [blocks] exactly as [XhtmlBlockExtractor.extract] returns them; [anchors] maps an element id (or `<a name>`)
+ * to the index of its block in [blocks].
+ */
+data class AnchoredBlocks(val blocks: List<RawBlock>, val anchors: Map<String, Int>) {
+    /**
+     * Each anchor's char offset in the assembled chapter text: its block's start, with blocks joined by one
+     * '\n' exactly as in [BookIndexer.assemble].
+     */
+    fun charOffsets(): Map<String, Int> {
+        val starts = IntArray(blocks.size)
+        var start = 0
+        blocks.forEachIndexed { i, block ->
+            starts[i] = start
+            start += block.text.length + 1
+        }
+        return anchors.mapValues { (_, blockIndex) -> starts[blockIndex] }
+    }
 }

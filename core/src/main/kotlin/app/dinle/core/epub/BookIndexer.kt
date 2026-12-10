@@ -46,6 +46,29 @@ object BookIndexer {
     fun chapterText(file: File, chapter: Chapter, language: BookLanguage): ChapterText =
         EpubArchive(file).use { archive -> assemble(chapter.index, blocks(archive, chapter.href), language) }
 
+    /**
+     * The book's own contents tree (§14.1) over [chapters] (from [index]), with each fragment's `charOffset`
+     * filled in. Only chapters that some entry points into with a fragment are read, once each. Empty for no TOC,
+     * an unparseable one, or one where nothing maps; never throws.
+     */
+    fun toc(file: File, chapters: List<Chapter>): List<TocNode> = try {
+        EpubArchive(file).use { archive ->
+            val tree = EpubToc.parse(archive, OpfParser.parse(archive), chapters)
+            val byIndex = chapters.associateBy { it.index }
+            val offsets: Map<Int, Map<String, Int>> = EpubToc.fragmentTargets(tree).keys.associateWith { index ->
+                byIndex[index]?.let { chapter ->
+                    archive.readText(chapter.href)?.let { XhtmlBlockExtractor.extractWithAnchors(it).charOffsets() }
+                }.orEmpty()
+            }
+            EpubToc.withOffsets(tree) { chapterIndex, fragment -> offsets[chapterIndex]?.get(fragment) }
+        }
+    } catch (e: Exception) {
+        emptyList()
+    } catch (e: StackOverflowError) {
+        // A pathologically nested chapter can overflow the recursive block walk; the contents are optional.
+        emptyList()
+    }
+
     private fun blocks(archive: EpubArchive, href: String): List<RawBlock> =
         archive.readText(href)?.let { XhtmlBlockExtractor.extract(it) }.orEmpty()
 
