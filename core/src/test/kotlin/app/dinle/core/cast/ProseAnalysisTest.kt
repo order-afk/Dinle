@@ -4,6 +4,7 @@ import app.dinle.core.cast.CastFixtures.analyze
 import app.dinle.core.cast.CastFixtures.chapter
 import app.dinle.core.cast.CastFixtures.lines
 import app.dinle.core.model.BookLanguage
+import app.dinle.core.model.ChapterText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -280,5 +281,97 @@ class ProseAnalysisTest {
         assertEquals(CastStyle.PROSE, result.style)
         assertEquals(VoiceGender.FEMALE, result.characters.first { it.key == "zeynep" }.gender)
         assertTrue("Zeynep: “Geliyor musun?”" in lines(result, book))
+    }
+
+    // ---- v1.5.0 device fix: one person under a short and a full name (Dorian Gray) ----
+
+    private fun saidBy(vararg speakers: Pair<String, Int>): ChapterText = chapter(
+        0, BookLanguage.EN,
+        *speakers.flatMap { (name, times) -> (1..times).map { "“Line $it for $name, you know,” said $name." } }.toTypedArray(),
+    )
+
+    @Test
+    fun aShortNameFoldsIntoTheFullNameItBeginsOrEnds() {
+        val result = analyze(
+            BookLanguage.EN,
+            saidBy("Dorian" to 5, "Dorian Gray" to 3, "Sir Thomas" to 3, "Sir Thomas Burdon" to 2, "Hallward" to 2, "Basil Hallward" to 4),
+        )
+        val dorian = result.characters.single { "dorian" in it.aliases + it.key }
+        assertEquals("Dorian", dorian.canonicalName) // the most used spelling
+        assertEquals(8, dorian.utteranceCount)
+        assertEquals(setOf("dorian gray"), dorian.aliases)
+        val thomas = result.characters.single { "sir thomas" in it.aliases + it.key }
+        assertEquals(5, thomas.utteranceCount)
+        assertEquals("sir thomas burdon" in thomas.aliases + thomas.key, true)
+        val basil = result.characters.single { "hallward" in it.aliases + it.key }
+        assertEquals("Basil Hallward", basil.canonicalName)
+        assertEquals(6, basil.utteranceCount)
+        assertEquals(3, result.characters.size)
+    }
+
+    @Test
+    fun aShortNameSharedByTwoPeopleStaysApart() {
+        val result = analyze(BookLanguage.EN, saidBy("Mrs. Vane" to 3, "Jim Vane" to 3, "Vane" to 2))
+        val keys = result.characters.map { it.key }.toSet()
+        assertEquals(setOf("mrs. vane", "jim vane", "vane"), keys)
+        assertTrue(result.characters.all { it.aliases.isEmpty() })
+    }
+
+    @Test
+    fun foldingFollowsAChainToTheFullestName() {
+        val result = analyze(BookLanguage.EN, saidBy("Henry" to 2, "Lord Henry" to 4, "Lord Henry Wotton" to 2))
+        assertEquals(1, result.characters.size)
+        assertEquals(8, result.characters.single().utteranceCount)
+        assertEquals("Lord Henry", result.characters.single().canonicalName)
+    }
+
+    // ---- v1.5.0 device fixes: prose false positives (Frankenstein, Kuyucaklı Yusuf, Dorian Gray) ----
+
+    @Test
+    fun anInitialIsNeverANameAndMBeforeASurnameJoinsIt() {
+        val book = chapter(
+            0, BookLanguage.EN,
+            "“Chemistry is the science,” said M. Waldman, smiling.",
+            "“I agree,” said Victor.",
+            "“Then study it,” said M. Waldman.",
+            "“I shall,” said Victor.",
+        )
+        val result = analyze(BookLanguage.EN, book)
+        val keys = result.characters.map { it.key }.toSet()
+        assertEquals(setOf("m. waldman", "victor"), keys)
+        assertEquals(VoiceGender.MALE, result.characters.single { it.key == "m. waldman" }.gender)
+    }
+
+    @Test
+    fun aWordOnlyEverCapitalisedAtASentenceStartIsNotAPerson() {
+        val book = chapter(
+            0, BookLanguage.EN,
+            "“Come in,” said Mary.",
+            "Presently said: “Not yet.”",
+            "“Why not?” said Mary.",
+            "Presently said: “Because it is late.”",
+            "Mr. Brook was by the fire. “It is late,” said Brook.",
+            "“Very late,” said Brook.",
+        )
+        val keys = analyze(BookLanguage.EN, book).characters.map { it.key }.toSet()
+        assertFalse(keys.toString(), "presently" in keys)
+        assertTrue(keys.toString(), "mary" in keys)
+        assertTrue(keys.toString(), keys.any { it.endsWith("brook") }) // seen mid-sentence: a name, though in no list
+    }
+
+    @Test
+    fun turkishCaseEndingsAndStopWordsAreNotNames() {
+        val book = chapter(
+            0, BookLanguage.TR,
+            "— Gel buraya, dedi Ali.",
+            "Köylere seslendi: «Gelin!»",
+            "— Geliyorum, dedi Ali.",
+            "Köylere seslendi: «Çabuk olun!»",
+            "— Sıra sende, dedi Genç.",
+            "— Peki, dedi Genç.",
+            "— Gülten nerede? dedi Ali.",
+        )
+        val keys = analyze(BookLanguage.TR, book).characters.map { it.key }.toSet()
+        assertEquals(setOf("ali"), keys)
     }
 }

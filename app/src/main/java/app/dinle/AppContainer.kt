@@ -157,7 +157,11 @@ class AppContainer(context: Context) {
     /** v1.5.0 spec §3.3: multi-voice plans for QUALITY sentences. */
     private val castPlanner: CastPlanner by lazy {
         CastPlanner(
-            load = castRepository::playbackCast,
+            // A default voice changed since the analysis may now be a character's: free it before playing.
+            load = { id, narrator ->
+                castRepository.ensureNarratorFree(id, narrator)
+                castRepository.playbackCast(id)
+            },
             stamp = castRepository::stamp,
             generation = { castRepository.generation },
             defaults = { settingsRepository.settings.first().let { CastDefaults(it.defaultVoiceCastMode, it.defaultSkipDramaSpeakerCues) } },

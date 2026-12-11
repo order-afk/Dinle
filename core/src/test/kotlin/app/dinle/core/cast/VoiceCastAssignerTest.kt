@@ -22,7 +22,8 @@ class VoiceCastAssignerTest {
     @Test
     fun eachCharacterTakesTheBestUnusedVoiceOfItsGenderAndAge() {
         val voices = VoiceCastAssigner.assign(BookLanguage.EN, hamletCast, narratorVoice = 1)
-        assertEquals(mapOf("hamlet" to 8, "ophelia" to 4, "ghost" to 9, "someone" to 3), voices)
+        // 13 of 18 known lines are men's (72 %): the unknown speaker takes the next free man's voice, not a woman's.
+        assertEquals(mapOf("hamlet" to 8, "ophelia" to 4, "ghost" to 9, "someone" to 6), voices)
     }
 
     @Test
@@ -92,6 +93,88 @@ class VoiceCastAssignerTest {
         )
         assertEquals(9, voices["lead"])
         assertEquals(6, voices["minor"])
+    }
+
+    /** On-device: Dorian (193 lines), Ahab and Horatio were given voice 9 while the narrator read in voice 9. */
+    @Test
+    fun theLeadNeverTakesTheNarratorsVoice() {
+        val cast = listOf(CastMember("dorian", MALE, YOUNG, 193), CastMember("henry", MALE, MATURE, 120), CastMember("basil", MALE, ADULT, 90))
+        val voices = VoiceCastAssigner.assign(BookLanguage.EN, cast, narratorVoice = 9)
+        assertTrue(voices.toString(), voices.values.none { it == 9 })
+        assertEquals(6, voices["henry"]) // the mature voice left once 9 is the narrator's
+    }
+
+    @Test
+    fun theNarratorsVoiceIsUsedOnlyWhenItsGenderHasNoOther() {
+        // Turkish women: 1 and 3 are the only auto-cast voices. With 3 narrating, every woman shares 1, never 3.
+        val women = (1..4).map { CastMember("k$it", FEMALE, YOUNG, 10 - it) }
+        assertEquals(setOf(1), VoiceCastAssigner.assign(BookLanguage.TR, women, narratorVoice = 3).values.toSet())
+    }
+
+    /** On-device (Moby-Dick): once five men had the male voices, every unknown crewman spilled into a woman's voice. */
+    @Test
+    fun unknownSpeakersInAMansBookStayInMensVoices() {
+        val crew = listOf(
+            CastMember("ishmael", MALE, YOUNG, 120), CastMember("ahab", MALE, MATURE, 103), CastMember("stubb", MALE, ADULT, 80),
+            CastMember("starbuck", MALE, ADULT, 70), CastMember("queequeg", MALE, ADULT, 20),
+        ) + listOf("flask", "bildad", "fleece", "daggoo", "tashtego", "perth", "dough-boy").mapIndexed { i, k ->
+            CastMember(k, UNKNOWN, if (i % 2 == 0) MATURE else ADULT, 10 - i)
+        }
+        val voices = VoiceCastAssigner.assign(BookLanguage.EN, crew, narratorVoice = 9)
+        assertTrue(voices.toString(), voices.values.all { VoiceCatalog.profile(BookLanguage.EN, it).gender == MALE })
+        assertTrue(voices.toString(), voices.values.none { it == 9 })
+    }
+
+    @Test
+    fun withNoDominantGenderUnknownsTakeTheNarratorsGenderInGrownVoices() {
+        val cast = listOf(
+            CastMember("emma", FEMALE, ADULT, 10), CastMember("george", MALE, ADULT, 10),
+            CastMember("voice", UNKNOWN, MATURE, 5), CastMember("other", UNKNOWN, ADULT, 4),
+        )
+        val voices = VoiceCastAssigner.assign(BookLanguage.EN, cast, narratorVoice = 1)
+        // Narrator 1 is a woman: unknowns get women's adult or mature voices, never the young voice 0.
+        listOf("voice", "other").forEach { k ->
+            val p = VoiceCatalog.profile(BookLanguage.EN, voices.getValue(k))
+            assertEquals(FEMALE, p.gender)
+            assertTrue(p.ageTone != YOUNG)
+        }
+        assertEquals(2, voices["voice"]) // the mature woman
+    }
+
+    @Test
+    fun anUnknownMatureSpeakerNeverGetsTheYoungFemaleVoice() {
+        for (narrator in 0..9) {
+            val crowd = (1..12).map { CastMember("u$it", UNKNOWN, MATURE, 20 - it) }
+            val voices = VoiceCastAssigner.assign(BookLanguage.EN, crowd, narrator)
+            assertTrue("narrator $narrator: $voices", voices.values.none { it == 0 })
+        }
+    }
+
+    /** On-device (Hamlet): the King and Polonius were given young voices once the top men had the grown ones. */
+    @Test
+    fun matureCharactersShareGrownVoicesRatherThanTakeYoungOnes() {
+        val cast = listOf(
+            CastMember("hamlet", MALE, ADULT, 300), CastMember("horatio", MALE, ADULT, 108),
+            CastMember("king", MALE, MATURE, 100), CastMember("polonius", MALE, MATURE, 85),
+        )
+        val voices = VoiceCastAssigner.assign(BookLanguage.EN, cast, narratorVoice = 9)
+        assertEquals(8, voices["hamlet"])
+        assertEquals(6, voices["horatio"])
+        listOf("king", "polonius").forEach { k -> assertTrue(voices.toString(), VoiceCatalog.profile(BookLanguage.EN, voices.getValue(k)).ageTone != YOUNG) }
+    }
+
+    @Test
+    fun adultsPreferAdultThenMatureThenYoung() {
+        val voices = VoiceCastAssigner.assign(BookLanguage.EN, (1..4).map { CastMember("a$it", MALE, ADULT, 10 - it) }, narratorVoice = 1)
+        assertEquals(listOf(8, 9, 6, 5), (1..4).map { voices.getValue("a$it") })
+    }
+
+    @Test
+    fun theDominantGenderNeedsSeventyPercentOfKnownLines() {
+        assertEquals(MALE, VoiceCastAssigner.dominantGender(listOf(CastMember("a", MALE, ADULT, 70), CastMember("b", FEMALE, ADULT, 30))))
+        assertEquals(null, VoiceCastAssigner.dominantGender(listOf(CastMember("a", MALE, ADULT, 69), CastMember("b", FEMALE, ADULT, 31))))
+        assertEquals(FEMALE, VoiceCastAssigner.dominantGender(listOf(CastMember("a", FEMALE, ADULT, 9), CastMember("u", UNKNOWN, ADULT, 99))))
+        assertEquals(null, VoiceCastAssigner.dominantGender(listOf(CastMember("u", UNKNOWN, ADULT, 9))))
     }
 
     @Test

@@ -15,6 +15,10 @@ internal class ProseScanner(private val language: BookLanguage) : CastScanner() 
     var attributed: Int = 0
         private set
 
+    /** Every spoken part found, attributed or not: the prose dialogue a play's cues are weighed against. */
+    var dialogueLines: Int = 0
+        private set
+
     /** A spoken part of a block: [start, end) is what the character says (quote marks included, a leading dash not). */
     data class Quote(val start: Int, val end: Int, val openAtEnd: Boolean)
 
@@ -46,8 +50,39 @@ internal class ProseScanner(private val language: BookLanguage) : CastScanner() 
         }
     }
 
+    /** How often each word was seen capitalised inside a sentence, not at its start: names are, common words are not. */
+    private val midSentenceCaps: HashMap<String, Int> = HashMap()
+
+    /**
+     * v1.5.0 device fix (Frankenstein, Kuyucaklı Yusuf): a name is trusted when each of its words is a known given name
+     * or title, or was seen capitalised inside a sentence somewhere in the book. A word only ever capitalised at a
+     * sentence start or after a dash ("Genç dedi…", "Sıra sende, dedi") is an ordinary word, not a person.
+     */
+    override fun acceptsName(key: String): Boolean = CastNames.coreTokens(key).all { t -> isKnownName(t) || (midSentenceCaps[t] ?: 0) > 0 }
+
+    private fun isKnownName(word: String): Boolean =
+        CastLexicon.givenNameGender(word, language) != null || word in CastLexicon.maleTitles ||
+            word in CastLexicon.femaleTitles || word in CastLexicon.nameTitles
+
+    private fun countMidSentenceCaps(text: String, from: Int, to: Int) {
+        var previous: Word? = null
+        for (w in CastText.words(text, from, to)) {
+            val prev = previous
+            previous = w
+            if (prev == null) continue
+            // "Mr." and "M." end in a period but not a sentence: "said M. Waldman" is mid-sentence.
+            val afterTitle = isAbbreviatedTitle(prev.bare.lowercase(language.locale).trimEnd('.'))
+            if ((prev.endsSentence && !afterTitle) || prev.text.last() == ':') continue
+            if ((prev.end until w.start).any { text[it] in OPENERS }) continue
+            if (!w.isCapitalized) continue
+            val key = CastNames.stripSuffix(w.bare).lowercase(language.locale)
+            midSentenceCaps[key] = (midSentenceCaps[key] ?: 0) + 1
+        }
+    }
+
     fun scan(chapter: ChapterText) {
         val text = chapter.text
+        chapter.blocks.forEach { if (it.kind != BlockKind.HEADING) countMidSentenceCaps(text, it.start, it.end) }
         val useSingle = prefersSingleQuotes(chapter)
         val talk = Conversation()
         for (block in chapter.blocks) {
@@ -61,6 +96,7 @@ internal class ProseScanner(private val language: BookLanguage) : CastScanner() 
                 talk.openSpeaker = null
                 continue
             }
+            dialogueLines += quotes.size
             val found: List<String?> = quotes.indices.map { attribute(text, block.start, block.end, quotes, it, talk) }
             val blockSpeakers = found.filterNotNull().toSet()
             val startsWithOpenQuote = quotes.first().start - block.start <= 1
@@ -257,6 +293,7 @@ internal class ProseScanner(private val language: BookLanguage) : CastScanner() 
             val lower = bare.lowercase(language.locale).trimEnd('.')
             val isTitle = lower in CastLexicon.nameTitles || lower in CastLexicon.maleTitles || lower in CastLexicon.femaleTitles
             if (!isTitle && lower in CastLexicon.notNames) break
+            if (!isTitle && language == BookLanguage.TR && (lower in CastLexicon.turkishProseStopWords || hasTurkishCaseEnding(lower))) break
             if (forward) picked += w else picked.add(0, w)
             // A name ends at punctuation: "said John. Then Mary…" stops after John; backwards, punctuation before ends it.
             if (forward && w.endsPhrase && !isAbbreviatedTitle(lower)) break
@@ -268,6 +305,8 @@ internal class ProseScanner(private val language: BookLanguage) : CastScanner() 
         val lowers = parts.map { it.lowercase(language.locale) }
         // A lone abbreviation ("Mr.") is not a name; a lone title word ("Captain", "King") is.
         if (lowers.all { isAbbreviatedTitle(it) }) return null
+        // A single letter is an initial, never a whole name ("M" of "M. Waldman" read on its own).
+        if (lowers.filterNot { isAbbreviatedTitle(it) }.all { it.trimEnd('.').length < 2 }) return null
         val surface = parts.indices.joinToString(" ") { k -> if (isAbbreviatedTitle(lowers[k])) parts[k] + "." else parts[k] }
         val key = CastNames.key(surface, language)
         val stats = stats(key)
@@ -280,7 +319,15 @@ internal class ProseScanner(private val language: BookLanguage) : CastScanner() 
         return key
     }
 
-    private fun isAbbreviatedTitle(lower: String): Boolean = lower in ABBREVIATED_TITLES
+    private fun isAbbreviatedTitle(lower: String): Boolean =
+        lower in ABBREVIATED_TITLES || (language == BookLanguage.EN && lower == MONSIEUR)
+
+    /**
+     * "Köylere", "Evdeki", "Kasabadan": a Turkish plural or case ending glued on without an apostrophe marks an
+     * ordinary noun (a name takes its suffix after an apostrophe: "Ali'den"). Known names are exempt ("Gülten").
+     */
+    private fun hasTurkishCaseEnding(lower: String): Boolean =
+        !isKnownName(lower) && TURKISH_CASE_ENDINGS.any { lower.length - it.length >= 3 && lower.endsWith(it) }
 
     /**
      * Subject pronouns in a paragraph's narration vote for its one speaker's gender (English only). Object forms are
@@ -322,5 +369,10 @@ internal class ProseScanner(private val language: BookLanguage) : CastScanner() 
         const val MAX_SKIPPED_WORDS = 2
         const val RECENT = 6
         val ABBREVIATED_TITLES: Set<String> = setOf("mr", "mrs", "ms", "dr", "st")
+
+        /** "M. Waldman": in English books M. before a surname is Monsieur and joins the name. */
+        const val MONSIEUR = "m"
+        const val OPENERS = "“\"«‘—–("
+        val TURKISH_CASE_ENDINGS: List<String> = listOf("lere", "lara", "leri", "ları", "deki", "daki", "den", "dan", "ten", "tan")
     }
 }

@@ -195,6 +195,65 @@ A pure function from (sentence, its spans, voices, narrator voice, skip-cues) to
 - Slices with no letter or digit are dropped. Same-voice slices with only punctuation or space between them merge,
   so a quote split by a dash is one call; a narrator-read cue stays separate from the speech that follows it.
 - A skipped cue is dropped.
+- A spoken cue's range is kept through merging (`cues`), so playback can say it as words (see 2.7).
+
+### 2.7 Device-test fixes (analysis version 2)
+
+Testing on six real books found false plays, narrator collisions, young voices on old men and split characters.
+`BookCastAnalyzer.VERSION` moves from 1 to 2. A stored analysis older than that is redone by the backfill, and voice
+locks are kept. Room stays at v5 and `TEXT_PIPELINE_VERSION` stays at 1.
+
+- **DRAMA needs to be the book's form, not an episode.** All the 2.2 thresholds still apply, plus:
+  - drama cues ≥ 2 × prose quoted-dialogue lines;
+  - counted chapters are those with ≥ 20 paragraphs or ≥ 3 cues. At least 50% of them must be dramatic (≥ 3 cues
+    and cue blocks ≥ 4% of paragraphs).
+
+  A novel with one play-like chapter (*Moby-Dick* ch. 40, *Tutunamayanlar*) stays PROSE.
+- **A cue name** is 1–3 words and ≤ 28 chars:
+  - no EN/TR function word or common verb in it (`ALL.` is still a cue);
+  - `of`/`the` can be neither its first nor its last word;
+  - a Turkish word of ≥ 5 letters with a verb ending is rejected, unless it is a known name or title.
+- **Cues are said as words.** In multi-voice plans the TTS input title-cases all-caps cue words of ≥ 2 letters that
+  are not Roman numerals (`KING.` → `King.`, `FIRST CLOWN.` → `First Clown.`, `KING HENRY V.` → `King Henry V.`).
+  - The change keeps the length, uses the book's locale and touches only the speech text.
+  - Display text and offsets never change.
+  - Single-voice and ECO playback keep the old path.
+- **Voice assignment:**
+  - **Narrator reserve.** The narrator's voice is left out of each pool. It is used only when the character's gender
+    has no other eligible voice. A saturated pool shares a non-narrator voice first.
+  - **Age tiers.** MATURE tries MATURE, then ADULT, then YOUNG; ADULT tries ADULT, then MATURE, then YOUNG; YOUNG
+    tries YOUNG, then ADULT, then MATURE. A MATURE character shares a grown voice before it takes an unused young one.
+  - **UNKNOWN gender** takes the book's dominant gender: the gender holding ≥ 70% of the utterances whose gender is
+    known. With no dominant gender it takes the narrator's gender. Either way it gets grown (ADULT/MATURE) voices
+    first, so an UNKNOWN·MATURE speaker never gets a young female voice.
+  - **Narrator changes after analysis.** `CastRepository.ensureNarratorFree` re-casts unlocked characters that hold
+    the current narrator voice (narrator lock, else the default voice). It runs at playback load and when Voice cast
+    opens or its narrator changes. The planner's cache keys on the narrator voice.
+- **Alias folding.** A shorter name folds into a longer one when it is an exact token prefix or suffix of it:
+  - `Dorian` → `Dorian Gray`, `Hallward` → `Basil Hallward`, `Sir Thomas` → `Sir Thomas Burdon`;
+  - folding follows chains to the fullest name;
+  - a name that could fold into two different people stays apart (`Vane` with `Mrs. Vane` and `Jim Vane`);
+  - a lone title never folds.
+- **More gender and age evidence:**
+  - compound names: `-woman/-girl/-maid/-wife` → female, `-man/-boy` → male; `-boy/-girl` → young;
+  - `M.` before a surname → male (Monsieur);
+  - mature-name lexicon (King, Ghost, Polonius-style elders) → mature.
+  - In DRAMA mode, mentions in speeches and directions vote:
+    - a title or kin word before the name: +2;
+    - `the X of <kin>`: +2;
+    - an age word: +1;
+    - an EN pronoun within 6 words in the same sentence: +1.
+- **Prose false positives:**
+  - Single-letter names are rejected.
+  - A capitalised token that is not in the lexicon must also appear capitalised mid-sentence somewhere in the book.
+    Positions that do not count as mid-sentence: after sentence-final punctuation (not after an abbreviated title),
+    after `:`, after an opening quote or dash.
+  - Turkish case and plural endings (`-lere -lara -leri -ları -deki -daki -den -dan -ten -tan`) are rejected on a stem
+    of ≥ 3 letters that is not a known name.
+  - A Turkish prose stoplist (`Genç`, `Sıra`, `Sesi`, `Sözü`, `Yüzü`, `Gözleri`, `Ellerini`, `Sonra`, `Şimdi`, …)
+    ends a name. It is kept out of the drama cue check, so `GENÇ KIZ:` stays a cue.
+- **Lexicons** gained classic and Turkish literary casts, plus Turkish official titles. The source file stays under
+  40 KB, and a test checks that.
 
 ## 3. Phase 2: storage, background analysis, playback seam, backup
 

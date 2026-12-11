@@ -188,4 +188,30 @@ class CastRepositoryTest {
         repo.writeAnalysis(book, analysis, 1)
         assertTrue(before != repo.stamp(book))
     }
+
+    /** On-device: a default voice changed after the analysis left Dorian in the narrator's voice. */
+    @Test
+    fun aCharacterHoldingTheNarratorsVoiceIsCastAgainAndLocksStay() = runTest {
+        repo.writeAnalysis(book, analysis, narratorVoice = 1)
+        val hamletVoice = repo.cast(book)!!.characters.first { it.name == "Hamlet" }.voiceId!!
+        repo.setCharacterVoice(idOf("Ghost"), hamletVoice) // the user's own choice may share it
+        val before = repo.generation
+        assertTrue(repo.ensureNarratorFree(book, defaultVoice = hamletVoice))
+        val cast = repo.cast(book)!!
+        val hamlet = cast.characters.first { it.name == "Hamlet" }
+        assertTrue(hamlet.voiceId != hamletVoice)
+        assertFalse(hamlet.isUserLocked)
+        assertEquals(hamletVoice, cast.characters.first { it.name == "Ghost" }.voiceId)
+        assertEquals(4, cast.characters.first { it.name == "Ophelia" }.voiceId) // untouched
+        assertTrue(repo.generation > before)
+        assertFalse(repo.ensureNarratorFree(book, defaultVoice = hamletVoice)) // nothing left to free
+    }
+
+    @Test
+    fun aNarratorLockIsTheVoiceToFreeNotTheDefault() = runTest {
+        repo.writeAnalysis(book, analysis, narratorVoice = 1)
+        repo.setNarratorVoice(book, 8) // Hamlet's voice
+        assertTrue(repo.ensureNarratorFree(book, defaultVoice = 1))
+        assertTrue(repo.cast(book)!!.characters.none { it.voiceId == 8 })
+    }
 }

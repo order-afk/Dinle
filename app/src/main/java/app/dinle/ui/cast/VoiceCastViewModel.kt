@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -46,7 +47,7 @@ data class VoiceCastUi(
  */
 class VoiceCastViewModel(
     private val repository: CastRepository,
-    settings: Flow<Settings>,
+    private val settings: Flow<Settings>,
     previewAvailability: Flow<PreviewAvailability>,
     private val speak: suspend (text: String, voiceId: Int) -> Boolean,
     private val releasePreview: suspend () -> Unit,
@@ -72,14 +73,23 @@ class VoiceCastViewModel(
     val previewing: StateFlow<Int?> = _previewing.asStateFlow()
     private var previewJob: Job? = null
 
-    /** Opening Voice cast asks for this book's analysis now, ahead of the background queue. */
-    fun analyzeIfNeeded() = analyze(bookId)
+    /**
+     * Opening Voice cast asks for this book's analysis now, ahead of the background queue, and frees the narrator's
+     * voice if a character holds it (the default voice may have changed since the analysis).
+     */
+    fun analyzeIfNeeded() {
+        analyze(bookId)
+        viewModelScope.launch { if (freeNarrator()) onCastChanged() }
+    }
 
     fun setMode(mode: VoiceCastMode) = write { repository.setMode(bookId, mode) }
 
     fun setSkipCues(skip: Boolean) = write { repository.setSkipCues(bookId, skip) }
 
-    fun setNarratorVoice(voiceId: Int?) = write { repository.setNarratorVoice(bookId, voiceId) }
+    fun setNarratorVoice(voiceId: Int?) = write {
+        repository.setNarratorVoice(bookId, voiceId)
+        freeNarrator()
+    }
 
     fun setCharacterVoice(characterId: Long, voiceId: Int) = write { repository.setCharacterVoice(characterId, voiceId) }
 
@@ -110,6 +120,9 @@ class VoiceCastViewModel(
             releasePreview()
         }
     }
+
+    private suspend fun freeNarrator(): Boolean =
+        repository.ensureNarratorFree(bookId, settings.first().voiceFor(EngineKind.QUALITY, language))
 
     private fun write(thenAnalyze: Boolean = false, block: suspend () -> Unit) {
         viewModelScope.launch {

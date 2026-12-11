@@ -87,4 +87,15 @@ class CastSlicesTest {
         val slices = pieces(text, listOf(range(text, "“B.”", 6), range(text, "“A,”", 6)))
         assertEquals(listOf("“A,”" to 6, " he said. " to narrator, "“B.”" to 6), slices)
     }
+
+    @Test
+    fun spokenCueRangesAreKeptThroughMerging() {
+        val text = "HAMLET. [Aside.] A little more than kin."
+        val cue = range(text, "HAMLET.", 7, cue = true)
+        val speech = range(text, "A little more than kin.", 7)
+        val slices = CastSlices.slice(text, 0, text.length, listOf(cue, speech), narrator, skipCues = false)
+        assertEquals(listOf(cue.start until cue.end), slices.first().cues) // merged with the narrator's aside
+        assertEquals(emptyList<IntRange>(), slices.last().cues)
+        assertEquals(emptyList<IntRange>(), CastSlices.slice(text, 0, text.length, listOf(cue, speech), narrator, skipCues = true).flatMap { it.cues })
+    }
 }

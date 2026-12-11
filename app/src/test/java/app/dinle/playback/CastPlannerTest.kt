@@ -30,6 +30,8 @@ class CastPlannerTest {
             RawBlock(BlockKind.PARAGRAPH, "The fog lay thick over the street."),
             RawBlock(BlockKind.PARAGRAPH, "OPHELIA."),
             RawBlock(BlockKind.PARAGRAPH, "Good my lord."),
+            RawBlock(BlockKind.PARAGRAPH, "FIRST CLOWN. Is she to be buried?"),
+            RawBlock(BlockKind.PARAGRAPH, "KING HENRY V. [Aside.] Once more."),
         ),
         BookLanguage.EN,
     )
@@ -47,17 +49,24 @@ class CastPlannerTest {
         // A cue standing alone in its own sentence, then the speech in the next one.
         SegmentRef(0, 3) to listOf(range("OPHELIA.", 4, cue = true)),
         SegmentRef(0, 4) to listOf(range("Good my lord.", 4)),
-    )
+    ) + listOf(
+        range("FIRST CLOWN.", 8, cue = true), range("Is she to be buried?", 8),
+        // The aside is the narrator's, so when it shares a sentence with the cue they merge into one narrator slice.
+        range("KING HENRY V.", 9, cue = true), range("Once more.", 9),
+    ).groupBy { SegmentRef(0, chapter.segmentIndexAt(it.start)) }
+
+    private fun segmentOf(part: String): Int = chapter.segmentIndexAt(chapter.text.indexOf(part))
 
     private var cast: PlaybackCast? = PlaybackCast(VoiceCastMode.INHERIT, null, null, ranges)
     private var defaults = CastDefaults(VoiceCastMode.MULTI_VOICE, skipCues = false)
     private var generation = 0L
     private var stamp = CastStamp("INHERIT", null, 1, 1L)
     private var loads = 0
+    private val loadedWith = mutableListOf<Int>()
     private var speech: SpeechPrep = SpeechPrep.STORED
 
     private fun planner() = CastPlanner(
-        load = { loads++; cast },
+        load = { _, narrator -> loads++; loadedWith += narrator; cast },
         stamp = { stamp },
         generation = { generation },
         defaults = { defaults },
@@ -107,7 +116,7 @@ class CastPlannerTest {
     @Test
     fun aSpokenCueIsReadByTheNarrator() = runTest {
         val spans = planner().planOf(1)!!
-        assertEquals(listOf(SpeechSpan("HAMLET.", 1, isSpeakerCue = true), SpeechSpan("To be, or not to be.", 9)), spans)
+        assertEquals(listOf(SpeechSpan("Hamlet.", 1, isSpeakerCue = true), SpeechSpan("To be, or not to be.", 9)), spans)
     }
 
     /** Spec §2.6: a spoken cue is announced by the narrator, never in the voice of the character it names. */
@@ -123,7 +132,7 @@ class CastPlannerTest {
     fun aSpokenCueFollowsANarratorLock() = runTest {
         cast = cast!!.copy(narratorVoice = 6)
         assertEquals(
-            listOf(SpeechSpan("HAMLET.", 6, isSpeakerCue = true), SpeechSpan("To be, or not to be.", 9)),
+            listOf(SpeechSpan("Hamlet.", 6, isSpeakerCue = true), SpeechSpan("To be, or not to be.", 9)),
             planner().planOf(1),
         )
     }
@@ -131,7 +140,7 @@ class CastPlannerTest {
     @Test
     fun aCueStandingAloneIsReadByTheNarratorAndTheNextSentenceByTheCharacter() = runTest {
         cast = cast!!.copy(narratorVoice = 6)
-        assertEquals(listOf(SpeechSpan("OPHELIA.", 6, isSpeakerCue = true)), planner().planOf(3))
+        assertEquals(listOf(SpeechSpan("Ophelia.", 6, isSpeakerCue = true)), planner().planOf(3))
         assertEquals(listOf(SpeechSpan("Good my lord.", 4)), planner().planOf(4))
     }
 
@@ -139,6 +148,24 @@ class CastPlannerTest {
     fun aSkippedCueStandingAloneLeavesASilentSentence() = runTest {
         defaults = defaults.copy(skipCues = true)
         assertEquals(emptyList<SpeechSpan>(), planner().planOf(3))
+    }
+
+    /** On-device (Hamlet): the narrator spelled "KING." letter by letter. */
+    @Test
+    fun aCueInCapitalsIsSaidAsAWordAndThePageIsUntouched() = runTest {
+        val before = chapter.text
+        val spans = (setOf(segmentOf("FIRST CLOWN."), segmentOf("Is she"))).flatMap { planner().planOf(it)!! }
+        assertEquals(listOf(SpeechSpan("First Clown.", 1, isSpeakerCue = true), SpeechSpan("Is she to be buried?", 8)), spans)
+        assertEquals(before, chapter.text)
+        assertTrue(chapter.text.contains("FIRST CLOWN."))
+    }
+
+    @Test
+    fun aCueMergedWithAnAsideIsStillSaidAsWordsAndKeepsItsRomanNumeral() = runTest {
+        val spans = (setOf(segmentOf("KING HENRY"), segmentOf("Once more"))).flatMap { planner().planOf(it)!! }
+        assertEquals(1, spans[0].voiceId)
+        assertTrue(spans[0].text, spans[0].text.startsWith("King Henry V"))
+        assertEquals(SpeechSpan("Once more.", 9), spans.last())
     }
 
     @Test
@@ -198,5 +225,29 @@ class CastPlannerTest {
         p.invalidate()
         p.planOf(0)
         assertEquals(4, loads)
+    }
+
+    /** A new default voice is a new narrator: the cast is read again with it (CastRepository frees that voice). */
+    @Test
+    fun aNewDefaultNarratorVoiceReloadsTheCastWithIt() = runTest {
+        val p = planner()
+        p.planOf(0, narrator = 1)
+        p.planOf(0, narrator = 1)
+        p.planOf(0, narrator = 9)
+        assertEquals(listOf(1, 9), loadedWith)
+    }
+
+    @Test
+    fun aWriteMadeWhileLoadingDoesNotForceASecondLoad() = runTest {
+        val p = CastPlanner(
+            load = { _, _ -> loads++; generation++; cast }, // ensureNarratorFree re-cast someone
+            stamp = { stamp },
+            generation = { generation },
+            defaults = { defaults },
+            speech = speech,
+        )
+        p.planOf(0)
+        p.planOf(1)
+        assertEquals(1, loads)
     }
 }

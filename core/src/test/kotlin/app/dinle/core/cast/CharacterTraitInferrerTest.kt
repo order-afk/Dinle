@@ -2,6 +2,7 @@ package app.dinle.core.cast
 
 import app.dinle.core.model.BookLanguage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CharacterTraitInferrerTest {
@@ -49,10 +50,10 @@ class CharacterTraitInferrerTest {
 
     @Test
     fun pronounVotesDecideOnlyWithTheRequiredMargin() {
-        assertEquals(VoiceGender.MALE, traits("Barnardo", evidence = TraitEvidence(maleVotes = 2)).gender)
-        assertEquals(VoiceGender.UNKNOWN, traits("Barnardo", evidence = TraitEvidence(maleVotes = 1)).gender)
-        assertEquals(VoiceGender.UNKNOWN, traits("Barnardo", evidence = TraitEvidence(maleVotes = 3, femaleVotes = 2)).gender)
-        assertEquals(VoiceGender.FEMALE, traits("Barnardo", evidence = TraitEvidence(maleVotes = 1, femaleVotes = 3)).gender)
+        assertEquals(VoiceGender.MALE, traits("Zorblax", evidence = TraitEvidence(maleVotes = 2)).gender)
+        assertEquals(VoiceGender.UNKNOWN, traits("Zorblax", evidence = TraitEvidence(maleVotes = 1)).gender)
+        assertEquals(VoiceGender.UNKNOWN, traits("Zorblax", evidence = TraitEvidence(maleVotes = 3, femaleVotes = 2)).gender)
+        assertEquals(VoiceGender.FEMALE, traits("Zorblax", evidence = TraitEvidence(maleVotes = 1, femaleVotes = 3)).gender)
     }
 
     @Test
@@ -83,5 +84,50 @@ class CharacterTraitInferrerTest {
     @Test
     fun evidenceAddsUp() {
         assertEquals(TraitEvidence(3, 1, 2, 0), TraitEvidence(maleVotes = 1, youngHints = 2) + TraitEvidence(maleVotes = 2, femaleVotes = 1))
+    }
+
+    // ---- v1.5.0 device fixes ----
+
+    @Test
+    fun compoundAndHyphenatedWordsCarryGenderAndAge() {
+        assertEquals(VoiceGender.MALE, traits("Englishman").gender)
+        assertEquals(VoiceGender.MALE, traits("Guernsey-man").gender)
+        assertEquals(VoiceGender.MALE, traits("Manxman").gender)
+        assertEquals(CharacterTraits(VoiceGender.MALE, VoiceAgeTone.YOUNG), traits("Dough-Boy"))
+        assertEquals(VoiceGender.MALE, traits("King-Post").gender)
+        assertEquals(VoiceGender.FEMALE, traits("Dutchwoman").gender)
+        assertEquals(CharacterTraits(VoiceGender.FEMALE, VoiceAgeTone.YOUNG), traits("Schoolgirl"))
+        assertEquals(VoiceGender.FEMALE, traits("Milkmaid").gender)
+    }
+
+    @Test
+    fun mBeforeASurnameIsMonsieur() {
+        assertEquals(VoiceGender.MALE, traits("M. Waldman").gender)
+        assertEquals(VoiceGender.UNKNOWN, traits("M").gender)
+    }
+
+    @Test
+    fun theClassicCastsAreKnown() {
+        listOf("Barnardo", "Polonius", "Horatio", "Laertes", "Voltemand", "Clerval", "Walton", "Flask", "Bildad", "Daggoo", "Tashtego", "Ishmael")
+            .forEach { assertEquals(it, VoiceGender.MALE, traits(it).gender) }
+        listOf("Sibyl", "Justine", "Ophelia", "Gertrude").forEach { assertEquals(it, VoiceGender.FEMALE, traits(it).gender) }
+        assertEquals(VoiceAgeTone.MATURE, traits("Polonius").ageTone)
+        assertEquals(VoiceAgeTone.MATURE, traits("King").ageTone)
+    }
+
+    @Test
+    fun turkishNovelCastsAndRolesAreKnown() {
+        listOf("Muazzez", "Şahinde", "Bihter", "Firdevs", "Füsun", "Seniha", "Münevver", "Günseli", "Peyker", "Nurten")
+            .forEach { assertEquals(it, VoiceGender.FEMALE, traits(it, BookLanguage.TR).gender) }
+        listOf("Yusuf", "Şakir", "Raif", "Behlül", "Adnan", "Olric", "Memed", "İbrahim", "Selim", "Turgut")
+            .forEach { assertEquals(it, VoiceGender.MALE, traits(it, BookLanguage.TR).gender) }
+        listOf("Kaymakam", "Müdür", "Muhtar", "Komiser", "Kaptan", "Çavuş", "Onbaşı", "Yüzbaşı", "İmam", "Kadı", "Reis")
+            .forEach { assertEquals(it, VoiceGender.MALE, traits(it, BookLanguage.TR).gender) }
+    }
+
+    @Test
+    fun theLexiconStaysUnderItsBudget() {
+        val source = java.io.File("src/main/kotlin/app/dinle/core/cast/CastLexicon.kt")
+        assertTrue(source.length() < 40_000)
     }
 }

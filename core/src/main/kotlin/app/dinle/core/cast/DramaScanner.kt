@@ -16,7 +16,18 @@ internal class DramaScanner(private val language: BookLanguage) : CastScanner() 
     var cues: Int = 0
         private set
 
+    /** Per chapter: its cue blocks and its paragraph blocks, for the distribution test (a play cues all through). */
+    val chapterTallies: ArrayList<ChapterTally> = ArrayList()
+
+    data class ChapterTally(val cues: Int, val paragraphs: Int)
+
     fun scan(chapter: ChapterText) {
+        val cuesBefore = cues
+        scanBlocks(chapter)
+        chapterTallies += ChapterTally(cues - cuesBefore, chapter.blocks.count { it.kind != BlockKind.HEADING })
+    }
+
+    private fun scanBlocks(chapter: ChapterText) {
         var active: String? = null // a speech never runs on into the next spine item
         for (block in chapter.blocks) {
             val text = chapter.text
@@ -25,6 +36,7 @@ internal class DramaScanner(private val language: BookLanguage) : CastScanner() 
                 continue
             }
             val cue = parseCue(text, block.start, block.end)
+            voteAroundMentions(text, cue?.end ?: block.start, block.end)
             if (cue != null) {
                 val key = CastNames.key(cue.name, language)
                 cues++
@@ -41,6 +53,64 @@ internal class DramaScanner(private val language: BookLanguage) : CastScanner() 
             val speaker = active ?: continue
             CastText.withoutBrackets(text, block.start, block.end).forEach { addRange(chapter, it.first, it.last + 1, speaker) }
         }
+    }
+
+    /** Context evidence per name word, from every line of the play that mentions it. */
+    private val mentions: HashMap<String, TraitEvidence> = HashMap()
+
+    override fun contextEvidence(key: String): TraitEvidence =
+        CastNames.coreTokens(key).lastOrNull()?.let { mentions[it] } ?: TraitEvidence()
+
+    /**
+     * v1.5.0 device fix: a play has no "he said", so gender and age come from how others speak of a character. For
+     * each capitalised word, a title or kin word right before it ("old Polonius", "Lord Polonius"), a kin word after
+     * "of" ("Ghost of Hamlet's Father"), and English subject or possessive pronouns in the next few words of the same
+     * sentence vote for that name. Titles and kin words count twice, pronouns and age words once.
+     */
+    private fun voteAroundMentions(text: String, from: Int, to: Int) {
+        if (to <= from) return
+        val words = CastText.words(text, from, to)
+        for (k in words.indices) {
+            val w = words[k]
+            if (!w.isCapitalized) continue
+            val key = CastNames.stripSuffix(w.bare).lowercase(language.locale)
+            if (key.length < 2 || key in CastLexicon.notNames) continue
+            var ev = TraitEvidence()
+            words.getOrNull(k - 1)?.takeIf { !it.endsPhrase }?.let { ev += wordVote(lower(it), kin = true) }
+            var j = k + 1
+            var afterOf = false
+            var sentenceEnded = w.endsSentence
+            while (!sentenceEnded && j < words.size && j <= k + WINDOW_WORDS) {
+                val next = words[j]
+                val lower = lower(next)
+                when {
+                    lower == "of" -> afterOf = true
+                    afterOf -> ev += wordVote(lower, kin = true, ageToo = false)
+                    else -> ev += pronounVote(lower)
+                }
+                sentenceEnded = next.endsSentence
+                j++
+            }
+            if (ev != TraitEvidence()) mentions[key] = (mentions[key] ?: TraitEvidence()) + ev
+        }
+    }
+
+    private fun lower(w: Word): String = CastNames.stripSuffix(w.bare).lowercase(language.locale)
+
+    private fun wordVote(lower: String, kin: Boolean, ageToo: Boolean = true): TraitEvidence {
+        var ev = TraitEvidence()
+        if (kin && lower in CastLexicon.maleTitles) ev += TraitEvidence(maleVotes = 2)
+        if (kin && lower in CastLexicon.femaleTitles) ev += TraitEvidence(femaleVotes = 2)
+        if (ageToo && lower in CastLexicon.matureWords) ev += TraitEvidence(matureHints = 1)
+        if (ageToo && lower in CastLexicon.youngWords) ev += TraitEvidence(youngHints = 1)
+        return ev
+    }
+
+    private fun pronounVote(lower: String): TraitEvidence = when {
+        language != BookLanguage.EN -> TraitEvidence()
+        lower in CastLexicon.malePronouns -> TraitEvidence(maleVotes = 1)
+        lower in CastLexicon.femalePronouns -> TraitEvidence(femaleVotes = 1)
+        else -> TraitEvidence()
     }
 
     /** [start, end) covers the cue token with its punctuation ("HAMLET."); [name] is the name as printed. */
@@ -77,7 +147,27 @@ internal class DramaScanner(private val language: BookLanguage) : CastScanner() 
         val words = CastNames.tokens(CastNames.key(name, language))
         if (words.isEmpty() || words.first() in CastLexicon.structuralWords || words.first() in CastLexicon.notNames) return null
         if (words.all { RomanNumerals.value(it.uppercase()) != null }) return null // "II." opens a list item
+        if (!looksLikeName(words)) return null
         return Cue(name, nameStart, cueEnd)
+    }
+
+    /**
+     * v1.5.0 device fix (Tutunamayanlar): a line in capitals is a cue only if it reads as a name, not a shouted
+     * sentence. No prose function word or common verb ("BEN DE GELDİM:", "AND THEN WHAT:"); "of" and "the" only inside
+     * a title ("PRINCE OF MOROCCO"), never first or last; no Turkish verb ending on a word no name list knows.
+     */
+    private fun looksLikeName(words: List<String>): Boolean {
+        if (words.any { it in CastLexicon.cueFunctionWords }) return false
+        if (words.first() in LINKING_WORDS || words.last() in LINKING_WORDS) return false
+        if (language == BookLanguage.TR && words.any { isTurkishVerb(it) }) return false
+        return true
+    }
+
+    private fun isTurkishVerb(word: String): Boolean {
+        if (CastLexicon.givenNameGender(word, language) != null || word in CastLexicon.maleTitles || word in CastLexicon.femaleTitles) {
+            return false
+        }
+        return word.length >= 5 && TURKISH_VERB_ENDINGS.any { word.endsWith(it) }
     }
 
     /**
@@ -116,8 +206,14 @@ internal class DramaScanner(private val language: BookLanguage) : CastScanner() 
 
     private companion object {
         const val DASHES = "—–"
-        const val MAX_NAME_WORDS = 4
-        const val MAX_NAME_CHARS = 32
+        const val WINDOW_WORDS = 6
+        const val MAX_NAME_WORDS = 3
+        const val MAX_NAME_CHARS = 28
+        val LINKING_WORDS: Set<String> = setOf("of", "the")
+        val TURKISH_VERB_ENDINGS: List<String> = listOf(
+            "yor", "yordu", "yorum", "mış", "miş", "muş", "müş", "acak", "ecek", "malı", "meli", "dım", "dim", "dum", "düm",
+            "tım", "tim", "tum", "tüm", "dık", "dik", "duk", "dük", "dılar", "diler", "dular", "düler",
+        )
         const val MAX_STRUCTURAL_CHARS = 80
         const val MAX_DIRECTION_CHARS = 160
         val ENDINGS: Set<String> = setOf("the end", "finis", "son", "perde sonu", "oyunun sonu")

@@ -5,6 +5,7 @@ import app.dinle.core.cast.CastFixtures.chapter
 import app.dinle.core.cast.CastFixtures.hamletLines
 import app.dinle.core.cast.CastFixtures.lines
 import app.dinle.core.model.BookLanguage
+import app.dinle.core.model.ChapterText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -150,5 +151,92 @@ class DramaAnalysisTest {
     fun romanNumeralsAreNotCues() {
         val play = chapter(0, BookLanguage.EN, *(hamletLines + arrayOf("II.", "The castle again.")))
         assertFalse(analyze(BookLanguage.EN, play).characters.any { it.key == "ii" || it.key == "ii." })
+    }
+
+    // ---- v1.5.0 device fixes: a novel with a play inside it is not a play (Tutunamayanlar, Moby-Dick ch. 40) ----
+
+    private fun novelChapter(index: Int): ChapterText = chapter(
+        index, BookLanguage.EN,
+        *(1..12).flatMap { n ->
+            listOf(
+                "“Is it far, John?” asked Mary, looking up from her book $n.",
+                "“Not far,” said John. “We shall be there by night.”",
+                "The road wound on between the hedges, and neither spoke for a while.",
+            )
+        }.toTypedArray(),
+    )
+
+    @Test
+    fun aNovelWithAFewPlayChaptersStaysProse() {
+        val novel = (0 until 10).map(::novelChapter)
+        val interludes = listOf(chapter(10, BookLanguage.EN, *hamletLines), chapter(11, BookLanguage.EN, *hamletLines))
+        val result = analyze(BookLanguage.EN, *(novel + interludes).toTypedArray())
+        assertTrue(result.style != CastStyle.DRAMA)
+        assertFalse(result.characters.any { it.key == "barnardo" })
+    }
+
+    @Test
+    fun aPlayStaysDramaWithFrontMatterAndALongAfterword() {
+        val scenes = (0 until 4).map { chapter(it, BookLanguage.EN, *hamletLines) }
+        val title = chapter(4, BookLanguage.EN, "THE TRAGEDY OF HAMLET", "by William Shakespeare")
+        val afterword = chapter(5, BookLanguage.EN, *(1..40).map { "A long paragraph of licence text, number $it, with no speakers in it at all." }.toTypedArray())
+        assertEquals(CastStyle.DRAMA, analyze(BookLanguage.EN, *(scenes + title + afterword).toTypedArray()).style)
+    }
+
+    @Test
+    fun cuesMustFarOutnumberQuotedDialogue() {
+        val quotes = (1..30).map { "“Line $it,” said John." }
+        val book = chapter(0, BookLanguage.EN, *(hamletLines + quotes))
+        assertTrue(analyze(BookLanguage.EN, book).style != CastStyle.DRAMA)
+    }
+
+    private fun parse(line: String, language: BookLanguage = BookLanguage.EN): String? =
+        DramaScanner(language).parseCue(line, 0, line.length)?.name
+
+    @Test
+    fun aCueNameIsAtMostThreeWordsAndTwentyEightLetters() {
+        assertEquals("FIRST CLOWN", parse("FIRST CLOWN. Is she to be buried?"))
+        assertEquals("PRINCE OF MOROCCO", parse("PRINCE OF MOROCCO. Mislike me not."))
+        assertEquals(null, parse("FIRST SECOND THIRD FOURTH. Go."))
+        assertEquals(null, parse("SIRWILLIAMTHEOPHILUSBARTHOLOMEW. Go."))
+    }
+
+    @Test
+    fun aShoutedSentenceInCapitalsIsNotACue() {
+        assertEquals(null, parse("AND THEN WHAT: nothing."))
+        assertEquals(null, parse("I SAID NO. Go away."))
+        assertEquals(null, parse("PRINCE OF. Go."))
+        assertEquals(null, parse("BEN DE GELDİM: kimse yoktu.", BookLanguage.TR))
+        assertEquals(null, parse("GELİYORUM: bekleyin.", BookLanguage.TR))
+        assertEquals(null, parse("YAPMIŞ: öyle.", BookLanguage.TR))
+        assertEquals("İSMAİL BEY", parse("İSMAİL BEY: Buyurun.", BookLanguage.TR))
+        assertEquals("SADIK", parse("SADIK: Geldim.", BookLanguage.TR)) // a known name with a verb-like ending
+    }
+
+    /** On-device (Hamlet): the Ghost, Polonius and Barnardo stayed UNKNOWN; a play's mentions now vote too. */
+    @Test
+    fun howOthersSpeakOfACharacterDecidesItsGenderAndAge() {
+        val play = chapter(
+            0, BookLanguage.EN,
+            "Ghost of Hamlet’s Father.",
+            *hamletLines,
+            "ZORBLAX.", "I am weary.",
+            "HORATIO.", "Look how old Zorblax walks, and how he bows his head.",
+            "ZORBLAX.", "Leave me.",
+            "MARCELLUS.", "Here comes the Ghost.",
+            "GHOST.", "Mark me.",
+            "QUORA.", "Peace.",
+            "HORATIO.", "Fair Quora, she weeps for her brother.",
+            "QUORA.", "Leave me.",
+        )
+        val result = analyze(BookLanguage.EN, play)
+        val ghost = result.characters.single { it.key == "ghost" }
+        assertEquals(VoiceGender.MALE, ghost.gender)
+        assertEquals(VoiceAgeTone.MATURE, ghost.ageTone)
+        val zorblax = result.characters.single { it.key == "zorblax" }
+        assertEquals(VoiceGender.MALE, zorblax.gender)
+        assertEquals(VoiceAgeTone.MATURE, zorblax.ageTone)
+        assertEquals(VoiceGender.FEMALE, result.characters.single { it.key == "quora" }.gender)
+        assertEquals(VoiceGender.MALE, result.characters.single { it.key == "barnardo" }.gender)
     }
 }

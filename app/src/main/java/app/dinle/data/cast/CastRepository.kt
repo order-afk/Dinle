@@ -3,9 +3,11 @@ package app.dinle.data.cast
 import app.dinle.core.cast.BookCastAnalysis
 import app.dinle.core.cast.BookCastAnalyzer
 import app.dinle.core.cast.CastLock
+import app.dinle.core.cast.CastMember
 import app.dinle.core.cast.CastReconciler
 import app.dinle.core.cast.CastStyle
 import app.dinle.core.cast.VoiceAgeTone
+import app.dinle.core.cast.VoiceCastAssigner
 import app.dinle.core.cast.VoiceCastMode
 import app.dinle.core.cast.VoiceCatalog
 import app.dinle.core.cast.VoiceGender
@@ -118,6 +120,43 @@ class CastRepository(private val dao: CastDao, private val clock: () -> Long = S
         val spans = cast.spans.map { KeyedSpan(it.chapterIndex, it.sentenceIndex, it.start, it.end, it.characterKey, it.isSpeakerCue) }
         dao.replaceAnalysis(bookId.value, characters, spans, cast.style?.name, clock(), BookCastAnalyzer.VERSION)
         writes.incrementAndGet()
+    }
+
+    /**
+     * v1.5.0 device fix: no auto-cast character may sound like the narrator. A cast is assigned around the narrator
+     * voice of its analysis, but the default voice can change afterwards (Dorian, Ahab and Horatio ended up in the
+     * narrator's voice 9). Unlocked characters that now hold the narrator's voice (its lock, else [defaultVoice]) are
+     * cast again around it; everyone else keeps their voice. True when a voice changed.
+     */
+    suspend fun ensureNarratorFree(bookId: BookId, defaultVoice: Int): Boolean {
+        val row = dao.bookCast(bookId.value) ?: return false
+        val rows = dao.characters(bookId.value)
+        val narrator = rows.firstOrNull { it.role == CastRole.NARRATOR }?.assignedVoiceId ?: defaultVoice
+        val characters = rows.filter { it.role == CastRole.CHARACTER }
+        val clashing = characters.filter { !it.isUserLocked && it.assignedVoiceId == narrator }
+        if (clashing.isEmpty()) return false
+        val language = BookLanguage.fromTag(row.languageTag) ?: BookLanguage.EN
+        val clash = clashing.mapTo(HashSet()) { it.id }
+        val members = characters.map { r ->
+            CastMember(
+                key = r.id.toString(),
+                gender = VoiceGender.entries.firstOrNull { it.name == r.gender } ?: VoiceGender.UNKNOWN,
+                ageTone = VoiceAgeTone.entries.firstOrNull { it.name == r.ageTone } ?: VoiceAgeTone.ADULT,
+                utteranceCount = r.utteranceCount,
+                lockedVoice = if (r.id in clash) null else r.assignedVoiceId,
+            )
+        }
+        val voices = VoiceCastAssigner.assign(language, members, narrator)
+        var changed = false
+        for (r in clashing) {
+            val voice = voices[r.id.toString()] ?: continue
+            if (voice != r.assignedVoiceId) {
+                dao.updateCharacter(r.copy(assignedVoiceId = voice))
+                changed = true
+            }
+        }
+        if (changed) writes.incrementAndGet()
+        return changed
     }
 
     /** A voice picked in Voice cast: the character keeps it through every re-analysis. */

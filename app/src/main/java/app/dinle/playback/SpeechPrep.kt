@@ -19,7 +19,13 @@ fun interface SpeechPrep {
      * voice of a multi-voice sentence hears the book's pronunciation rules and the normalizer, as a whole one does.
      */
     suspend fun speakSpan(book: Book, chapter: ChapterText, start: Int, end: Int): String =
-        SpeechNormalizer.normalize(chapter.text.substring(start, end), book.language)
+        speakDisplay(book, chapter.text.substring(start, end))
+
+    /**
+     * The same preparation for a display string the caller built from a part of a sentence (a spoken cue title-cased
+     * for the engine, "KING." → "King."). The string is only handed to synthesis; the page never shows it.
+     */
+    suspend fun speakDisplay(book: Book, display: String): String = SpeechNormalizer.normalize(display, book.language)
 
     companion object {
         /** v1.1 behavior: the stored speakText. */
@@ -36,8 +42,7 @@ fun interface SpeechPrep {
                 }
             }
 
-            override suspend fun speakSpan(book: Book, chapter: ChapterText, start: Int, end: Int): String {
-                val display = chapter.text.substring(start, end)
+            override suspend fun speakDisplay(book: Book, display: String): String {
                 val normalized = SpeechNormalizer.normalize(display, book.language)
                 val replacer = replacerFor(book)
                 return if (replacer.isEmpty) normalized else replacer.speakText(display, normalized)

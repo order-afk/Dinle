@@ -27,6 +27,7 @@ internal object CastLexicon {
             "olivia ophelia pamela patience pauline peggy penelope perdita phoebe polly portia priscilla prudence rachel",
             "rebecca regan rosalind rosamond rose rosie ruth sally sarah sophia sophie stella susan susanna sybil sylvia",
             "tess theresa ursula victoria viola violet virginia winifred",
+            "sibyl justine",
         )
     }
 
@@ -45,6 +46,8 @@ internal object CastLexicon {
             "polonius prospero ralph raymond reynaldo richard robert robin roderigo roger romeo ronald rosencrantz rupert",
             "samuel sebastian silas simon solomon stephen thomas timothy toby tom tony tybalt victor vincent walter",
             "wilfred william willoughby",
+            "barnardo voltemand clerval walton campbell flask bildad daggoo tashtego fleece perth ishmael ahab starbuck",
+            "stubb queequeg peleg",
         )
     }
 
@@ -57,6 +60,7 @@ internal object CastLexicon {
             "nesrin nevin nezihe nihal nilüfer nur nuran nurhan pakize pembe perihan rabia rana rukiye sabiha safiye",
             "saliha selma semra sevda sevgi sevim seyhan sibel songül suna şükran şule tülay tülin türkan ümran yasemin",
             "yıldız zehra zekiye zeliha zerrin zeynep zübeyde züleyha",
+            "muazzez şahinde bihter firdevs füsun seniha münevver nalan suat peyker günseli nurten nurdan gülden",
         )
     }
 
@@ -69,6 +73,7 @@ internal object CastLexicon {
             "nuri oğuz orhan osman ömer ramazan rasim recep refik remzi reşat rıfat rıza sabri sadık salih selahattin",
             "selim sermet şevket şükrü süleyman tahsin talat tarık tayfun tevfik turgut ufuk ümit vedat veli yahya",
             "yakup yaşar yavuz yunus yusuf zafer zeki ziya",
+            "şakir raif behlül adnan olric memed",
         )
     }
 
@@ -97,6 +102,7 @@ internal object CastLexicon {
             "master monsieur signor señor herr captain colonel general major sergeant friar monk abbot bishop",
             "gentleman man boy lad",
             "bey efendi ağa paşa baba amca dayı dede ağabey abi oğul oğlan bay hoca usta hacı molla şeyh",
+            "kaymakam müdür muhtar komiser kaptan çavuş onbaşı yüzbaşı imam kadı reis",
         )
     }
 
@@ -112,7 +118,7 @@ internal object CastLexicon {
     val nameTitles: Set<String> by lazy {
         words(
             "mr mrs miss ms dr sir lady lord king queen prince princess duke duchess captain colonel uncle aunt father",
-            "mother master mistress madam madame saint st",
+            "mother master mistress madam madame saint st m",
             "bey hanım efendi ağa paşa hoca usta hacı dede nine teyze amca dayı abla ağabey",
         )
     }
@@ -133,6 +139,13 @@ internal object CastLexicon {
             "ihtiyar yaşlı dede nine büyükbaba büyükanne kocakarı ihtiyarı",
         )
     }
+
+    /** Classic characters the books themselves make old (the King's counsellor, Lear, the Pequod's captains). */
+    val matureNames: Set<String> by lazy { words("polonius lear gonzalo capulet egeus priam nestor ahab bildad peleg") }
+
+    /** English pronouns that vote in a play's mentions (DramaScanner); Turkish has no gendered pronoun. */
+    val malePronouns: Set<String> by lazy { words("he him his himself") }
+    val femalePronouns: Set<String> by lazy { words("she her hers herself") }
 
     // ---- speech verbs (§2.2), in the forms novels use ----
 
@@ -167,6 +180,33 @@ internal object CastLexicon {
             "chapter part book act scene",
             "ben sen o biz siz onlar bu şu bunlar şunlar ve ama fakat ancak çünkü eğer evet hayır ne neden niçin nasıl",
             "kim kimi nerede şimdi sonra önce bir iki her hiç belki ya da de ki diye dedi sordu allah tanrı bölüm",
+        )
+    }
+
+    /**
+     * Words that never stand in a speaker cue: a capitals line holding one is a shouted sentence, not a name
+     * ("BEN DE GELDİM:", "AND SO TO BED:"). "of" and "the" are left to DramaScanner (they may sit inside a title).
+     */
+    val cueFunctionWords: Set<String> by lazy {
+        words(
+            "and or but nor so is are was were be been am do does did have has had will would shall should can could may",
+            "might must not no yes to in on at by for from with into as if then than that this these those it its i you",
+            "he she we they me him us them my your his her our their what why how when where who which there here",
+            "said says say go goes went come came see saw know knew think tell told let get got make made",
+            "ve veya ile ama fakat ki de da mi mı mu mü ne bu şu o ben sen biz siz onlar beni seni bana sana için gibi",
+            "kadar daha çok pek hiç her bir var yok değil diye ise eğer şimdi sonra önce artık nasıl neden niye",
+        )
+    }
+
+    /**
+     * v1.5.0 device fix (Kuyucaklı Yusuf): Turkish words a novel capitalises at a sentence start next to a speech verb
+     * ("Genç dedi", "Sonra sordu"). Prose only: a play may still cue "GENÇ KIZ:".
+     */
+    val turkishProseStopWords: Set<String> by lazy {
+        words(
+            "genç sıra sesi sözü yüzü gözleri ellerini artık hemen birden yine gene bütün herkes kimse hepsi öbürü öteki",
+            "bunu şunu onu bana sana ona bize size buna şuna oraya burada orada nereye dışarı içeri galiba herhalde acaba",
+            "demek peki tamam haydi hadi elbette tabii zaten bile asıl gerçekten yalnız sadece oysa halbuki üstelik",
         )
     }
 

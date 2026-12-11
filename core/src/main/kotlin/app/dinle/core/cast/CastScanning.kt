@@ -24,6 +24,12 @@ internal abstract class CastScanner {
 
     fun stats(key: String): NameStats = names.getOrPut(key) { NameStats() }
 
+    /** False for a name the scanner found but does not trust as a person (ProseScanner: a sentence-start word). */
+    open fun acceptsName(key: String): Boolean = true
+
+    /** Evidence for [key] gathered outside its own lines (DramaScanner: words around mentions of the name). */
+    open fun contextEvidence(key: String): TraitEvidence = TraitEvidence()
+
     /**
      * Records [start, end) as spoken by [key], one span per segment it touches (a span never crosses a sentence), each
      * trimmed of surrounding whitespace. Empty pieces are dropped.
@@ -53,6 +59,9 @@ internal data class Word(val text: String, val start: Int, val end: Int) {
     val endsPhrase: Boolean get() = text.lastOrNull()?.let { it in ".,;:!?…\"”»)" } ?: false
 
     val isCapitalized: Boolean get() = bare.firstOrNull()?.isUpperCase() == true
+
+    /** The word closes a sentence ("there." / "now?” "): context stops at it. */
+    val endsSentence: Boolean get() = text.trimEnd('"', '”', '»', ')', '’').lastOrNull()?.let { it in ".!?…" } ?: false
 }
 
 internal object CastText {

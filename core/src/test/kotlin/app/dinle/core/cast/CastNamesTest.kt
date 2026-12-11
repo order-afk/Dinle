@@ -42,4 +42,25 @@ class CastNamesTest {
         assertEquals("Ayşe", CastNames.stripSuffix("Ayşe’nin"))
         assertEquals("Ali", CastNames.stripSuffix("Ali"))
     }
+
+    @Test
+    fun aSpokenCueInCapitalsIsTitleCasedForTheEngine() {
+        assertEquals("King.", CastNames.speakableCue("KING.", BookLanguage.EN))
+        assertEquals("First Clown.", CastNames.speakableCue("FIRST CLOWN.", BookLanguage.EN))
+        assertEquals("Guernsey-Man.", CastNames.speakableCue("GUERNSEY-MAN.", BookLanguage.EN))
+        assertEquals("King Henry V.", CastNames.speakableCue("KING HENRY V.", BookLanguage.EN)) // a numeral stays
+        assertEquals("Richard II:", CastNames.speakableCue("RICHARD II:", BookLanguage.EN))
+        assertEquals("Hamlet.", CastNames.speakableCue("Hamlet.", BookLanguage.EN)) // already a word
+        assertEquals("I.", CastNames.speakableCue("I.", BookLanguage.EN))
+    }
+
+    @Test
+    fun turkishCuesAreTitleCasedInTheTurkishLocaleAndKeepTheirLength() {
+        assertEquals("Işık.", CastNames.speakableCue("IŞIK.", BookLanguage.TR))
+        assertEquals("İsmail Bey —", CastNames.speakableCue("İSMAİL BEY —", BookLanguage.TR))
+        listOf("İSMAİL BEY.", "IŞIK.", "FIRST CLOWN.").forEach { cue ->
+            assertEquals(cue.length, CastNames.speakableCue(cue, BookLanguage.TR).length)
+            assertEquals(cue.length, CastNames.speakableCue(cue, BookLanguage.EN).length)
+        }
+    }
 }

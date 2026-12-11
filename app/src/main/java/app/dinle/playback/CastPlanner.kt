@@ -1,5 +1,7 @@
 package app.dinle.playback
 
+import app.dinle.core.cast.CastNames
+import app.dinle.core.cast.CastSlice
 import app.dinle.core.cast.CastSlices
 import app.dinle.core.cast.VoiceCastMode
 import app.dinle.core.model.BookId
@@ -14,20 +16,29 @@ data class CastDefaults(val mode: VoiceCastMode, val skipCues: Boolean)
  * v1.5.0 spec §3.3: plans each QUALITY sentence. It answers null, the unchanged single-voice path, when the book's
  * effective mode is single voice, when the engine is ECO, or when nobody but an unchanged narrator speaks in the
  * sentence. Otherwise the sentence is cut into [CastSlices], each prepared with [SpeechPrep.speakSpan] (rules and
- * normalizer), and slices left with nothing to say are dropped (micro-spans).
+ * normalizer), and slices left with nothing to say are dropped (micro-spans). A spoken cue in capitals is title-cased
+ * in the string handed to the engine only ("KING." is said "King.", not spelled).
  *
- * A book's cast is loaded once and kept while [generation] stays the same (every write through CastRepository bumps
+ * A book's cast is loaded once and kept while [generation] and the default narrator voice stay the same (every write through CastRepository bumps
  * it). At the start of each producer run the book row's [stamp] is compared too, which catches changes made outside
  * the repository (a restore, a re-index), and the global [defaults] are read again.
  */
 class CastPlanner(
-    private val load: suspend (BookId) -> PlaybackCast?,
+    /** The book's cast as heard with [Int] as the default narrator voice (it frees that voice first, if need be). */
+    private val load: suspend (BookId, Int) -> PlaybackCast?,
     private val stamp: suspend (BookId) -> CastStamp?,
     private val generation: () -> Long,
     private val defaults: suspend () -> CastDefaults,
     private val speech: SpeechPrep,
 ) : CastVoicing {
-    private class Loaded(val bookId: BookId, val generation: Long, val stamp: CastStamp?, val cast: PlaybackCast?, val defaults: CastDefaults)
+    private class Loaded(
+        val bookId: BookId,
+        val narrator: Int,
+        val generation: Long,
+        val stamp: CastStamp?,
+        val cast: PlaybackCast?,
+        val defaults: CastDefaults,
+    )
 
     @Volatile
     private var loaded: Loaded? = null
@@ -46,7 +57,7 @@ class CastPlanner(
 
     override suspend fun plan(request: CastRequest): List<SpeechSpan>? {
         if (request.kind != EngineKind.QUALITY) return null
-        val l = current(request.book.id)
+        val l = current(request.book.id, request.narratorVoice)
         val cast = l.cast ?: return null
         val mode = cast.mode.takeIf { it != VoiceCastMode.INHERIT } ?: l.defaults.mode
         if (mode != VoiceCastMode.MULTI_VOICE) return null
@@ -61,22 +72,43 @@ class CastPlanner(
         val skip = cast.skipCues ?: l.defaults.skipCues
         val slices = CastSlices.slice(request.chapter.text, request.segment.start, request.segment.end, ranges, narrator, skip)
         return slices.mapNotNull { s ->
-            val text = speech.speakSpan(request.book, request.chapter, s.start, s.end)
+            val text = if (s.cues.isEmpty()) {
+                speech.speakSpan(request.book, request.chapter, s.start, s.end)
+            } else {
+                speech.speakDisplay(request.book, speakableDisplay(request, s))
+            }
             if (text.any(Char::isLetterOrDigit)) SpeechSpan(text, s.voiceId, s.isSpeakerCue) else null
         }
     }
 
-    private suspend fun current(bookId: BookId): Loaded {
-        val g = generation()
+    /** The slice's display text with its spoken cues title-cased for the engine ("KING." → "King."); same length. */
+    private fun speakableDisplay(request: CastRequest, s: CastSlice): String {
+        val text = request.chapter.text
+        val out = StringBuilder(text.substring(s.start, s.end))
+        for (cue in s.cues) {
+            val from = cue.first.coerceIn(s.start, s.end)
+            val to = (cue.last + 1).coerceIn(from, s.end)
+            out.replace(from - s.start, to - s.start, CastNames.speakableCue(text.substring(from, to), request.book.language))
+        }
+        return out.toString()
+    }
+
+    private suspend fun current(bookId: BookId, narrator: Int): Loaded {
         val l = loaded
-        if (l != null && l.bookId == bookId && l.generation == g) {
+        if (l != null && l.bookId == bookId && l.narrator == narrator && l.generation == generation()) {
             if (!checkStamp) return l
             checkStamp = false
             val s = stamp(bookId)
-            if (s == l.stamp) return Loaded(bookId, g, s, l.cast, defaults()).also { loaded = it }
-            return Loaded(bookId, g, s, load(bookId), defaults()).also { loaded = it }
+            if (s == l.stamp) return Loaded(bookId, narrator, l.generation, s, l.cast, defaults()).also { loaded = it }
+            return fresh(bookId, narrator, s)
         }
         checkStamp = false
-        return Loaded(bookId, g, stamp(bookId), load(bookId), defaults()).also { loaded = it }
+        return fresh(bookId, narrator, stamp(bookId))
+    }
+
+    /** Reads the cast; the generation is read after, so a write [load] made itself (freeing the narrator) is counted. */
+    private suspend fun fresh(bookId: BookId, narrator: Int, stamp: CastStamp?): Loaded {
+        val cast = load(bookId, narrator)
+        return Loaded(bookId, narrator, generation(), stamp, cast, defaults()).also { loaded = it }
     }
 }

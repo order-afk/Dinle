@@ -1,6 +1,7 @@
 package app.dinle.core.cast
 
 import app.dinle.core.model.BookLanguage
+import app.dinle.core.text.RomanNumerals
 import java.text.Normalizer
 
 /** Name keys and display forms. Every case change uses the book's locale (Turkish İ/ı, CLAUDE.md). */
@@ -34,6 +35,37 @@ object CastNames {
         if (first < 0) return lower
         // "i" → "İ" in Turkish: uppercase() with the locale, never Char.titlecase() (locale-blind).
         return lower.substring(0, first) + lower.substring(first, first + 1).uppercase(language.locale) + lower.substring(first + 1)
+    }
+
+    /**
+     * v1.5.0 device fix: what the engine reads for a spoken cue. A word in capitals of two or more letters ("KING.",
+     * "FIRST CLOWN.", "GUERNSEY-MAN") is title-cased so it is said as a word, not spelled K-I-N-G; Roman numerals
+     * ("HENRY V", "II") stay. The result has the same length as [text], so nothing downstream shifts; the display text
+     * itself is never changed (this runs on a copy handed to synthesis).
+     */
+    fun speakableCue(text: String, language: BookLanguage): String {
+        val out = StringBuilder(text)
+        var i = 0
+        while (i < text.length) {
+            if (!text[i].isLetter()) {
+                i++
+                continue
+            }
+            var j = i
+            while (j < text.length && text[j].isLetter()) j++
+            val word = text.substring(i, j)
+            if (word.length >= 2 && word.none { it.isLowerCase() } && RomanNumerals.value(word) == null) {
+                for (k in i + 1 until j) out.setCharAt(k, lowerOne(text[k], language))
+            }
+            i = j
+        }
+        return out.toString()
+    }
+
+    /** One char lowercased in the book's locale (Turkish I → ı), kept to one char so offsets stay. */
+    private fun lowerOne(c: Char, language: BookLanguage): Char {
+        val lower = c.toString().lowercase(language.locale)
+        return if (lower.length == 1) lower[0] else c.lowercaseChar()
     }
 
     /** "Ali'ye" → "Ali", "Ayşe’nin" → "Ayşe": a Turkish case suffix after an apostrophe is not part of the name. */
