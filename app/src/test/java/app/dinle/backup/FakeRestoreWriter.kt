@@ -1,8 +1,10 @@
 package app.dinle.backup
 
+import app.dinle.data.db.BookCharacterEntity
 import app.dinle.data.db.BookEntity
 import app.dinle.data.db.BookShelfCrossRef
 import app.dinle.data.db.BookmarkEntity
+import app.dinle.data.db.CastSettingsRow
 import app.dinle.data.db.ChapterEntity
 import app.dinle.data.db.PositionEntity
 import app.dinle.data.db.PronunciationRuleEntity
@@ -19,10 +21,11 @@ class FakeRestoreWriter(initial: RoomRows = RoomRows()) : RestoreWriter {
     val bookmarks = initial.bookmarks.toMutableList()
     val sessions = initial.sessions.toMutableList()
     val rules = initial.rules.toMutableList()
+    val characters = initial.lockedCharacters.toMutableList()
 
     fun rows(): RoomRows = RoomRows(
         books.toList(), chapters.toList(), positions.values.toList(), shelves.toList(), bookShelves.toList(),
-        bookmarks.toList(), sessions.toList(), rules.toList(),
+        bookmarks.toList(), sessions.toList(), rules.toList(), characters.filter { it.isUserLocked },
     )
 
     private fun <T> nextId(rows: List<T>, id: (T) -> Long): Long = (rows.maxOfOrNull(id) ?: 0L) + 1
@@ -94,4 +97,20 @@ class FakeRestoreWriter(initial: RoomRows = RoomRows()) : RestoreWriter {
         val i = rules.indexOfFirst { it.id == id }
         rules[i] = rules[i].copy(replacementText = replacement, enabled = enabled, createdAtEpochMs = updatedAtEpochMs)
     }
+
+    override suspend fun castSettings(bookId: String): CastSettingsRow? =
+        books.firstOrNull { it.id == bookId }?.let { CastSettingsRow(it.languageTag, it.voiceCastMode, it.skipDramaSpeakerCues) }
+
+    override suspend fun lockedCharacters(bookId: String): List<BookCharacterEntity> =
+        characters.filter { it.bookId == bookId && it.isUserLocked }
+
+    override suspend fun setCastMode(bookId: String, mode: String) = updateBook(bookId) { it.copy(voiceCastMode = mode) }
+
+    override suspend fun setCastSkip(bookId: String, skip: Boolean?) = updateBook(bookId) { it.copy(skipDramaSpeakerCues = skip) }
+
+    override suspend fun insertCharacter(row: BookCharacterEntity) {
+        characters += row.copy(id = nextId(characters) { it.id })
+    }
+
+    override suspend fun markCastStale(bookId: String) = updateBook(bookId) { it.copy(castAnalyzerVersion = 0) }
 }

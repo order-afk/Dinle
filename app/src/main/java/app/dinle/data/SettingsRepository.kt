@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import app.dinle.core.cast.VoiceCastMode
 import app.dinle.core.model.BookLanguage
 import app.dinle.core.tts.EngineKind
 import app.dinle.domain.stats.StreakCalculator
@@ -63,6 +64,10 @@ data class Settings(
     /** Night and Black; always within ReaderBrightness.MIN..MAX. */
     val darkBrightness: Float = DEFAULT_DARK_BRIGHTNESS,
     val brightnessStripExpanded: Boolean = true,
+    /** v1.5.0 spec §3.2: how books on INHERIT read dialogue; MULTI_VOICE or SINGLE_VOICE, never INHERIT. */
+    val defaultVoiceCastMode: VoiceCastMode = VoiceCastMode.MULTI_VOICE,
+    /** v1.5.0: books that inherit leave spoken character names in plays to the narrator (false) or skip them. */
+    val defaultSkipDramaSpeakerCues: Boolean = false,
 ) {
     fun modelIdFor(kind: EngineKind, language: BookLanguage): String? = when (kind) {
         EngineKind.QUALITY -> qualityModelIds[language]
@@ -119,6 +124,8 @@ private object Keys {
     val lightBrightness = floatPreferencesKey("light_brightness")
     val darkBrightness = floatPreferencesKey("dark_brightness")
     val brightnessStripExpanded = booleanPreferencesKey("brightness_strip_expanded")
+    val defaultVoiceCastMode = stringPreferencesKey("default_voice_cast_mode")
+    val defaultSkipDramaSpeakerCues = booleanPreferencesKey("default_skip_drama_speaker_cues")
     fun qualityModel(l: BookLanguage) = stringPreferencesKey("quality_model_${l.tag}")
     fun ecoModel(l: BookLanguage) = stringPreferencesKey("eco_model_${l.tag}")
     fun qualityVoice(l: BookLanguage) = intPreferencesKey("quality_voice_${l.tag}")
@@ -159,6 +166,9 @@ private fun Preferences.toSettings(): Settings {
         lightBrightness = ReaderBrightness.clamp(this[Keys.lightBrightness] ?: d.lightBrightness, d.lightBrightness),
         darkBrightness = ReaderBrightness.clamp(this[Keys.darkBrightness] ?: d.darkBrightness, d.darkBrightness),
         brightnessStripExpanded = this[Keys.brightnessStripExpanded] ?: d.brightnessStripExpanded,
+        defaultVoiceCastMode = VoiceCastMode.entries
+            .firstOrNull { it.name == this[Keys.defaultVoiceCastMode] && it != VoiceCastMode.INHERIT } ?: d.defaultVoiceCastMode,
+        defaultSkipDramaSpeakerCues = this[Keys.defaultSkipDramaSpeakerCues] ?: d.defaultSkipDramaSpeakerCues,
     )
 }
 
@@ -185,4 +195,7 @@ private fun MutablePreferences.write(s: Settings) {
     this[Keys.lightBrightness] = ReaderBrightness.clamp(s.lightBrightness, Settings.DEFAULT_LIGHT_BRIGHTNESS)
     this[Keys.darkBrightness] = ReaderBrightness.clamp(s.darkBrightness, Settings.DEFAULT_DARK_BRIGHTNESS)
     this[Keys.brightnessStripExpanded] = s.brightnessStripExpanded
+    // INHERIT is a per-book value only; the global default is always a real mode.
+    this[Keys.defaultVoiceCastMode] = s.defaultVoiceCastMode.takeIf { it != VoiceCastMode.INHERIT }?.name ?: VoiceCastMode.MULTI_VOICE.name
+    this[Keys.defaultSkipDramaSpeakerCues] = s.defaultSkipDramaSpeakerCues
 }

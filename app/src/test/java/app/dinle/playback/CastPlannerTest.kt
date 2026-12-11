@@ -1,0 +1,166 @@
+package app.dinle.playback
+
+import app.dinle.core.cast.VoiceCastMode
+import app.dinle.core.cast.VoicedRange
+import app.dinle.core.epub.BookIndexer
+import app.dinle.core.epub.RawBlock
+import app.dinle.core.model.BlockKind
+import app.dinle.core.model.Book
+import app.dinle.core.model.BookId
+import app.dinle.core.model.BookLanguage
+import app.dinle.core.model.Chapter
+import app.dinle.core.model.SegmentRef
+import app.dinle.core.text.PronunciationReplacer
+import app.dinle.core.text.PronunciationRule
+import app.dinle.core.tts.EngineKind
+import app.dinle.data.cast.CastStamp
+import app.dinle.data.cast.PlaybackCast
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CastPlannerTest {
+    private val chapter = BookIndexer.assemble(
+        0,
+        listOf(
+            RawBlock(BlockKind.PARAGRAPH, "“Come in, Dr. Watson,” said Holmes."),
+            RawBlock(BlockKind.PARAGRAPH, "HAMLET. To be, or not to be."),
+            RawBlock(BlockKind.PARAGRAPH, "The fog lay thick over the street."),
+        ),
+        BookLanguage.EN,
+    )
+    private val book = Book(BookId("0123456789abcdef"), "B", null, BookLanguage.EN, listOf(Chapter(0, "c", "C", chapter.text.length, 0)), null, 1)
+
+    private fun range(part: String, voice: Int, cue: Boolean = false): VoicedRange {
+        val s = chapter.text.indexOf(part)
+        return VoicedRange(s, s + part.length, voice, cue)
+    }
+
+    private val quote = range("“Come in, Dr. Watson,”", 7)
+    private val ranges = mapOf(
+        SegmentRef(0, 0) to listOf(quote),
+        SegmentRef(0, 1) to listOf(range("HAMLET.", 9, cue = true), range("To be, or not to be.", 9)),
+    )
+
+    private var cast: PlaybackCast? = PlaybackCast(VoiceCastMode.INHERIT, null, null, ranges)
+    private var defaults = CastDefaults(VoiceCastMode.MULTI_VOICE, skipCues = false)
+    private var generation = 0L
+    private var stamp = CastStamp("INHERIT", null, 1, 1L)
+    private var loads = 0
+    private var speech: SpeechPrep = SpeechPrep.STORED
+
+    private fun planner() = CastPlanner(
+        load = { loads++; cast },
+        stamp = { stamp },
+        generation = { generation },
+        defaults = { defaults },
+        speech = speech,
+    )
+
+    private fun segmentAt(i: Int) = chapter.segments[i]
+
+    private suspend fun CastPlanner.planOf(i: Int, kind: EngineKind = EngineKind.QUALITY, narrator: Int = 1) =
+        plan(CastRequest(book, chapter, SegmentRef(0, i), segmentAt(i), kind, narrator))
+
+    @Test
+    fun aQuoteAndItsNarrationAreTwoVoices() = runTest {
+        val spans = planner().planOf(0)!!
+        assertEquals(listOf(7, 1), spans.map { it.voiceId })
+        assertEquals("\"Come in, Doctor Watson,\"", spans[0].text) // normalized like any sentence
+        assertEquals("said Holmes.", spans[1].text)
+    }
+
+    @Test
+    fun aSentenceNobodySpeaksInTakesTheSingleVoicePath() = runTest {
+        assertNull(planner().planOf(2))
+    }
+
+    @Test
+    fun ecoAlwaysTakesTheSingleVoicePath() = runTest {
+        assertNull(planner().planOf(0, kind = EngineKind.ECO))
+    }
+
+    @Test
+    fun singleVoiceModeOnTheBookOrByDefaultTakesTheSingleVoicePath() = runTest {
+        cast = cast!!.copy(mode = VoiceCastMode.SINGLE_VOICE)
+        assertNull(planner().planOf(0))
+        cast = cast!!.copy(mode = VoiceCastMode.INHERIT)
+        defaults = defaults.copy(mode = VoiceCastMode.SINGLE_VOICE)
+        assertNull(planner().planOf(0))
+        cast = cast!!.copy(mode = VoiceCastMode.MULTI_VOICE)
+        assertTrue(planner().planOf(0)!!.isNotEmpty()) // the book's own choice wins over the default
+    }
+
+    @Test
+    fun aBookWithNoCastRowTakesTheSingleVoicePath() = runTest {
+        cast = null
+        assertNull(planner().planOf(0))
+    }
+
+    @Test
+    fun aSpokenCueIsReadByTheNarrator() = runTest {
+        val spans = planner().planOf(1)!!
+        assertEquals(listOf(SpeechSpan("HAMLET.", 1, isSpeakerCue = true), SpeechSpan("To be, or not to be.", 9)), spans)
+    }
+
+    @Test
+    fun aSkippedCueIsNotRead() = runTest {
+        defaults = defaults.copy(skipCues = true)
+        assertEquals(listOf(SpeechSpan("To be, or not to be.", 9)), planner().planOf(1))
+        defaults = defaults.copy(skipCues = false)
+        cast = cast!!.copy(skipCues = true) // the book's own setting wins
+        assertEquals(listOf(SpeechSpan("To be, or not to be.", 9)), planner().planOf(1))
+    }
+
+    @Test
+    fun aNarratorLockVoicesEveryNarratedPartAndWholeNarratedSentences() = runTest {
+        cast = cast!!.copy(narratorVoice = 6)
+        assertEquals(listOf(7, 6), planner().planOf(0)!!.map { it.voiceId })
+        assertEquals(listOf(SpeechSpan("The fog lay thick over the street.", 6)), planner().planOf(2))
+    }
+
+    @Test
+    fun aNarratorLockEqualToTheDefaultKeepsTheSingleVoicePath() = runTest {
+        cast = cast!!.copy(narratorVoice = 1)
+        assertNull(planner().planOf(2))
+    }
+
+    @Test
+    fun pronunciationRulesApplyToEachSpeakersPart() = runTest {
+        val replacer = PronunciationReplacer(listOf(PronunciationRule("Holmes", "Hoamz", caseSensitive = false, isBookScoped = true)), BookLanguage.EN)
+        speech = SpeechPrep.pronounced { replacer }
+        val spans = planner().planOf(0)!!
+        assertEquals("said Hoamz.", spans[1].text)
+    }
+
+    @Test
+    fun partsWithNothingToSayAreDropped() = runTest {
+        val dashText = chapter.text.indexOf("“Come")
+        cast = cast!!.copy(ranges = mapOf(SegmentRef(0, 0) to listOf(VoicedRange(dashText, dashText + 1, 7))))
+        val spans = planner().planOf(0)!!
+        assertEquals(listOf(1), spans.map { it.voiceId }) // the lone quote mark had no word in it
+    }
+
+    @Test
+    fun theCastIsLoadedOnceUntilAWriteOrARunStartSeesAChange() = runTest {
+        val p = planner()
+        p.planOf(0)
+        p.planOf(1)
+        assertEquals(1, loads)
+        p.runStarted()
+        p.planOf(0)
+        assertEquals(1, loads) // same stamp: kept
+        stamp = stamp.copy(version = 0)
+        p.runStarted()
+        p.planOf(0)
+        assertEquals(2, loads) // restored or re-indexed meanwhile
+        generation++
+        p.planOf(0)
+        assertEquals(3, loads) // a write through the repository
+        p.invalidate()
+        p.planOf(0)
+        assertEquals(4, loads)
+    }
+}

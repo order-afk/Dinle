@@ -66,6 +66,8 @@ class PlaybackEngine(
     private val idleReleaseMs: Long = IDLE_RELEASE_MS,
     /** v1.2 spec §2.2: the pre-synthesis text-prep seam, handed to the producer as is. */
     speechPrep: SpeechPrep = SpeechPrep.STORED,
+    /** v1.5.0 spec §3.3: the multi-voice plan of each QUALITY sentence; none by default. */
+    private val cast: CastVoicing = CastVoicing.NONE,
 ) : PlaybackController {
 
     private sealed interface Msg {
@@ -76,6 +78,7 @@ class PlaybackEngine(
         data class SwitchEngine(val kind: EngineKind) : Msg
         data class SetSpeed(val speed: Float) : Msg
         data object VoiceChanged : Msg
+        data object CastChanged : Msg
         data object Stop : Msg
         data class Audible(val epoch: Int, val ref: SegmentRef, val charStart: Int) : Msg
         data class Drained(val epoch: Int) : Msg
@@ -103,7 +106,7 @@ class PlaybackEngine(
     private val inbox = Channel<Msg>(Channel.UNLIMITED)
     private val ring = PlayedRing()
     private val sleep = SleepTimerJob(scope, clock, sink::setVolume) { inbox.trySend(Msg.SleepExpired) }
-    private val pipeline = SynthesisPipeline(host, sink, clock, governor, ring, sleep::stopsBefore, speechPrep)
+    private val pipeline = SynthesisPipeline(host, sink, clock, governor, ring, sleep::stopsBefore, speechPrep, cast)
 
     // Read by the producer's isCancelled lambda on the tts-synth thread; everything below it is actor-confined.
     private val epoch = AtomicInteger(0)
@@ -210,6 +213,15 @@ class PlaybackEngine(
         inbox.trySend(Msg.VoiceChanged)
     }
 
+    /**
+     * v1.5.0 spec §3.3: the voice cast of a book changed (mode, skip, a voice, a merge, a reset) or its global
+     * defaults did. If a book is engaged, restart at the current sentence so the change is heard from there on, like
+     * [voiceChanged]. A finished background analysis does not call this: it is heard from the next run on.
+     */
+    fun castChanged() {
+        inbox.trySend(Msg.CastChanged)
+    }
+
     override fun setSleepTimer(timer: SleepTimer?) {
         inbox.trySend(Msg.SetSleep(timer))
     }
@@ -227,6 +239,7 @@ class PlaybackEngine(
             is Msg.SwitchEngine -> onSwitchEngine(msg.kind)
             is Msg.SetSpeed -> onSetSpeed(msg.speed)
             Msg.VoiceChanged -> onVoiceChanged()
+            Msg.CastChanged -> onCastChanged()
             Msg.Stop -> onStop()
             is Msg.Audible -> onAudible(msg)
             is Msg.Drained -> onDrained(msg.epoch)
@@ -356,6 +369,12 @@ class PlaybackEngine(
         params = old.copy(voiceId = voice)
         val current = _state.value.current
         if (engaged() && current != null) restartAt(current, PlaybackStatus.BUFFERING)
+    }
+
+    private suspend fun onCastChanged() {
+        (cast as? CastPlanner)?.invalidate()
+        val current = _state.value.current
+        if (engaged() && current != null && kind == EngineKind.QUALITY) restartAt(current, PlaybackStatus.BUFFERING)
     }
 
     private suspend fun onStop() {

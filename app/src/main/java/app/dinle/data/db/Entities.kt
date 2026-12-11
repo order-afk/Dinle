@@ -38,6 +38,16 @@ data class BookEntity(
     @ColumnInfo(defaultValue = "NULL") val contentHash: String? = null,
     /** True for a book restored from a backup whose EPUB is not on this device yet (filePath is then ""). */
     @ColumnInfo(defaultValue = "0") val epubMissing: Boolean = false,
+    // v1.5 (DB v5). Defaults match MIGRATION_4_5's ALTER TABLE statements.
+    /** VoiceCastMode.name: INHERIT follows the global default. */
+    @ColumnInfo(defaultValue = "INHERIT") val voiceCastMode: String = "INHERIT",
+    /** CastStyle.name of the last analysis; null when none or nothing was found. */
+    @ColumnInfo(defaultValue = "NULL") val castStyle: String? = null,
+    /** Null follows the global default. */
+    @ColumnInfo(defaultValue = "NULL") val skipDramaSpeakerCues: Boolean? = null,
+    @ColumnInfo(defaultValue = "NULL") val castAnalyzedAt: Long? = null,
+    /** BookCastAnalyzer.VERSION of the stored analysis; 0 = to be analysed. */
+    @ColumnInfo(defaultValue = "0") val castAnalyzerVersion: Int = 0,
 )
 
 /** A book whose EPUB still has to be hashed (ContentHashBackfill). */

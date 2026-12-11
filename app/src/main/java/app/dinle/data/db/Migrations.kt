@@ -86,3 +86,36 @@ val MIGRATION_3_4_SQL: List<String> = listOf(
     "ALTER TABLE `books` ADD COLUMN `epubMissing` INTEGER NOT NULL DEFAULT 0",
     "CREATE INDEX IF NOT EXISTS `index_books_contentHash` ON `books` (`contentHash`)",
 )
+
+/**
+ * v1.4 (DB 4) → v1.5 (DB 5), v1.5.0 spec §3.1. Five `books` columns and two new tables; every v4 row survives, each
+ * book with the defaults (INHERIT, not analysed), so CastAnalysisBackfill analyses it later. The statements match
+ * Room's own (schemas/app.dinle.data.db.DinleDatabase/5.json); DinleMigrations45Test keeps the two in step.
+ */
+val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_4_5_SQL.forEach(db::execSQL)
+    }
+}
+
+/** Exposed for DinleMigrations45Test. */
+val MIGRATION_4_5_SQL: List<String> = listOf(
+    "ALTER TABLE `books` ADD COLUMN `voiceCastMode` TEXT NOT NULL DEFAULT 'INHERIT'",
+    "ALTER TABLE `books` ADD COLUMN `castStyle` TEXT DEFAULT NULL",
+    "ALTER TABLE `books` ADD COLUMN `skipDramaSpeakerCues` INTEGER DEFAULT NULL",
+    "ALTER TABLE `books` ADD COLUMN `castAnalyzedAt` INTEGER DEFAULT NULL",
+    "ALTER TABLE `books` ADD COLUMN `castAnalyzerVersion` INTEGER NOT NULL DEFAULT 0",
+    "CREATE TABLE IF NOT EXISTS `book_characters` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+        "`bookId` TEXT NOT NULL, `canonicalName` TEXT NOT NULL, `aliasesJson` TEXT NOT NULL DEFAULT '[]', " +
+        "`role` TEXT NOT NULL, `gender` TEXT NOT NULL, `ageTone` TEXT NOT NULL, `assignedVoiceId` INTEGER, " +
+        "`utteranceCount` INTEGER NOT NULL, `isUserLocked` INTEGER NOT NULL, " +
+        "FOREIGN KEY(`bookId`) REFERENCES `books`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+    "CREATE INDEX IF NOT EXISTS `index_book_characters_bookId` ON `book_characters` (`bookId`)",
+    "CREATE TABLE IF NOT EXISTS `book_speaker_spans` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+        "`bookId` TEXT NOT NULL, `chapterIndex` INTEGER NOT NULL, `sentenceIndex` INTEGER NOT NULL, " +
+        "`spanStart` INTEGER NOT NULL, `spanEnd` INTEGER NOT NULL, `characterId` INTEGER NOT NULL, " +
+        "`isSpeakerCue` INTEGER NOT NULL, " +
+        "FOREIGN KEY(`bookId`) REFERENCES `books`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+    "CREATE INDEX IF NOT EXISTS `index_book_speaker_spans_bookId_chapterIndex_sentenceIndex` ON `book_speaker_spans` " +
+        "(`bookId`, `chapterIndex`, `sentenceIndex`)",
+)

@@ -1,6 +1,9 @@
 package app.dinle.backup
 
 import app.dinle.core.backup.BackupBook
+import app.dinle.core.backup.BackupBookCast
+import app.dinle.core.backup.BackupCastCharacter
+import app.dinle.core.backup.BackupCastFormat
 import app.dinle.core.backup.BackupBookShelf
 import app.dinle.core.backup.BackupBookmark
 import app.dinle.core.backup.BackupChapter
@@ -13,7 +16,10 @@ import app.dinle.core.backup.BackupReadingSession
 import app.dinle.core.backup.BackupShelf
 import app.dinle.core.backup.Local
 import app.dinle.core.backup.LocalSnapshot
+import app.dinle.data.cast.CastAliases
 import app.dinle.data.db.BackupDao
+import app.dinle.data.db.BookCharacterEntity
+import app.dinle.data.db.CastRole
 import app.dinle.data.db.BookEntity
 import app.dinle.data.db.BookShelfCrossRef
 import app.dinle.data.db.BookmarkEntity
@@ -34,6 +40,8 @@ data class RoomRows(
     val bookmarks: List<BookmarkEntity> = emptyList(),
     val sessions: List<ReadingSessionEntity> = emptyList(),
     val rules: List<PronunciationRuleEntity> = emptyList(),
+    /** v1.5: locked cast rows only (the detected cast is rebuilt from the EPUB, never exported). */
+    val lockedCharacters: List<BookCharacterEntity> = emptyList(),
 )
 
 suspend fun BackupDao.readRows(): RoomRows = RoomRows(
@@ -45,6 +53,7 @@ suspend fun BackupDao.readRows(): RoomRows = RoomRows(
     bookmarks = bookmarks(),
     sessions = sessions(),
     rules = rules(),
+    lockedCharacters = lockedCharacters(),
 )
 
 /** The export payload plus how many books were left out for want of a hash. */
@@ -78,6 +87,7 @@ object BackupSnapshot {
                 preferences = preferences,
                 readerPreferences = readerPreferences,
                 customFonts = customFonts,
+                bookCasts = m.bookCasts,
             ),
             skippedBooks = rows.books.count { it.contentHash == null },
         )
@@ -178,6 +188,33 @@ object BackupSnapshot {
                     bookLanguage = s.bookLanguage,
                 ),
             )
+        }
+
+        /** v1.5.0 spec §3.4: a book's cast travels only when the user chose something for it. */
+        val bookCasts: List<BackupBookCast> = run {
+            val lockedByBook = rows.lockedCharacters.groupBy { it.bookId }
+            rows.books.filter { it.contentHash != null }.sortedBy { it.contentHash }.mapNotNull { b ->
+                val locked = lockedByBook[b.id].orEmpty().sortedBy { it.id }
+                if (b.voiceCastMode == BackupCastFormat.MODE_INHERIT && b.skipDramaSpeakerCues == null && locked.isEmpty()) {
+                    return@mapNotNull null
+                }
+                BackupBookCast(
+                    contentHash = b.contentHash!!,
+                    voiceCastMode = b.voiceCastMode.takeIf { it in BackupCastFormat.MODES } ?: BackupCastFormat.MODE_INHERIT,
+                    skipDramaSpeakerCues = b.skipDramaSpeakerCues,
+                    characters = locked.mapNotNull { c ->
+                        val voice = c.assignedVoiceId?.takeIf { it in BackupCastFormat.VOICE_IDS } ?: return@mapNotNull null
+                        val narrator = c.role == CastRole.NARRATOR
+                        if (!narrator && c.canonicalName.isBlank()) return@mapNotNull null
+                        BackupCastCharacter(
+                            canonicalName = if (narrator) "" else c.canonicalName,
+                            role = if (narrator) BackupCastFormat.ROLE_NARRATOR else BackupCastFormat.ROLE_CHARACTER,
+                            assignedVoiceId = voice,
+                            mergedAliases = if (narrator) emptyList() else CastAliases.decode(c.aliasesJson),
+                        )
+                    },
+                )
+            }
         }
 
         // A book rule whose book has no hash cannot be named; it would turn global if exported with a null hash.

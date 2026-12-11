@@ -58,6 +58,8 @@ class EpubImporter(
     private val books: BookRepository,
     private val positions: PositionRepository,
     private val cache: ChapterTextCache,
+    /** v1.5.0 spec §3.2: a book got (new) text: an import, a rehydration or a re-index. Starts the cast backfill. */
+    private val onTextChanged: (BookId) -> Unit = {},
 ) {
     /** Serializes decide-then-write, so two imports of one EPUB cannot both insert or both rehydrate. */
     private val writeLock = Mutex()
@@ -147,6 +149,7 @@ class EpubImporter(
         books.upsert(fresh, path, books.addedAt(book.id) ?: System.currentTimeMillis())
         cache.invalidate(book.id)
         positions.observe(book.id).first()?.let { old -> remap(old, book, fresh, File(path)) }?.let(positions::saveNow)
+        onTextChanged(book.id)
         fresh
     }
 
@@ -179,6 +182,7 @@ class EpubImporter(
             return ImportResult.Failed(e.message ?: e.javaClass.simpleName)
         }
         books.upsert(book, target.path, System.currentTimeMillis(), contentHash = hash)
+        onTextChanged(id)
         return ImportResult.Imported(id)
     }
 
@@ -205,6 +209,7 @@ class EpubImporter(
         if (pending.textVersion != TEXT_PIPELINE_VERSION && pending.chapters.isNotEmpty()) {
             positions.observe(id).first()?.let { old -> remap(old, pending, fresh, target) }?.let(positions::saveNow)
         }
+        onTextChanged(id)
         return null
     }
 
