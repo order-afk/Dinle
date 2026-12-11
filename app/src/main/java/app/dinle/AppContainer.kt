@@ -4,19 +4,24 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.SystemClock
 import androidx.room.Room
-import app.dinle.core.tts.PlaybackController
 import app.dinle.backup.BackupRepository
 import app.dinle.backup.BackupService
+import app.dinle.core.tts.EngineKind
+import app.dinle.core.tts.PlaybackController
+import app.dinle.core.tts.PlaybackStatus
 import app.dinle.data.BookRepository
 import app.dinle.data.ChapterTextCache
 import app.dinle.data.ContentHashBackfill
 import app.dinle.data.ModelRepository
 import app.dinle.data.PositionRepository
 import app.dinle.data.SettingsRepository
+import app.dinle.data.cast.CastAnalysisBackfill
+import app.dinle.data.cast.CastRepository
 import app.dinle.data.db.DinleDatabase
 import app.dinle.data.db.MIGRATION_1_2
 import app.dinle.data.db.MIGRATION_2_3
 import app.dinle.data.db.MIGRATION_3_4
+import app.dinle.data.db.MIGRATION_4_5
 import app.dinle.data.repository.BookmarkRepository
 import app.dinle.data.repository.PronunciationRepository
 import app.dinle.data.repository.ReadingStatsRepository
@@ -28,6 +33,8 @@ import app.dinle.importer.EpubImporter
 import app.dinle.importer.ModelImporter
 import app.dinle.locale.AppLocaleController
 import app.dinle.playback.AudioTrackSink
+import app.dinle.playback.CastDefaults
+import app.dinle.playback.CastPlanner
 import app.dinle.playback.DeviceSignals
 import app.dinle.playback.PlaybackEngine
 import app.dinle.playback.ResourceGovernor
@@ -36,6 +43,7 @@ import app.dinle.stats.ReadingSessionTracker
 import app.dinle.tts.EngineManager
 import app.dinle.tts.EspeakPhonemizer
 import app.dinle.tts.SpeechPreview
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,7 +51,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import java.io.File
 
 /** Manual DI (PLAN A3): every app-wide singleton is created lazily here, and every edge is explicit. */
 class AppContainer(context: Context) {
@@ -55,7 +62,7 @@ class AppContainer(context: Context) {
     val database: DinleDatabase by lazy {
         // Explicit migrations, never a destructive fallback (books, places, voices, quotes and rules must survive).
         Room.databaseBuilder(appContext, DinleDatabase::class.java, DinleDatabase.NAME)
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
             .build()
     }
 
@@ -122,6 +129,43 @@ class AppContainer(context: Context) {
             books = bookRepository,
             positions = positionRepository,
             cache = chapterTextCache,
+            // v1.5.0 spec §3.2: a new or re-indexed text is analysed in the background, never blocking the import.
+            onTextChanged = { appScope.launch { runCatching { castAnalysisBackfill.run() } } },
+        )
+    }
+
+    /** v1.5.0: the voice cast of every book (characters, who speaks where, the user's choices). */
+    val castRepository: CastRepository by lazy { CastRepository(database.castDao()) }
+
+    /** v1.5.0 spec §3.2: silent background analysis; started by DinleApp and after every import. */
+    val castAnalysisBackfill: CastAnalysisBackfill by lazy {
+        CastAnalysisBackfill(
+            cast = castRepository,
+            findBook = bookRepository::book,
+            chapterText = chapterTextCache::read,
+            defaultVoice = { language -> settingsRepository.settings.first().voiceFor(EngineKind.QUALITY, language) },
+            // Never compete with synthesis: wait between chapters while playback is getting or giving audio.
+            busy = { playback.state.value.status in CAST_BUSY },
+        )
+    }
+
+    /** v1.2: the book's pronunciation rules, read right before each sentence (or each speaker's part) is synthesized. */
+    private val speechPrep: SpeechPrep by lazy {
+        SpeechPrep.pronounced { book -> pronunciationRepository.replacerFor(book.id, book.language) }
+    }
+
+    /** v1.5.0 spec §3.3: multi-voice plans for QUALITY sentences. */
+    private val castPlanner: CastPlanner by lazy {
+        CastPlanner(
+            // A default voice changed since the analysis may now be a character's: free it before playing.
+            load = { id, narrator ->
+                castRepository.ensureNarratorFree(id, narrator)
+                castRepository.playbackCast(id)
+            },
+            stamp = castRepository::stamp,
+            generation = { castRepository.generation },
+            defaults = { settingsRepository.settings.first().let { CastDefaults(it.defaultVoiceCastMode, it.defaultSkipDramaSpeakerCues) } },
+            speech = speechPrep,
         )
     }
 
@@ -171,7 +215,12 @@ class AppContainer(context: Context) {
             saveEngineChoice = { kind -> settingsRepository.update { it.copy(engine = kind) } },
             governor = governor,
             // v1.2 spec §2.2: the book's pronunciation rules, read right before each sentence is synthesized.
-            speechPrep = SpeechPrep.pronounced { book -> pronunciationRepository.replacerFor(book.id, book.language) },
+            speechPrep = speechPrep,
+            cast = castPlanner,
         )
+    }
+
+    private companion object {
+        val CAST_BUSY: Set<PlaybackStatus> = setOf(PlaybackStatus.PREPARING, PlaybackStatus.BUFFERING, PlaybackStatus.PLAYING)
     }
 }

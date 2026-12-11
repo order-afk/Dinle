@@ -97,4 +97,31 @@ interface BackupDao {
             "createdAtEpochMs = :updatedAt WHERE id = :id",
     )
     suspend fun updateRule(id: Long, replacement: String, enabled: Boolean, updatedAt: Long)
+
+    // ---- v1.5 voice cast (spec v1.5.0 §3.4): only user state travels ----
+
+    @Query("SELECT * FROM book_characters WHERE isUserLocked = 1 ORDER BY bookId, id")
+    suspend fun lockedCharacters(): List<BookCharacterEntity>
+
+    @Query("SELECT * FROM book_characters WHERE bookId = :bookId AND isUserLocked = 1 ORDER BY id")
+    suspend fun lockedCharactersOf(bookId: String): List<BookCharacterEntity>
+
+    @Query("SELECT languageTag, voiceCastMode, skipDramaSpeakerCues FROM books WHERE id = :bookId")
+    suspend fun castSettings(bookId: String): CastSettingsRow?
+
+    @Query("UPDATE books SET voiceCastMode = :mode WHERE id = :bookId")
+    suspend fun setCastMode(bookId: String, mode: String)
+
+    @Query("UPDATE books SET skipDramaSpeakerCues = :skip WHERE id = :bookId")
+    suspend fun setCastSkip(bookId: String, skip: Boolean?)
+
+    @Insert
+    suspend fun insertCharacter(row: BookCharacterEntity): Long
+
+    /** The backfill analyses the book again, so the restored locks are reconciled with its text. */
+    @Query("UPDATE books SET castAnalyzerVersion = 0 WHERE id = :bookId")
+    suspend fun markCastStale(bookId: String)
 }
+
+/** A book's cast settings, as restore reads them. */
+data class CastSettingsRow(val languageTag: String, val voiceCastMode: String, val skipDramaSpeakerCues: Boolean?)

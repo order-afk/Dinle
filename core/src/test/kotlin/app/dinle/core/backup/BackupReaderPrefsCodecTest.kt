@@ -15,6 +15,7 @@ class BackupReaderPrefsCodecTest {
     /** v1.3-shaped data: none of the v1.4 fields. */
     private val v13Envelope: BackupEnvelope = BackupEnvelope(
         appVersion = "1.3.0",
+        dbSchemaVersion = 4, // written by v1.3/v1.4; the current default is 5
         exportedAt = "2026-12-09T12:57:00Z",
         exportedAtEpochMs = 1_765_285_020_000L,
         includesEpubs = false,

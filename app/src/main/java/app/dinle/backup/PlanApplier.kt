@@ -2,6 +2,17 @@ package app.dinle.backup
 
 import android.util.Log
 import app.dinle.core.backup.BackupBook
+import app.dinle.core.backup.BackupCastCharacter
+import app.dinle.core.backup.BackupCastFormat
+import app.dinle.core.backup.BackupCastMerge
+import app.dinle.core.backup.LocalBookCast
+import app.dinle.core.cast.CharacterTraitInferrer
+import app.dinle.core.cast.VoiceAgeTone
+import app.dinle.core.cast.VoiceGender
+import app.dinle.core.model.BookLanguage
+import app.dinle.data.cast.CastAliases
+import app.dinle.data.db.BookCharacterEntity
+import app.dinle.data.db.CastRole
 import app.dinle.core.backup.BackupFormat
 import app.dinle.core.backup.MergePlan
 import app.dinle.core.model.PositionSource
@@ -21,6 +32,8 @@ data class AppliedCounts(
     val bookmarksAdded: Int,
     val sessionsAdded: Int,
     val rulesAdded: Int,
+    /** v1.5: books whose voice cast the restore changed (a mode, a skip setting or locks). */
+    val castsChanged: Int = 0,
 )
 
 /**
@@ -60,6 +73,8 @@ object PlanApplier {
                 positionFor(id, update.incoming)?.let { writer.upsertPosition(it) }
             }
         }
+
+        val casts = applyCasts(plan, writer, ::idFor)
 
         var sortOrder = if (plan.shelvesToInsert.isEmpty()) 0 else writer.nextShelfSortOrder()
         for (shelf in plan.shelvesToInsert) {
@@ -132,7 +147,53 @@ object PlanApplier {
         }
         plan.ruleUpdates.forEach { writer.updateRule(it.localId, it.replacement, it.enabled, it.updatedAtEpochMs) }
 
-        return AppliedCounts(pendingAdded, bookmarks, sessions, rules)
+        return AppliedCounts(pendingAdded, bookmarks, sessions, rules, casts)
+    }
+
+    /**
+     * v1.5.0 spec §3.4, merge-first: an incoming mode or skip setting fills only a local default, an incoming lock is
+     * added unless a local one answers to its name, and a book that gained locks is analysed again (version 0), so the
+     * backfill reconciles them with its text. Returns how many books changed.
+     */
+    private suspend fun applyCasts(plan: MergePlan, writer: RestoreWriter, idFor: suspend (String) -> String?): Int {
+        var changed = 0
+        for (incoming in plan.bookCasts) {
+            val bookId = idFor(incoming.contentHash) ?: continue
+            val settings = writer.castSettings(bookId) ?: continue
+            val language = BookLanguage.fromTag(settings.languageTag) ?: BookLanguage.EN
+            val locked = writer.lockedCharacters(bookId)
+            val local = LocalBookCast(
+                voiceCastMode = settings.voiceCastMode,
+                skipDramaSpeakerCues = settings.skipDramaSpeakerCues,
+                lockedNames = locked.filter { it.role == CastRole.CHARACTER }.flatMap { CastAliases.decode(it.aliasesJson) + it.canonicalName },
+                hasNarratorLock = locked.any { it.role == CastRole.NARRATOR },
+            )
+            val restore = BackupCastMerge.merge(local, incoming, language)
+            if (restore.isEmpty) continue
+            restore.voiceCastMode?.let { writer.setCastMode(bookId, it) }
+            restore.skipDramaSpeakerCues?.let { writer.setCastSkip(bookId, it) }
+            for (c in restore.locksToAdd) writer.insertCharacter(lockedCharacterEntity(bookId, c, language))
+            if (restore.locksToAdd.isNotEmpty()) writer.markCastStale(bookId)
+            changed++
+        }
+        return changed
+    }
+
+    /** A restored lock; its traits come from its name until the backfill's analysis brings the evidence. */
+    fun lockedCharacterEntity(bookId: String, c: BackupCastCharacter, language: BookLanguage): BookCharacterEntity {
+        val narrator = c.role == BackupCastFormat.ROLE_NARRATOR
+        val traits = CharacterTraitInferrer.infer(c.canonicalName, language)
+        return BookCharacterEntity(
+            bookId = bookId,
+            canonicalName = if (narrator) "" else c.canonicalName,
+            aliasesJson = CastAliases.encode(if (narrator) emptyList() else c.mergedAliases),
+            role = if (narrator) CastRole.NARRATOR else CastRole.CHARACTER,
+            gender = if (narrator) VoiceGender.UNKNOWN.name else traits.gender.name,
+            ageTone = if (narrator) VoiceAgeTone.ADULT.name else traits.ageTone.name,
+            assignedVoiceId = c.assignedVoiceId,
+            utteranceCount = 0,
+            isUserLocked = true,
+        )
     }
 
     /** Content hashes of the matched books whose saved place this plan replaces with the backup's newer one. */

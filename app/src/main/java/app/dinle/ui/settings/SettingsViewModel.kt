@@ -2,6 +2,7 @@ package app.dinle.ui.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.dinle.core.cast.VoiceCastMode
 import app.dinle.core.model.BookLanguage
 import app.dinle.core.tts.EngineKind
 import app.dinle.data.AppLanguage
@@ -41,6 +42,7 @@ class SettingsViewModel(
     models: ModelRepository,
     private val onVoiceChanged: () -> Unit = {},
     private val locale: AppLocaleController? = null,
+    private val onCastDefaultsChanged: () -> Unit = {},
 ) : ViewModel() {
     // Read once per ViewModel: a language change recreates the Activity, and the screen re-reads it then.
     private val appLanguage = MutableStateFlow(locale?.current() ?: AppLanguage.SYSTEM)
@@ -96,6 +98,22 @@ class SettingsViewModel(
     /** Governor v2 §2.6: off (the default) keeps full quality unless the phone overheats or cannot keep up. */
     fun setSaveBattery(on: Boolean) = update {
         it.copy(governorMode = if (on) GovernorMode.ADAPTIVE else GovernorMode.PREFER_QUALITY)
+    }
+
+    /** v1.5.0: the voice mode of every book that has not picked its own; heard from the current sentence. */
+    fun setDefaultVoiceCastMode(mode: VoiceCastMode) {
+        if (mode == VoiceCastMode.INHERIT) return
+        viewModelScope.launch {
+            repository.update { it.copy(defaultVoiceCastMode = mode) }
+            onCastDefaultsChanged()
+        }
+    }
+
+    fun setDefaultSkipCues(on: Boolean) {
+        viewModelScope.launch {
+            repository.update { it.copy(defaultSkipDramaSpeakerCues = on) }
+            onCastDefaultsChanged()
+        }
     }
 
     fun setFollowAudio(on: Boolean) = update { it.copy(followAudio = on) }

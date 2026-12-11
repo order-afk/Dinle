@@ -2,8 +2,10 @@ package app.dinle.ui.reader
 
 import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -30,10 +32,16 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.dinle.R
+import app.dinle.core.cast.VoiceCastMode
 import app.dinle.core.tts.EngineKind
 import app.dinle.core.tts.SleepTimer
+import app.dinle.ui.cast.VoiceCastUi
+import app.dinle.ui.cast.VoiceModeSegments
+import app.dinle.ui.cast.ecoHintVisible
+import app.dinle.ui.cast.equalHeight
 import app.dinle.ui.common.DinleSheet
 import app.dinle.ui.common.SectionTitle
 import app.dinle.ui.common.Stepper
@@ -67,10 +75,14 @@ fun ListeningSheet(
     pronunciationRuleCount: Int,
     onOpenPronunciation: () -> Unit,
     onDismiss: () -> Unit,
+    cast: VoiceCastUi? = null,
+    onVoiceMode: (VoiceCastMode) -> Unit = {},
+    onOpenVoiceCast: () -> Unit = {},
 ) {
     DinleSheet(title = stringResource(R.string.listening_title), onDismiss = onDismiss) {
         EngineSection(engine, listen.degraded, vm::useEngine)
         if (voice != null && voice.count > 1) VoiceSection(voice, vm::setVoice)
+        if (cast?.cast != null) CastSection(cast, engine, onVoiceMode, onOpenVoiceCast)
         SpeedSection(speed, vm::setSpeed)
         SleepSection(listen, vm::setSleepTimer)
         PronunciationSection(pronunciationRuleCount, onOpenPronunciation)
@@ -102,14 +114,15 @@ fun EngineSegments(selected: EngineKind, onPick: (EngineKind) -> Unit, modifier:
         Triple(EngineKind.QUALITY, R.drawable.ic_spark, R.string.engine_quality),
         Triple(EngineKind.ECO, R.drawable.ic_eco, R.string.engine_eco),
     )
-    SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
+    SingleChoiceSegmentedButtonRow(modifier.equalHeight()) {
         options.forEachIndexed { i, (kind, icon, label) ->
             SegmentedButton(
                 selected = selected == kind,
                 onClick = { onPick(kind) },
                 shape = SegmentedButtonDefaults.itemShape(i, options.size),
+                modifier = Modifier.fillMaxHeight(),
                 icon = { Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp)) },
-                label = { Text(stringResource(label)) },
+                label = { Text(stringResource(label), textAlign = TextAlign.Center) },
             )
         }
     }
@@ -139,6 +152,57 @@ private fun VoiceSection(voice: VoiceChoice, onPick: (Int) -> Unit) {
             minusEnabled = voice.current > 0,
             plusEnabled = voice.current < voice.count - 1,
         )
+    }
+}
+
+/** v1.5.0 spec §4: this book's voice mode and the way into its voice cast. */
+@Composable
+private fun CastSection(cast: VoiceCastUi, engine: EngineKind, onMode: (VoiceCastMode) -> Unit, onOpen: () -> Unit) {
+    SectionTitle(stringResource(R.string.listening_voice_mode))
+    VoiceModeSegments(cast.effectiveMode, onMode)
+    // The reader's live engine (playback's, else the saved choice): the same engine the Quality | Eco row shows.
+    if (ecoHintVisible(engine, cast.effectiveMode)) {
+        Text(
+            stringResource(R.string.cast_eco_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+    val count = cast.characters.size
+    LinkCard(
+        icon = R.drawable.ic_graphic_eq,
+        title = stringResource(R.string.listening_voice_cast),
+        detail = when {
+            cast.analyzing -> stringResource(R.string.cast_analyzing)
+            count == 0 -> stringResource(R.string.cast_none_found)
+            else -> pluralStringResource(R.plurals.cast_character_count, count, count)
+        },
+        onClick = onOpen,
+        modifier = Modifier.padding(top = 12.dp),
+    )
+}
+
+/** A tonal card row that opens something: icon, title and detail (both wrap), chevron. */
+@Composable
+private fun LinkCard(icon: Int, title: String, detail: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(onClick = onClick, shape = CardShape, color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier.fillMaxWidth()) {
+        Row(
+            Modifier.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+            Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(
+                painterResource(R.drawable.ic_chevron_right),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp),
+            )
+        }
     }
 }
 

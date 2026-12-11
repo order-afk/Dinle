@@ -58,6 +58,8 @@ data class MergePlan(
     val ruleUpdates: List<RuleUpdate>,
     /** Passthrough of incoming.preferences. */
     val preferences: BackupPreferences?,
+    /** v1.5: incoming casts of books that exist after the restore; :app merges each with BackupCastMerge. */
+    val bookCasts: List<BackupBookCast> = emptyList(),
 )
 
 object BackupMerge {
@@ -88,6 +90,7 @@ object BackupMerge {
             rulesToInsert = rules.first,
             ruleUpdates = rules.second,
             preferences = incoming.preferences,
+            bookCasts = incoming.bookCasts.filter { it.contentHash in validRefs }.distinctBy { it.contentHash },
         )
     }
 

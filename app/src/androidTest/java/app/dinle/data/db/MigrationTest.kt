@@ -21,7 +21,8 @@ import org.junit.runner.RunWith
  * v1.1 spec §3.3: a database written by v1.0.0 (DB 1, exact SQL from schemas/…/1.json) opens through MIGRATION_1_2
  * (and now MIGRATION_2_3). v1.2 spec §2.1: one written by v1.1 (DB 2) opens through MIGRATION_2_3. Room validates every
  * table on open, so a mismatch fails here; the rows must all survive. v1.3 spec §3.1: one written by v1.2 (DB 3) opens
- * through MIGRATION_3_4 with contentHash NULL and epubMissing 0 on every book.
+ * through MIGRATION_3_4 with contentHash NULL and epubMissing 0 on every book. v1.5.0 spec §3.1: one written by v1.3/v1.4
+ * (DB 4) opens through MIGRATION_4_5 with every book at the cast defaults (INHERIT, not analysed) and empty cast tables.
  */
 @RunWith(AndroidJUnit4::class)
 class MigrationTest {
@@ -41,7 +42,7 @@ class MigrationTest {
 
     /** Every migration, as AppContainer adds them. */
     private fun open(): DinleDatabase =
-        Room.databaseBuilder(context, DinleDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
+        Room.databaseBuilder(context, DinleDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
 
     private fun writeVersion1() {
         val db = SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(name), null)
@@ -222,7 +223,81 @@ class MigrationTest {
         }
     }
 
-    /** A v1.0.0 database taken through all three migrations in one open; its rows reach v4 intact. */
+    /** DB 3 rows, then v1.3's own migration and a hashed, pending book: what a signed v1.4.1 leaves behind. */
+    private fun writeVersion4() {
+        writeVersion3()
+        val db = SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE)
+        MIGRATION_3_4_SQL.forEach(db::execSQL)
+        db.execSQL("UPDATE books SET contentHash = 'aaaaaaaaaaaaaaaa${"0".repeat(48)}' WHERE id = 'aaaaaaaaaaaaaaaa'")
+        db.execSQL(
+            "INSERT INTO books (id, title, author, languageTag, coverPath, textVersion, filePath, addedAtMillis, " +
+                "estimatedChars, shelfStatus, contentHash, epubMissing) " +
+                "VALUES ('dddddddddddddddd', 'Hamlet', 'Shakespeare', 'en', NULL, 1, '', 4, 0, 'UNREAD', " +
+                "'dddddddddddddddd${"1".repeat(48)}', 1)",
+        )
+        db.execSQL("INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '$V4_IDENTITY')")
+        db.version = 4
+        db.close()
+    }
+
+    @Test
+    fun version4OpensThroughMigrationWithEveryRowAndCastDefaults() = runTest {
+        writeVersion4()
+        val room = open()
+        try {
+            val rows = room.bookDao().observeAll().first()
+            assertEquals(4, rows.size)
+            rows.forEach { row ->
+                assertEquals("INHERIT", row.book.voiceCastMode)
+                assertNull(row.book.castStyle)
+                assertNull(row.book.skipDramaSpeakerCues)
+                assertNull(row.book.castAnalyzedAt)
+                assertEquals(0, row.book.castAnalyzerVersion)
+            }
+            val a = room.bookDao().get("aaaaaaaaaaaaaaaa")!!
+            assertEquals("READING", a.book.shelfStatus)
+            assertEquals("aaaaaaaaaaaaaaaa" + "0".repeat(48), a.book.contentHash)
+            assertEquals(2, a.chapters.size)
+            assertTrue(room.bookDao().isEpubMissing("dddddddddddddddd")!!)
+            assertEquals(2, room.pronunciationRuleDao().all().size)
+            assertEquals(1, room.bookmarkDao().observeAll().first().size)
+            // Every linked book waits for analysis; the pending one (no EPUB) does not.
+            val pending = room.castDao().booksNeedingAnalysis(1).map { it.id }.toSet()
+            assertEquals(setOf("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc"), pending)
+            assertTrue(room.castDao().characters("aaaaaaaaaaaaaaaa").isEmpty())
+            assertTrue(room.castDao().spans("aaaaaaaaaaaaaaaa").isEmpty())
+        } finally {
+            room.close()
+        }
+    }
+
+    /** The new tables take rows and go with their book. */
+    @Test
+    fun castRowsDieWithTheirBook() = runTest {
+        writeVersion4()
+        val room = open()
+        try {
+            val dao = room.castDao()
+            dao.replaceAnalysis(
+                "bbbbbbbbbbbbbbbb",
+                listOf(KeyedCharacter("emma", BookCharacterEntity(0, "bbbbbbbbbbbbbbbb", "Emma", "[]", CastRole.CHARACTER, "FEMALE", "ADULT", 4, 3, false))),
+                listOf(KeyedSpan(0, 0, 0, 5, "emma", false)),
+                "PROSE",
+                99L,
+                1,
+            )
+            assertEquals(1, dao.characters("bbbbbbbbbbbbbbbb").size)
+            assertEquals(dao.characters("bbbbbbbbbbbbbbbb").single().id, dao.spans("bbbbbbbbbbbbbbbb").single().characterId)
+            assertEquals("PROSE", dao.bookCast("bbbbbbbbbbbbbbbb")!!.castStyle)
+            room.bookDao().delete("bbbbbbbbbbbbbbbb")
+            assertTrue(dao.characters("bbbbbbbbbbbbbbbb").isEmpty())
+            assertTrue(dao.spans("bbbbbbbbbbbbbbbb").isEmpty())
+        } finally {
+            room.close()
+        }
+    }
+
+    /** A v1.0.0 database taken through all four migrations in one open; its rows reach v5 intact. */
     @Test
     fun version1ChainsThroughEveryMigration() = runTest {
         writeVersion1()
@@ -240,12 +315,18 @@ class MigrationTest {
             assertEquals(2, room.bookDao().booksNeedingHash().size)
             assertEquals(2, room.positionDao().observeAll().first().size)
             assertNotNull(room.modelDao().get("m"))
+            assertEquals("INHERIT", a.voiceCastMode)
+            assertEquals(0, a.castAnalyzerVersion)
+            assertEquals(3, room.castDao().booksNeedingAnalysis(1).size)
         } finally {
             room.close()
         }
     }
 
     private companion object {
+        /** schemas/…/4.json identityHash. */
+        const val V4_IDENTITY = "7ab4c1f5b2d40173d15745f77f3cadb2"
+
         /** schemas/…/3.json identityHash. */
         const val V3_IDENTITY = "b13c054bca5a0295bc623ffd68bc49f2"
 

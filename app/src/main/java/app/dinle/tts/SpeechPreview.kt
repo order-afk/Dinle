@@ -65,6 +65,41 @@ class SpeechPreview(
         }
     }
 
+    /** v1.5.0: whether a cast voice can be previewed now; casting is Quality-only, so only a Quality voice counts. */
+    fun castAvailability(language: BookLanguage): Flow<PreviewAvailability> =
+        combine(settings, models, playback) { s, installed, state ->
+            when {
+                ProfileResolver.model(EngineKind.QUALITY, language, s, installed) == null -> PreviewAvailability.NO_VOICE
+                state.status in BUSY_STATES -> PreviewAvailability.BUSY
+                else -> PreviewAvailability.READY
+            }
+        }.distinctUntilChanged()
+
+    /**
+     * v1.5.0 spec §4: [text] in Quality speaker [voiceId], the way a cast line is heard: same seam, only the speaker id
+     * differs (params.copy). The engine stays loaded so comparing voices never reloads it; the Voice cast screen calls
+     * [releaseIdle] when it closes.
+     */
+    suspend fun speakVoice(text: String, language: BookLanguage, voiceId: Int): Boolean {
+        val s = settings.first()
+        val installed = models.first()
+        if (playback.value.status in BUSY_STATES) return false
+        val profile = ProfileResolver.profile(EngineKind.QUALITY, language, s, installed) ?: return false
+        val display = TextCleaner.clean(text)
+        val speech = SpeechNormalizer.normalize(display, language)
+        if (speech.isBlank()) return false
+        val sampleRate = host.acquire(profile).sampleRate
+        val params = ProfileResolver.params(EngineKind.QUALITY, language, s, s.speed).copy(voiceId = voiceId)
+        val pcm = host.synthesize(profile, speech, params) { false } ?: return false
+        PcmPreview.play(pcm, sampleRate)
+        return true
+    }
+
+    /** Frees the engine previews loaded, unless a book started playing meanwhile (playback keeps its own). */
+    suspend fun releaseIdle() {
+        if (playback.value.status !in BUSY_STATES) host.release()
+    }
+
     private fun availability(language: BookLanguage, s: Settings, installed: List<InstalledModel>, state: PlaybackState): PreviewAvailability =
         when {
             kindFor(language, s, installed) == null -> PreviewAvailability.NO_VOICE

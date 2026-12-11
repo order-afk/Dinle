@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import app.dinle.core.cast.VoiceCastMode
 import app.dinle.core.model.BookLanguage
 import app.dinle.core.tts.EngineKind
 import app.dinle.playback.ProfileResolver
@@ -262,5 +263,34 @@ class SettingsRepositoryTest {
         val file = File(tmp.root, "settings.preferences_pb")
         withRepository(file) { repo -> repo.update { it.copy(fontId = "builtin:gone_in_v2") } }
         assertEquals("builtin:gone_in_v2", withRepository(file) { it.settings.first() }.fontId)
+    }
+
+    @Test
+    fun voiceCastDefaultsAreMultiVoiceAndSpokenCues() {
+        val s = withRepository(File(tmp.root, "fresh.preferences_pb")) { it.settings.first() }
+        assertEquals(VoiceCastMode.MULTI_VOICE, s.defaultVoiceCastMode)
+        assertFalse(s.defaultSkipDramaSpeakerCues)
+    }
+
+    @Test
+    fun voiceCastDefaultsSurviveANewStore() {
+        val file = File(tmp.root, "cast.preferences_pb")
+        withRepository(file) { repo ->
+            repo.update { it.copy(defaultVoiceCastMode = VoiceCastMode.SINGLE_VOICE, defaultSkipDramaSpeakerCues = true) }
+        }
+        val s = withRepository(file) { it.settings.first() }
+        assertEquals(VoiceCastMode.SINGLE_VOICE, s.defaultVoiceCastMode)
+        assertTrue(s.defaultSkipDramaSpeakerCues)
+    }
+
+    @Test
+    fun inheritOrAnUnknownStoredModeReadsAsMultiVoice() {
+        val file = File(tmp.root, "odd.preferences_pb")
+        withStore(file) { store -> store.edit { it[stringPreferencesKey("default_voice_cast_mode")] = "INHERIT" } }
+        assertEquals(VoiceCastMode.MULTI_VOICE, withRepository(file) { it.settings.first() }.defaultVoiceCastMode)
+        withStore(file) { store -> store.edit { it[stringPreferencesKey("default_voice_cast_mode")] = "CHORUS" } }
+        assertEquals(VoiceCastMode.MULTI_VOICE, withRepository(file) { it.settings.first() }.defaultVoiceCastMode)
+        withRepository(file) { repo -> repo.update { it.copy(defaultVoiceCastMode = VoiceCastMode.INHERIT) } }
+        assertEquals(VoiceCastMode.MULTI_VOICE, withRepository(file) { it.settings.first() }.defaultVoiceCastMode)
     }
 }

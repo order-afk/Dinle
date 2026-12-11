@@ -28,11 +28,37 @@ interface BookDao {
     suspend fun deleteChapters(bookId: String)
 
     /** Replaces the chapter list too, so a re-index never leaves stale chapters behind. */
+    /** v1.5: a re-index can move segments, so the stored voice cast analysis goes too (the locks stay). */
     @Transaction
     suspend fun upsertWithChapters(book: BookEntity, chapters: List<ChapterEntity>) {
         upsertBook(book)
         deleteChapters(book.id)
         upsertChapters(chapters)
+        clearCastAnalysis(book.id)
+    }
+
+    @Query("DELETE FROM book_speaker_spans WHERE bookId = :bookId")
+    suspend fun deleteSpeakerSpans(bookId: String)
+
+    @Query("DELETE FROM book_characters WHERE bookId = :bookId AND isUserLocked = 0")
+    suspend fun deleteDetectedCharacters(bookId: String)
+
+    @Query("UPDATE books SET castStyle = NULL, castAnalyzedAt = NULL, castAnalyzerVersion = 0 WHERE id = :bookId")
+    suspend fun resetCastAnalysis(bookId: String)
+
+    /** v1.5.0 spec §3.1: spans and detected characters go; the mode, the skip setting and the locks stay. */
+    @Transaction
+    suspend fun clearCastAnalysis(bookId: String) {
+        deleteSpeakerSpans(bookId)
+        deleteDetectedCharacters(bookId)
+        resetCastAnalysis(bookId)
+    }
+
+    /** A language change re-segments the book (and changes name keys), so it clears the analysis like a re-index. */
+    @Transaction
+    suspend fun updateLanguageClearingCast(id: String, languageTag: String) {
+        updateLanguage(id, languageTag)
+        clearCastAnalysis(id)
     }
 
     @Query("DELETE FROM books WHERE id = :id")
@@ -93,6 +119,7 @@ interface BookDao {
         updateRehydrated(id, filePath, coverPath, textVersion, estimatedChars, contentHash)
         deleteChapters(id)
         upsertChapters(chapters)
+        clearCastAnalysis(id) // restored locks stay; the backfill analyses the EPUB that just arrived
     }
 }
 

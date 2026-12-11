@@ -1,9 +1,11 @@
 package app.dinle.backup
 
 import app.dinle.data.db.BackupDao
+import app.dinle.data.db.BookCharacterEntity
 import app.dinle.data.db.BookEntity
 import app.dinle.data.db.BookShelfCrossRef
 import app.dinle.data.db.BookmarkEntity
+import app.dinle.data.db.CastSettingsRow
 import app.dinle.data.db.ChapterEntity
 import app.dinle.data.db.PositionEntity
 import app.dinle.data.db.PronunciationRuleEntity
@@ -36,6 +38,14 @@ interface RestoreWriter {
     suspend fun updateSessionDuration(id: Long, durationSec: Int)
     suspend fun insertRule(rule: PronunciationRuleEntity)
     suspend fun updateRule(id: Long, replacement: String, enabled: Boolean, updatedAtEpochMs: Long)
+
+    // v1.5 voice cast (spec v1.5.0 §3.4)
+    suspend fun castSettings(bookId: String): CastSettingsRow?
+    suspend fun lockedCharacters(bookId: String): List<BookCharacterEntity>
+    suspend fun setCastMode(bookId: String, mode: String)
+    suspend fun setCastSkip(bookId: String, skip: Boolean?)
+    suspend fun insertCharacter(row: BookCharacterEntity)
+    suspend fun markCastStale(bookId: String)
 }
 
 class RoomRestoreWriter(private val dao: BackupDao) : RestoreWriter {
@@ -64,4 +74,12 @@ class RoomRestoreWriter(private val dao: BackupDao) : RestoreWriter {
     }
     override suspend fun updateRule(id: Long, replacement: String, enabled: Boolean, updatedAtEpochMs: Long) =
         dao.updateRule(id, replacement, enabled, updatedAtEpochMs)
+    override suspend fun castSettings(bookId: String): CastSettingsRow? = dao.castSettings(bookId)
+    override suspend fun lockedCharacters(bookId: String): List<BookCharacterEntity> = dao.lockedCharactersOf(bookId)
+    override suspend fun setCastMode(bookId: String, mode: String) = dao.setCastMode(bookId, mode)
+    override suspend fun setCastSkip(bookId: String, skip: Boolean?) = dao.setCastSkip(bookId, skip)
+    override suspend fun insertCharacter(row: BookCharacterEntity) {
+        dao.insertCharacter(row)
+    }
+    override suspend fun markCastStale(bookId: String) = dao.markCastStale(bookId)
 }

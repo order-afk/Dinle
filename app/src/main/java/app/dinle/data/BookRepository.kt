@@ -58,6 +58,9 @@ class BookRepository(private val dao: BookDao) {
                     shelfStatus = previous.shelfStatus,
                     finishedAtEpochMs = previous.finishedAtEpochMs,
                     contentHash = contentHash ?: previous.contentHash,
+                    // v1.5: the cast choices are the user's; the analysis itself is redone (upsertWithChapters).
+                    voiceCastMode = previous.voiceCastMode,
+                    skipDramaSpeakerCues = previous.skipDramaSpeakerCues,
                 )
             }
         }
@@ -97,7 +100,8 @@ class BookRepository(private val dao: BookDao) {
 
     suspend fun addedAt(id: BookId): Long? = dao.get(id.value)?.book?.addedAtMillis
 
-    suspend fun setLanguage(id: BookId, language: BookLanguage) = dao.updateLanguage(id.value, language.tag)
+    /** v1.5: also clears the voice cast analysis (segments and name keys depend on the language); locks stay. */
+    suspend fun setLanguage(id: BookId, language: BookLanguage) = dao.updateLanguageClearingCast(id.value, language.tag)
 
     /** FINISHED stamps [atMillis]; any other status clears the finished time. */
     suspend fun setStatus(id: BookId, status: ShelfStatus, atMillis: Long = System.currentTimeMillis()) =

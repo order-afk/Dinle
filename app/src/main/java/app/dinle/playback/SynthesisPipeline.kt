@@ -65,6 +65,8 @@ class SynthesisPipeline(
     private val stopsBefore: (SegmentRef) -> Boolean = { false },
     /** v1.2: what each segment is synthesized from (pronunciation rules); the stored speakText by default. */
     private val speech: SpeechPrep = SpeechPrep.STORED,
+    /** v1.5.0: the multi-voice plan of a QUALITY sentence; null plans (the default) keep the single-voice path. */
+    private val cast: CastVoicing = CastVoicing.NONE,
 ) {
     /** One producer run's fixed inputs. A change to any of them goes through PlaybackEngine.restartAt. */
     data class Run(
@@ -104,6 +106,7 @@ class SynthesisPipeline(
         val marks = Watermarks.forKind(kind)
         governor.onRunStart(kind, marks)
         val profile = run.profile // never changed by the governor: no reload for quality reasons
+        cast.runStarted()
         var applied: ResourceGovernor.Level? = null
         var loaded = false
         var atBlockStart = true // the first segment of a run counts as a block start
@@ -129,22 +132,46 @@ class SynthesisPipeline(
                 onEvent(ProducerEvent.Applied(run.epoch, level, ref))
             }
             val params = ResourceGovernor.paramsFor(kind, run.params, level)
-            val key = PcmKey(profile, params)
             val item = run.source.item(ref) ?: break
-            val text = speech.speakText(run.source.book, run.source.chapter(ref.chapterIndex), item.segment)
+            // v1.5.0 spec §3.3: QUALITY only (ECO reads in one voice); a null plan is the unchanged v1.4 path below.
+            val voicing: List<SpeechSpan>? = if (kind == EngineKind.QUALITY) {
+                cast.plan(CastRequest(run.source.book, run.source.chapter(ref.chapterIndex), ref, item.segment, kind, params.voiceId))
+            } else {
+                null
+            }
+            // A multi-voice buffer holds its inner pauses, so the pause scale is part of what it was made with.
+            val key = PcmKey(profile, params, voicing, if (voicing.isNullOrEmpty()) 1f else run.pauseScale)
             var synthMs = -1L // stays -1 for ring hits and blank text: no sample, no rest
-            val pcm = if (text.isBlank()) {
-                ShortArray(0) // nothing to say (a lone symbol): keep the highlight step and the gap
+            val pcm = if (voicing == null) {
+                val text = speech.speakText(run.source.book, run.source.chapter(ref.chapterIndex), item.segment)
+                if (text.isBlank()) {
+                    ShortArray(0) // nothing to say (a lone symbol): keep the highlight step and the gap
+                } else {
+                    ring.take(ref, key) ?: run {
+                        // Load before the clock starts: a multi-second load timed as synthesis would look like starvation.
+                        if (!loaded) {
+                            host.acquire(profile)
+                            loaded = true
+                        }
+                        val started = clock()
+                        // The native generate polls this between steps; a restart makes it return null within one step.
+                        val out = host.synthesize(profile, text, params) { !isCurrent(run.epoch) } ?: return
+                        synthMs = clock() - started
+                        out
+                    }
+                }
+            } else if (voicing.isEmpty()) {
+                ShortArray(0) // everything in it was a skipped cue: silent, still highlighted
             } else {
                 ring.take(ref, key) ?: run {
-                    // Load before the clock starts: a multi-second load timed as synthesis would look like starvation.
                     if (!loaded) {
                         host.acquire(profile)
                         loaded = true
                     }
                     val started = clock()
-                    // The native generate polls this between steps; a restart makes it return null within one step.
-                    val out = host.synthesize(profile, text, params) { !isCurrent(run.epoch) } ?: return
+                    // Same profile, a speaker id per span: never a reload (spec §1, zero ONNX reload).
+                    val out = SpeechSpanSynthesizer.synthesize(host, profile, params, voicing, run.sampleRate, run.pauseScale) { !isCurrent(run.epoch) }
+                        ?: return
                     synthMs = clock() - started
                     out
                 }

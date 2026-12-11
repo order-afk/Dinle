@@ -10,7 +10,7 @@ package app.dinle.core.backup
 object BackupFormat {
     const val FORMAT: String = "app.dinle.backup"
     const val SCHEMA_VERSION: Int = 1
-    const val DB_SCHEMA_VERSION: Int = 4
+    const val DB_SCHEMA_VERSION: Int = 5
     const val MANIFEST_ENTRY: String = "manifest.json"
     const val JSON_EXTENSION: String = ".dinle.json"
     const val ZIP_EXTENSION: String = ".dinle.zip"
@@ -58,6 +58,11 @@ data class BackupData(
      * file. Written only when non-empty; at most one entry per sha256 (the first wins on both encode and decode).
      */
     val customFonts: List<BackupCustomFont> = emptyList(),
+    /**
+     * v1.5 book casts (user state only, spec v1.5.0 §3.4). Empty for older files. Written only when non-empty; at most
+     * one entry per contentHash (the first wins on both encode and decode).
+     */
+    val bookCasts: List<BackupBookCast> = emptyList(),
 )
 
 /** A chapter skeleton: lets a pending book show progress and keeps saved offsets meaningful before its EPUB returns. */

@@ -18,6 +18,10 @@ sealed interface BackupDecodeResult {
  * exact bytes and payloadSha256: `readerPreferences` (an object whose five keys are always written, null as JSON
  * null, like `preferences`) when non-null, and `customFonts` (an array of `{byteSize, displayName, ext, sha256}`)
  * when non-empty. Both read as null / empty when absent or JSON null. `schemaVersion` stays 1.
+ *
+ * v1.5 (spec v1.5.0 §3.4) adds `bookCasts` the same way: an array of
+ * `{contentHash, voiceCastMode, skipDramaSpeakerCues, characters: [{canonicalName, role, assignedVoiceId, mergedAliases}]}`,
+ * written only when non-empty.
  */
 object BackupCodec {
 
@@ -28,6 +32,9 @@ object BackupCodec {
             data.readerPreferences?.let { "readerPreferences" to readerPreferencesToJson(it) },
             uniqueFonts(data.customFonts).takeIf { it.isNotEmpty() }?.let { fonts ->
                 "customFonts" to JsonArray(fonts.map(::customFontToJson))
+            },
+            uniqueCasts(data.bookCasts).takeIf { it.isNotEmpty() }?.let { casts ->
+                "bookCasts" to JsonArray(casts.map(::bookCastToJson))
             },
         )
         return if (v14.isEmpty()) v13 else JsonObject(v13.fields + v14)
@@ -227,6 +234,25 @@ object BackupCodec {
         "byteSize" to num(f.byteSize),
     )
 
+    private fun bookCastToJson(c: BackupBookCast): JsonObject = obj(
+        "contentHash" to str(c.contentHash),
+        "voiceCastMode" to str(c.voiceCastMode),
+        "skipDramaSpeakerCues" to bool(c.skipDramaSpeakerCues),
+        "characters" to JsonArray(
+            c.characters.map {
+                obj(
+                    "canonicalName" to str(it.canonicalName),
+                    "role" to str(it.role),
+                    "assignedVoiceId" to num(it.assignedVoiceId),
+                    "mergedAliases" to JsonArray(it.mergedAliases.map(::JsonString)),
+                )
+            },
+        ),
+    )
+
+    /** One cast per book; the first wins on encode and decode, so a round trip is exact. */
+    private fun uniqueCasts(casts: List<BackupBookCast>): List<BackupBookCast> = casts.distinctBy { it.contentHash }
+
     /**
      * One entry per font file: the sha256 names the archive entry and the on-device file, so a second row for the same
      * bytes could only disagree about metadata. The first wins, on encode and decode alike, so a round trip is exact.
@@ -297,6 +323,7 @@ object BackupCodec {
         preferences = d.objOrNull("preferences")?.let(::preferences),
         readerPreferences = d.objOrNull("readerPreferences")?.let(::readerPreferences),
         customFonts = uniqueFonts(d.list("customFonts") { customFont(it) }),
+        bookCasts = uniqueCasts(d.list("bookCasts") { bookCast(it) }),
     )
 
     private fun book(b: Reader): BackupBook = BackupBook(
@@ -362,6 +389,25 @@ object BackupCodec {
         val byteSize: Long = f.long("byteSize")
         f.require("byteSize", byteSize in 0..BackupFormat.FONT_MAX_BYTES, "0..${BackupFormat.FONT_MAX_BYTES}")
         return BackupCustomFont(sha256 = sha256, displayName = displayName, ext = ext, byteSize = byteSize)
+    }
+
+    private fun bookCast(c: Reader): BackupBookCast {
+        val mode: String = c.string("voiceCastMode")
+        c.require("voiceCastMode", mode in BackupCastFormat.MODES, "one of ${BackupCastFormat.MODES.joinToString()}")
+        return BackupBookCast(
+            contentHash = c.contentHash("contentHash"),
+            voiceCastMode = mode,
+            skipDramaSpeakerCues = c.boolOrNull("skipDramaSpeakerCues"),
+            characters = c.list("characters") { ch ->
+                val role: String = ch.string("role")
+                ch.require("role", role in BackupCastFormat.ROLES, "one of ${BackupCastFormat.ROLES.joinToString()}")
+                val voice: Int = ch.int("assignedVoiceId")
+                ch.require("assignedVoiceId", voice in BackupCastFormat.VOICE_IDS, "0..${BackupCastFormat.VOICE_IDS.last}")
+                val name: String = ch.string("canonicalName")
+                ch.require("canonicalName", name.isNotBlank() || role == BackupCastFormat.ROLE_NARRATOR, "a name")
+                BackupCastCharacter(name, role, voice, ch.strings("mergedAliases"))
+            },
+        )
     }
 
     /** Typed access to one JSON object; [path] makes error details point at the offending field. */
@@ -433,6 +479,15 @@ object BackupCodec {
         }
 
         fun contentHash(key: String): String = contentHashOrNull(key) ?: fail(key, "a content hash")
+
+        /** An absent or null array of strings reads as empty. */
+        fun strings(key: String): List<String> = when (val v = opt(key)) {
+            null -> emptyList()
+            is JsonArray -> v.items.mapIndexed { i, element ->
+                (element as? JsonString)?.value ?: throw BackupJsonException("${where(key)}[$i]: expected a string")
+            }
+            else -> fail(key, "an array")
+        }
 
         /** An absent or null list reads as empty, so an older or trimmed file still restores. */
         fun <T> list(key: String, item: (Reader) -> T): List<T> = when (val v = opt(key)) {

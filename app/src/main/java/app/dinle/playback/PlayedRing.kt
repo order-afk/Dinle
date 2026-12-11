@@ -4,8 +4,18 @@ import app.dinle.core.model.SegmentRef
 import app.dinle.core.tts.EngineProfile
 import app.dinle.core.tts.SynthesisParams
 
-/** What a PCM buffer was made with; a lookup only hits when the next segment would be synthesized identically. */
-data class PcmKey(val profile: EngineProfile, val params: SynthesisParams)
+/**
+ * What a PCM buffer was made with; a lookup only hits when the next segment would be synthesized identically.
+ * v1.5.0: [voicing] is the multi-voice plan (texts and speakers) or null for the single-voice path, whose key is
+ * therefore exactly the v1.4 one.
+ */
+data class PcmKey(
+    val profile: EngineProfile,
+    val params: SynthesisParams,
+    val voicing: List<SpeechSpan>? = null,
+    /** The pause scale a multi-voice buffer was joined with (1 for a single-voice one, whose gaps come from the sink). */
+    val pauseScale: Float = 1f,
+)
 
 /**
  * Phase 5: keeps the PCM of the segment being heard plus the [PLAYED] before it, so ◀ sentence and the

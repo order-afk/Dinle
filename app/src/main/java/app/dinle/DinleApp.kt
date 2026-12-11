@@ -28,6 +28,9 @@ class DinleApp : Application() {
                 .onFailure { Log.w(TAG, "font import cleanup failed", it) }
             runCatching { container.contentHashBackfill.run() }
                 .onFailure { Log.w(TAG, "content hash backfill failed", it) }
+            // v1.5.0 spec §3.2: books the cast analyzer has not read yet (every book after the v4 → v5 migration).
+            runCatching { container.castAnalysisBackfill.run() }
+                .onFailure { Log.w(TAG, "cast analysis backfill failed", it) }
         }
     }
 
