@@ -19,3 +19,9 @@ en | Apples, pears, etc. | Apples, pears, et cetera.
 en | Dr. Jones, i.e. the boss[3]. | Doctor Jones, that is the boss.
 en | Dr. Smith met 3 friends at 5:30 p.m. | Doctor Smith met 3 friends at 5:30 p.m.
 tr | Prof. Dr. Ayşe Kaya 1923'te 3. kez İstanbul'a geldi; %50 indirim vardı. | Profesör Doktor Ayşe Kaya bin dokuz yüz yirmi üçte üçüncü kez İstanbul'a geldi; yüzde elli indirim vardı.
+en | ACT I. SCENE I. Elsinore. A platform before the castle. | Act 1. Scene 1. Elsinore. A platform before the castle.
+en | I think Act II is better than I expected. | I think Act 2 is better than I expected.
+en | CHAPTER CXXXV. The Chase—Third Day. | Chapter 135. The Chase, Third Day.
+tr | IV. Murat ve XIX. yüzyıl | dördüncü Murat ve on dokuzuncu yüzyıl
+tr | BÖLÜM IV, KISIM III | Bölüm dört, Kısım üç
+tr | A. I. teknolojisi | A. I. teknolojisi

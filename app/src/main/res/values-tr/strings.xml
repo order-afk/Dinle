@@ -397,6 +397,26 @@
         <item quantity="one">Gösterilen %1$d öğe aktarılır</item>
         <item quantity="other">Gösterilen %1$d öğe aktarılır</item>
     </plurals>
+    <!-- v1.4.1 §3.4: başlangıç telaffuz paketleri -->
+    <string name="pron_more">Diğer seçenekler</string>
+    <string name="pron_pack_action">Başlangıç paketi ekle</string>
+    <string name="pron_pack_tr">Türkçe başlangıç paketi</string>
+    <string name="pron_pack_en">İngilizce başlangıç paketi</string>
+    <string name="pron_pack_intro">Sık kullanılan kısaltmalar açık hâliyle okunur. Var olan kurallarınız olduğu gibi korunur.</string>
+    <string name="pron_pack_all_added">Tümü ekli</string>
+    <string name="pron_pack_all_present">Bu paketteki tüm kurallar zaten ekli</string>
+    <plurals name="pron_pack_partial">
+        <item quantity="one">%1$d yeni kural, %2$d kural zaten ekli</item>
+        <item quantity="other">%1$d yeni kural, %2$d kural zaten ekli</item>
+    </plurals>
+    <plurals name="pron_pack_added">
+        <item quantity="one">%1$d kural eklendi</item>
+        <item quantity="other">%1$d kural eklendi</item>
+    </plurals>
+    <plurals name="pron_pack_added_kept">
+        <item quantity="one">%1$d kural eklendi (%2$d mevcut kural korundu)</item>
+        <item quantity="other">%1$d kural eklendi (%2$d mevcut kural korundu)</item>
+    </plurals>
     <plurals name="pron_rule_count">
         <item quantity="one">%1$d kural</item>
         <item quantity="other">%1$d kural</item>

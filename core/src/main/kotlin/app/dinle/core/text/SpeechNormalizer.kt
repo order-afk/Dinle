@@ -4,7 +4,8 @@ import app.dinle.core.model.BookLanguage
 
 /**
  * Display text → `speakText` (§3.2). Language-level and engine-agnostic: both engines get the same string,
- * so switching engines never changes what is said. Never touches display text or offsets.
+ * so switching engines never changes what is said. Never touches display text or offsets. v1.4.1: Roman numerals in
+ * headings and Turkish ordinals are spoken as numbers ([RomanNumerals]).
  */
 object SpeechNormalizer {
     private val doubleQuotes = Regex("[“”„«»″]")
@@ -24,6 +25,9 @@ object SpeechNormalizer {
         var s = text.replace(doubleQuotes, "\"")
             .replace(singleQuotes, "'")
             .replace(noteMarker, "")
+        // v1.4.1 §2.4: before abbreviations ("Vol." keeps its dot) and Turkish numbers ("IV. Murat" → "4. Murat" →
+        // "dördüncü Murat").
+        s = RomanNumerals.normalize(s, language)
         for (e in patterns.getValue(language)) {
             s = e.regex.replace(s) { m ->
                 // "etc." at the end also ends the sentence: keep its period for prosody. Titles (Dr., Prof.)

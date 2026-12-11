@@ -3,6 +3,7 @@ package app.dinle.data.db
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -55,4 +56,23 @@ interface PronunciationRuleDao {
 
     @Query("DELETE FROM pronunciation_rules WHERE id = :id")
     suspend fun delete(id: Long)
+
+    /** v1.4.1: the global rules (no book) of one language, "tr" or "en". */
+    @Query("SELECT * FROM pronunciation_rules WHERE bookId IS NULL AND language = :language")
+    suspend fun globalRules(language: String): List<PronunciationRuleEntity>
+
+    @Insert
+    suspend fun insertAll(rules: List<PronunciationRuleEntity>): List<Long>
+
+    /**
+     * v1.4.1 §3.3: inserts the [candidates] (global rules of [language]) whose [key] no global rule of that language
+     * has yet, in one transaction, and returns how many it inserted. Existing rows are never changed.
+     */
+    @Transaction
+    suspend fun insertMissingGlobal(language: String, candidates: List<PronunciationRuleEntity>, key: (String) -> String): Int {
+        val present = globalRules(language).mapTo(HashSet()) { key(it.sourceText) }
+        val missing = candidates.filter { present.add(key(it.sourceText)) }
+        if (missing.isNotEmpty()) insertAll(missing)
+        return missing.size
+    }
 }
