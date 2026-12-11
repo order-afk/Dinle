@@ -1,0 +1,129 @@
+package app.dinle.ui.cast
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.dinle.core.cast.VoiceCastMode
+import app.dinle.core.model.BookId
+import app.dinle.core.model.BookLanguage
+import app.dinle.core.tts.EngineKind
+import app.dinle.data.Settings
+import app.dinle.data.cast.BookCast
+import app.dinle.data.cast.CastCharacter
+import app.dinle.data.cast.CastRepository
+import app.dinle.tts.PreviewAvailability
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/** What the Listening sheet's Voices section and the Voice cast screen show for one book. */
+data class VoiceCastUi(
+    /** Null until the first read, or when the book is gone. */
+    val cast: BookCast? = null,
+    val defaultMode: VoiceCastMode = VoiceCastMode.MULTI_VOICE,
+    val defaultSkipCues: Boolean = false,
+    /** The default Quality voice of the book's language: the narrator's voice unless it is picked here. */
+    val defaultNarratorVoice: Int = 0,
+    val preview: PreviewAvailability = PreviewAvailability.NO_VOICE,
+) {
+    val mode: VoiceCastMode get() = cast?.mode ?: VoiceCastMode.INHERIT
+    val effectiveMode: VoiceCastMode get() = mode.takeIf { it != VoiceCastMode.INHERIT } ?: defaultMode
+    val effectiveSkipCues: Boolean get() = cast?.skipCues ?: defaultSkipCues
+    val narratorVoice: Int get() = cast?.narrator?.voiceId ?: defaultNarratorVoice
+    val analyzing: Boolean get() = cast != null && !cast.analyzed
+    val characters: List<CastCharacter> get() = cast?.characters.orEmpty()
+}
+
+/**
+ * v1.5.0 spec §4: one book's voice cast, for the reader's Listening sheet and the Voice cast screen. Every write
+ * goes through [CastRepository] and then [onCastChanged], so a playing book is heard with the change from its current
+ * sentence on. Analysis runs through [analyze], outside this view model, so leaving the reader does not stop it.
+ */
+class VoiceCastViewModel(
+    private val repository: CastRepository,
+    settings: Flow<Settings>,
+    previewAvailability: Flow<PreviewAvailability>,
+    private val speak: suspend (text: String, voiceId: Int) -> Boolean,
+    private val releasePreview: suspend () -> Unit,
+    private val analyze: (BookId) -> Unit,
+    private val onCastChanged: () -> Unit,
+    private val bookId: BookId,
+    private val language: BookLanguage,
+) : ViewModel() {
+    val state: StateFlow<VoiceCastUi> =
+        combine(repository.observe(bookId), settings, previewAvailability) { cast, s, preview ->
+            VoiceCastUi(
+                cast = cast,
+                defaultMode = s.defaultVoiceCastMode,
+                defaultSkipCues = s.defaultSkipDramaSpeakerCues,
+                defaultNarratorVoice = s.voiceFor(EngineKind.QUALITY, language),
+                preview = preview,
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), VoiceCastUi())
+
+    private val _previewing = MutableStateFlow<Int?>(null)
+
+    /** The voice being previewed now, if any. */
+    val previewing: StateFlow<Int?> = _previewing.asStateFlow()
+    private var previewJob: Job? = null
+
+    /** Opening Voice cast asks for this book's analysis now, ahead of the background queue. */
+    fun analyzeIfNeeded() = analyze(bookId)
+
+    fun setMode(mode: VoiceCastMode) = write { repository.setMode(bookId, mode) }
+
+    fun setSkipCues(skip: Boolean) = write { repository.setSkipCues(bookId, skip) }
+
+    fun setNarratorVoice(voiceId: Int?) = write { repository.setNarratorVoice(bookId, voiceId) }
+
+    fun setCharacterVoice(characterId: Long, voiceId: Int) = write { repository.setCharacterVoice(characterId, voiceId) }
+
+    fun merge(fromId: Long, intoId: Long) = write { repository.merge(bookId, fromId, intoId) }
+
+    /** Locks and choices stay; the book is read again with the current analyzer. */
+    fun reanalyze() = write(thenAnalyze = true) { repository.markForReanalysis(bookId) }
+
+    fun reset() = write(thenAnalyze = true) { repository.reset(bookId) }
+
+    /** Speaks [name]'s sample line (or the narrator's, for a null name) in [voiceId]; a second tap waits its turn. */
+    fun preview(voiceId: Int, name: String?) {
+        if (previewJob?.isActive == true) return
+        previewJob = viewModelScope.launch {
+            _previewing.value = voiceId
+            try {
+                speak(PreviewLines.line(language, name), voiceId)
+            } finally {
+                _previewing.value = null
+            }
+        }
+    }
+
+    /** The Voice cast screen closed: free the engine its previews loaded. */
+    fun endPreviews() {
+        viewModelScope.launch {
+            previewJob?.join()
+            releasePreview()
+        }
+    }
+
+    private fun write(thenAnalyze: Boolean = false, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            block()
+            onCastChanged()
+            if (thenAnalyze) analyze(bookId)
+        }
+    }
+}
+
+/** Sample lines in the book's language (not the app's): a Turkish voice previews Turkish text. */
+internal object PreviewLines {
+    fun line(language: BookLanguage, name: String?): String = when (language) {
+        BookLanguage.EN -> if (name.isNullOrBlank()) "The evening was quiet, and the lamps were lit one by one along the street." else "Hello, I am $name."
+        BookLanguage.TR -> if (name.isNullOrBlank()) "Akşam sessizdi; sokak boyunca lambalar birer birer yandı." else "Merhaba, ben $name."
+    }
+}

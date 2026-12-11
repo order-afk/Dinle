@@ -55,6 +55,7 @@ import app.dinle.core.tts.EngineKind
 import app.dinle.data.AppLanguage
 import app.dinle.data.GovernorMode
 import app.dinle.ui.backup.BackupScreen
+import app.dinle.ui.cast.VoiceModeSegments
 import app.dinle.ui.common.DinleSheet
 import app.dinle.ui.common.SectionTitle
 import app.dinle.ui.common.SettingsGroup
@@ -96,6 +97,7 @@ fun SettingsScreen(
                     container.modelRepository,
                     container.playbackEngine::voiceChanged,
                     container.appLocaleController,
+                    container.playbackEngine::castChanged,
                 )
             }
         },
@@ -171,6 +173,21 @@ fun SettingsScreen(
                             SettingsSupporting(stringResource(R.string.settings_default_engine_help))
                             EngineSegments(s.engine, vm::setEngine, Modifier.padding(top = 12.dp))
                         }
+                    },
+                    {
+                        Column(Modifier.padding(16.dp)) {
+                            Text(stringResource(R.string.settings_default_voice_mode), style = MaterialTheme.typography.bodyLarge)
+                            SettingsSupporting(stringResource(R.string.settings_default_voice_mode_help))
+                            VoiceModeSegments(s.defaultVoiceCastMode, vm::setDefaultVoiceCastMode, Modifier.padding(top = 12.dp))
+                        }
+                    },
+                    {
+                        SettingsSwitchRow(
+                            stringResource(R.string.settings_skip_cues),
+                            stringResource(R.string.settings_skip_cues_help),
+                            s.defaultSkipDramaSpeakerCues,
+                            vm::setDefaultSkipCues,
+                        )
                     },
                     { SettingsSwitchRow(stringResource(R.string.settings_auto_eco), stringResource(R.string.settings_auto_eco_help), s.autoEco, vm::setAutoEco) },
                     {

@@ -101,6 +101,8 @@ import app.dinle.data.db.BookmarkKind
 import app.dinle.fonts.resolveReaderFont
 import app.dinle.playback.PlaybackEvent
 import app.dinle.playback.ResourceGovernor
+import app.dinle.ui.cast.VoiceCastScreen
+import app.dinle.ui.cast.voiceCastViewModel
 import app.dinle.ui.nav.ReaderJump
 import app.dinle.ui.pronunciation.BookPronunciationSheet
 import app.dinle.ui.reader.paging.PageSlice
@@ -350,15 +352,26 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
             )
         }
         ReaderSheet.Text -> TextThemeSheet(settings, vm, container.customFontRepository, onDismiss = { sheet = null })
-        ReaderSheet.Listening -> ListeningSheet(
-            listen, engine, settings.speed, voice, vm,
-            pronunciationRuleCount = ruleCount,
-            onOpenPronunciation = {
-                pronunciationSample = null
-                sheet = ReaderSheet.Pronunciation
-            },
-            onDismiss = { sheet = null },
-        )
+        ReaderSheet.Listening -> {
+            val castVm = book?.let { voiceCastViewModel(container, it) }
+            val cast = castVm?.state?.collectAsStateWithLifecycle()?.value
+            ListeningSheet(
+                listen, engine, settings.speed, voice, vm,
+                pronunciationRuleCount = ruleCount,
+                onOpenPronunciation = {
+                    pronunciationSample = null
+                    sheet = ReaderSheet.Pronunciation
+                },
+                onDismiss = { sheet = null },
+                cast = cast,
+                onVoiceMode = { castVm?.setMode(it) },
+                onOpenVoiceCast = { sheet = ReaderSheet.VoiceCast },
+            )
+        }
+        // v1.5.0: full screen over the reader; back returns to the Listening sheet it was opened from.
+        ReaderSheet.VoiceCast -> book?.let {
+            VoiceCastScreen(voiceCastViewModel(container, it), onDismiss = { sheet = ReaderSheet.Listening })
+        }
         ReaderSheet.Pronunciation -> book?.let {
             BookPronunciationSheet(container, it, pronunciationSample, onDismiss = { sheet = null })
         }
@@ -396,7 +409,7 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
     }
 }
 
-private enum class ReaderSheet { Search, Contents, Text, Listening, Pronunciation }
+private enum class ReaderSheet { Search, Contents, Text, Listening, Pronunciation, VoiceCast }
 
 /**
  * v1.4 §3.1: a change of page-flip mode while a chapter is shown lands the new view on the audible sentence (while

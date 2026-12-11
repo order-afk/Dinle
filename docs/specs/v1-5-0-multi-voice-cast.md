@@ -288,6 +288,12 @@ A pure function from (sentence, its spans, voices, narrator voice, skip-cues) to
   - Rows are ≥ 56 dp, wrap at 200%, and each is one TalkBack group with labelled actions.
 - **Settings, Listening section:** Default voice mode (Multi-voice / Single voice) and "Skip spoken character names in
   plays" (off).
+- **As built:**
+  - Voice cast opens from the Listening sheet and goes back to it.
+  - Tapping a row opens a voice picker with the ten Quality speakers, their traits, a preview each, and "Merge into…".
+    The narrator's picker adds "Follows your default voice" at the top.
+  - Previews speak a sample in the book's language, not the app's. They need a Quality voice and an idle player.
+  - Previews keep the engine loaded while voices are compared, and free it when Voice cast closes.
 - **Strings:** full EN/TR parity (the existing `StringResourcesTest` enforces it); no all-caps.
 
 ## 5. Tests
