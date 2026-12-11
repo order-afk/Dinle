@@ -2,6 +2,8 @@ package app.dinle.core.cast
 
 import app.dinle.core.model.BookLanguage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CastNamesTest {
@@ -62,5 +64,32 @@ class CastNamesTest {
             assertEquals(cue.length, CastNames.speakableCue(cue, BookLanguage.TR).length)
             assertEquals(cue.length, CastNames.speakableCue(cue, BookLanguage.EN).length)
         }
+    }
+
+    @Test
+    fun aSpeechPartThatStopsMidVerseIsClosedWithAPeriod() {
+        assertEquals("I shall th'effect of this good lesson keep.", CastNames.closedSpeech("I shall th'effect of this good lesson keep"))
+        assertEquals("For Hamlet, and the trifling of his favour.", CastNames.closedSpeech("For Hamlet, and the trifling of his favour,"))
+        assertEquals("\"Come in, Doctor Watson.\"", CastNames.closedSpeech("\"Come in, Doctor Watson,\""))
+        assertEquals("(Gel buraya.)", CastNames.closedSpeech("(Gel buraya)"))
+        assertEquals("Lovin'.", CastNames.closedSpeech("Lovin'")) // an elision is not a closing quote
+    }
+
+    @Test
+    fun aSpeechPartThatAlreadyEndsIsLeftAlone() {
+        listOf("No more but so?", "Farewell.", "Aboard, aboard!", "Hear me:", "So;", "Well...", "\"Is it?\"", "", "   ")
+            .forEach { assertEquals(it, it, CastNames.closedSpeech(it)) }
+    }
+
+    @Test
+    fun aDisplayPieceEndsASentenceOnlyOnASentenceMark() {
+        fun ends(s: String) = CastNames.endsSentence(s, 0, s.length)
+        assertTrue(ends("OPHELIA."))
+        assertTrue(ends("“Is she to be buried?” "))
+        assertTrue(ends("Well…"))
+        assertFalse(ends("“Come in, Dr. Watson,”"))
+        assertFalse(ends("LAERTES:"))
+        assertFalse(ends("lovin’"))
+        assertFalse(ends(""))
     }
 }

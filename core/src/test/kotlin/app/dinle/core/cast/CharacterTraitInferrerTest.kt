@@ -126,6 +126,22 @@ class CharacterTraitInferrerTest {
     }
 
     @Test
+    fun suatIsUnisexSoContextDecides() {
+        assertEquals(VoiceGender.UNKNOWN, traits("Suat", BookLanguage.TR).gender)
+        assertEquals(VoiceGender.FEMALE, traits("Suat Hanım", BookLanguage.TR).gender)
+        assertEquals(VoiceGender.MALE, traits("Suat Bey", BookLanguage.TR).gender)
+        assertEquals(VoiceGender.FEMALE, traits("Suat", BookLanguage.TR, TraitEvidence(femaleVotes = 2)).gender)
+    }
+
+    @Test
+    fun everyTurkishProseAdverbAndPronounIsStopped() {
+        val words = "Genç Sıra Sesi Sözü Yüzü Gözleri Ellerini Sonra Şimdi Artık Birden Hemen Nihayet Fakat Ancak " +
+            "Çünkü Bunun Onun Bütün Öyle Böyle Şöyle Yine Belki Zaten Sanki Tıpkı"
+        val tr = BookLanguage.TR.locale
+        words.split(' ').forEach { assertTrue(it, it.lowercase(tr) in CastLexicon.turkishProseStopWords) }
+    }
+
+    @Test
     fun theLexiconStaysUnderItsBudget() {
         val source = java.io.File("src/main/kotlin/app/dinle/core/cast/CastLexicon.kt")
         assertTrue(source.length() < 40_000)

@@ -64,6 +64,11 @@ class StringResourcesTest {
         }
     }
 
+    @Test fun v15NarratorHintExistsInBothLanguages() {
+        assertEquals(listOf("Not recommended for this language — tap to change"), en.getValue("cast_narrator_not_recommended").values)
+        assertEquals(listOf("Bu dil için önerilmez — değiştirmek için dokunun"), tr.getValue("cast_narrator_not_recommended").values)
+    }
+
     @Test fun v12KeysExistInBothLanguages() {
         listOf(
             "sentence_sheet_title", "contents_tab_bookmarks", "journal_quotes_title", "quotes_export", "pron_title",

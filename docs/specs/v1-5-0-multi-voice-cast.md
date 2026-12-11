@@ -250,10 +250,48 @@ locks are kept. Room stays at v5 and `TEXT_PIPELINE_VERSION` stays at 1.
     after `:`, after an opening quote or dash.
   - Turkish case and plural endings (`-lere -lara -leri -ları -deki -daki -den -dan -ten -tan`) are rejected on a stem
     of ≥ 3 letters that is not a known name.
-  - A Turkish prose stoplist (`Genç`, `Sıra`, `Sesi`, `Sözü`, `Yüzü`, `Gözleri`, `Ellerini`, `Sonra`, `Şimdi`, …)
-    ends a name. It is kept out of the drama cue check, so `GENÇ KIZ:` stays a cue.
+  - A Turkish prose stoplist ends a name:
+    - `Genç Sıra Sesi Sözü Yüzü Gözleri Ellerini`;
+    - `Sonra Şimdi Artık Birden Hemen Nihayet Fakat Ancak Çünkü`;
+    - `Bunun Onun Bütün Öyle Böyle Şöyle Yine Belki Zaten Sanki Tıpkı`, and similar words.
+
+    It is kept out of the drama cue check, so `GENÇ KIZ:` stays a cue.
 - **Lexicons** gained classic and Turkish literary casts, plus Turkish official titles. The source file stays under
   40 KB, and a test checks that.
+  - `Suat` is unisex in Turkish (female in *Eylül*, often male elsewhere), so it is in no gendered list.
+  - Its gender comes from a title (`Suat Hanım`/`Suat Bey`) or context, else it stays UNKNOWN.
+- **Sped-up lines after a cue (fix 7, Hamlet I.iii, `OPHELIA. No more but so?` and `OPHELIA. I shall th'effect of this
+  good lesson keep`).**
+  - **Ruled out.**
+    - Speed: every span is synthesized with the run's `SynthesisParams` and only the speaker id changed, so speed,
+      steps and language match the single-voice sentences.
+    - Text: the slice text reaches the engine whole. `th'effect` is only quote-normalized.
+  - **Root cause, in two parts.** The 8-char cue is shorter than `MIN_SEGMENT_CHARS`, so the Segmenter folds it into
+    the line after it, and multi-voice cuts that segment into two engine calls.
+    - The line goes to Supertonic alone: a few words (`No more but so?`) or a verse line with no sentence mark
+      (`…lesson keep`). Supertonic predicts one duration for each call, and such fragments come out hurried. The
+      single-voice path read them inside the longer `OPHELIA. …` utterance, so they were never heard alone there.
+    - The engine's trailing silence is trimmed from every buffer, and a voice change added only a 55 ms breath. So
+      the line began about 95 ms after the cue, against the 180 ms sentence gap everywhere else, and ran into it.
+  - **Fix.**
+    - A character's speech slice (not a cue, not narration) whose speech text does not end on `. ? ! : ; …` gets a
+      period in the engine string only, before any closing quote or bracket. A trailing comma or dash becomes that
+      period.
+    - A span that ends a sentence or is a spoken cue (`SpeechSpan.pauseAfter`) is followed by
+      `GapPolicy.SENTENCE_MS`, scaled by the user's pause setting, inside the multi-voice buffer. Other voice changes
+      keep the 55 ms breath.
+    - The ring key carries the pause scale for multi-voice buffers.
+  - **Scope.** Display text, offsets, GapPolicy, PacingPolicy and the single-voice/ECO path are unchanged.
+  - **Needs a phone:** the model-side duration behaviour can't be measured without the model. See §7 item 8.
+- **Narrator voice not recommended for the language (fix 8, Kuyucaklı Yusuf on Turkish voice 5).**
+  - When the narrator's effective voice (book lock, else the global default) has `autoCastEligible = false` for the
+    book's language, the Narrator row shows the caption "Not recommended for this language — tap to change" /
+    "Bu dil için önerilmez — değiştirmek için dokunun".
+  - Nothing is changed for the user, globally or for the book. Tapping the row opens the voice picker as before.
+  - The book's language is carried in `VoiceCastUi.language`, and `narratorNotRecommended` is derived from it.
+- **Re-analysis:** `castAnalyzerVersion` moves to 2 once over the first v1.5.0 build (VERSION 1), so books analysed on
+  devices are redone automatically and `isUserLocked` voices are kept. Fixes 7 and 8 change playback and UI only,
+  not analysis output, so no further bump is needed.
 
 ## 3. Phase 2: storage, background analysis, playback seam, backup
 
@@ -408,3 +446,7 @@ locks are kept. Room stays at v5 and `TEXT_PIPELINE_VERSION` stays at 1.
 6. Backup › Export, then a fresh install › Restore, then open the book: the locked voices and the mode are back after
    the analysis.
 7. TalkBack on Voice cast at 200% font: every row reads name, traits, lines and voice; nothing is clipped.
+8. Hamlet I.iii in Multi-voice: "Ophelia." in the narrator voice, a sentence-length pause, then "No more but so?" and
+   "I shall th'effect of this good lesson keep" at the same pace as Laertes' lines.
+9. A Turkish book with the global Turkish Quality voice set to 5: Voice cast's Narrator row shows the "not
+   recommended" caption. Choosing voice 8 there hides it, and the global setting still says voice 5.

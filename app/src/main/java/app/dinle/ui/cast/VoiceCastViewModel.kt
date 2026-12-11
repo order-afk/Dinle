@@ -3,6 +3,7 @@ package app.dinle.ui.cast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.dinle.core.cast.VoiceCastMode
+import app.dinle.core.cast.VoiceCatalog
 import app.dinle.core.model.BookId
 import app.dinle.core.model.BookLanguage
 import app.dinle.core.tts.EngineKind
@@ -31,11 +32,19 @@ data class VoiceCastUi(
     /** The default Quality voice of the book's language: the narrator's voice unless it is picked here. */
     val defaultNarratorVoice: Int = 0,
     val preview: PreviewAvailability = PreviewAvailability.NO_VOICE,
+    /** The book's language, which decides which voices are recommended. */
+    val language: BookLanguage = BookLanguage.EN,
 ) {
     val mode: VoiceCastMode get() = cast?.mode ?: VoiceCastMode.INHERIT
     val effectiveMode: VoiceCastMode get() = mode.takeIf { it != VoiceCastMode.INHERIT } ?: defaultMode
     val effectiveSkipCues: Boolean get() = cast?.skipCues ?: defaultSkipCues
     val narratorVoice: Int get() = cast?.narrator?.voiceId ?: defaultNarratorVoice
+
+    /**
+     * Device fix 8: the narrator reads in a voice never cast automatically for this language (Turkish voice 5 has a
+     * scraping noise), so the row says so. Nothing is changed for the user, globally or for the book.
+     */
+    val narratorNotRecommended: Boolean get() = !VoiceCatalog.profile(language, narratorVoice).autoCastEligible
     val analyzing: Boolean get() = cast != null && !cast.analyzed
     val characters: List<CastCharacter> get() = cast?.characters.orEmpty()
 }
@@ -64,6 +73,7 @@ class VoiceCastViewModel(
                 defaultSkipCues = s.defaultSkipDramaSpeakerCues,
                 defaultNarratorVoice = s.voiceFor(EngineKind.QUALITY, language),
                 preview = preview,
+                language = language,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), VoiceCastUi())
 

@@ -139,7 +139,8 @@ class SynthesisPipeline(
             } else {
                 null
             }
-            val key = PcmKey(profile, params, voicing)
+            // A multi-voice buffer holds its inner pauses, so the pause scale is part of what it was made with.
+            val key = PcmKey(profile, params, voicing, if (voicing.isNullOrEmpty()) 1f else run.pauseScale)
             var synthMs = -1L // stays -1 for ring hits and blank text: no sample, no rest
             val pcm = if (voicing == null) {
                 val text = speech.speakText(run.source.book, run.source.chapter(ref.chapterIndex), item.segment)
@@ -169,7 +170,7 @@ class SynthesisPipeline(
                     }
                     val started = clock()
                     // Same profile, a speaker id per span: never a reload (spec §1, zero ONNX reload).
-                    val out = SpeechSpanSynthesizer.synthesize(host, profile, params, voicing, run.sampleRate) { !isCurrent(run.epoch) }
+                    val out = SpeechSpanSynthesizer.synthesize(host, profile, params, voicing, run.sampleRate, run.pauseScale) { !isCurrent(run.epoch) }
                         ?: return
                     synthMs = clock() - started
                     out

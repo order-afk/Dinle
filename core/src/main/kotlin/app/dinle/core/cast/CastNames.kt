@@ -62,6 +62,37 @@ object CastNames {
         return out.toString()
     }
 
+    /**
+     * v1.5.0 device fix 7: a speech part sent to the engine on its own must end like a sentence. Supertonic predicts
+     * one duration for each call, and a fragment that stops mid-verse ("…this good lesson keep") or on a comma is given
+     * too little time and comes out rushed. So a closing period is added to the engine's string, before any closing
+     * quote or bracket, and a trailing comma or dash becomes that period. A part that already ends on `. ? ! : ; …` is
+     * returned as it is. This runs on the speech string only: the page and its offsets never see it.
+     */
+    fun closedSpeech(text: String): String {
+        var end = text.length
+        while (end > 0 && (text[end - 1] in SPEECH_CLOSERS || text[end - 1].isWhitespace())) end--
+        if (end == 0) return text
+        val last = text[end - 1]
+        if (last in SPEECH_STOPS) return text
+        val body = if (last in SOFT_ENDS) text.substring(0, end - 1).trimEnd() else text.substring(0, end)
+        return body + "." + text.substring(end)
+    }
+
+    /** Whether display text [start, end) ends a sentence (`.` `?` `!` `…`, then any closing quotes or brackets). */
+    fun endsSentence(text: CharSequence, start: Int, end: Int): Boolean {
+        var e = end
+        while (e > start && (text[e - 1] in DISPLAY_CLOSERS || text[e - 1].isWhitespace())) e--
+        return e > start && text[e - 1] in SENTENCE_MARKS
+    }
+
+    // Speech strings are normalized, so double quotes are already '"'. A plain ' is not a closer: it may be an elision.
+    private const val SPEECH_CLOSERS = "\"”»)]"
+    private const val SPEECH_STOPS = ".?!:;…"
+    private const val SOFT_ENDS = ",-—–"
+    private const val DISPLAY_CLOSERS = "\"”’'»)]"
+    private const val SENTENCE_MARKS = ".?!…"
+
     /** One char lowercased in the book's locale (Turkish I → ı), kept to one char so offsets stay. */
     private fun lowerOne(c: Char, language: BookLanguage): Char {
         val lower = c.toString().lowercase(language.locale)

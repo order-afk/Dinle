@@ -20,7 +20,7 @@ class SpeechSpanSynthesizerTest {
     private val clip = rate * 100 / 1000
 
     private suspend fun synth(vararg spans: SpeechSpan, cancelled: () -> Boolean = { false }) =
-        SpeechSpanSynthesizer.synthesize(host, profile, params, spans.toList(), rate, cancelled)
+        SpeechSpanSynthesizer.synthesize(host, profile, params, spans.toList(), rate, isCancelled = cancelled)
 
     @Test
     fun eachSpanIsOneCallOnTheSameProfileWithOnlyTheSpeakerChanged() = runTest {
@@ -34,6 +34,27 @@ class SpeechSpanSynthesizerTest {
     fun buffersAreJoinedWholeWithAGapAtEachVoiceChange() = runTest {
         val pcm = synth(SpeechSpan("A", 5), SpeechSpan("b", 0), SpeechSpan("C", 7))!!
         assertEquals(3 * clip + 2 * gap, pcm.size)
+    }
+
+    @Test
+    fun everySpanGetsTheRunsSpeedStepsAndLanguage() = runTest {
+        synth(SpeechSpan("Ophelia.", 0, isSpeakerCue = true, pauseAfter = true), SpeechSpan("No more but so?", 4), SpeechSpan("x", 9))
+        assertEquals(listOf(params.copy(voiceId = 0), params.copy(voiceId = 4), params.copy(voiceId = 9)), host.synthesized.map { it.second })
+    }
+
+    @Test
+    fun aSpokenCueIsFollowedByASentencePauseNotABreath() = runTest {
+        val pause = rate * GapPolicy.SENTENCE_MS / 1000
+        val pcm = synth(SpeechSpan("Ophelia.", 0, isSpeakerCue = true, pauseAfter = true), SpeechSpan("No more but so?", 4))!!
+        assertEquals(2 * clip + pause, pcm.size)
+    }
+
+    @Test
+    fun theSentencePauseFollowsTheUsersPauseScaleAndAlsoHoldsInOneVoice() = runTest {
+        val pcm = SpeechSpanSynthesizer.synthesize(
+            host, profile, params, listOf(SpeechSpan("Ophelia.", 4, pauseAfter = true), SpeechSpan("Good.", 4)), rate, pauseScale = 1.5f,
+        ) { false }!!
+        assertEquals(2 * clip + rate * (GapPolicy.SENTENCE_MS * 3 / 2) / 1000, pcm.size)
     }
 
     @Test

@@ -576,6 +576,7 @@
     <string name="cast_skip_cues_help">In a play, the name before each line is not read aloud. The page does not change, and the highlight still follows the line.</string>
     <string name="cast_narrator">Narrator</string>
     <string name="cast_narrator_default">Follows your default voice</string>
+    <string name="cast_narrator_not_recommended">Not recommended for this language — tap to change</string>
     <string name="cast_characters">Characters</string>
     <string name="cast_gender_female">Female</string>
     <string name="cast_gender_male">Male</string>

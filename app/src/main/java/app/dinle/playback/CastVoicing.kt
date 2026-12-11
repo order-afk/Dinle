@@ -6,8 +6,12 @@ import app.dinle.core.model.SegmentRef
 import app.dinle.core.model.TextSegment
 import app.dinle.core.tts.EngineKind
 
-/** One piece of a multi-voice sentence (v1.5.0 spec §3.3): the text the engine reads and the speaker it reads it in. */
-data class SpeechSpan(val text: String, val voiceId: Int, val isSpeakerCue: Boolean = false)
+/**
+ * One piece of a multi-voice sentence (v1.5.0 spec §3.3): the text the engine reads and the speaker it reads it in.
+ * [pauseAfter]: the piece ends a sentence or is a spoken cue, so the next piece follows after a sentence pause, not
+ * after the short breath of a voice change (device fix 7).
+ */
+data class SpeechSpan(val text: String, val voiceId: Int, val isSpeakerCue: Boolean = false, val pauseAfter: Boolean = false)
 
 /** What the producer knows about the sentence it is about to synthesize. */
 data class CastRequest(

@@ -566,6 +566,7 @@
     <string name="cast_skip_cues_help">Bir oyunda, her repliğin önündeki ad sesli okunmaz. Sayfa değişmez, vurgu yine repliği izler.</string>
     <string name="cast_narrator">Anlatıcı</string>
     <string name="cast_narrator_default">Varsayılan sesinizi izler</string>
+    <string name="cast_narrator_not_recommended">Bu dil için önerilmez — değiştirmek için dokunun</string>
     <string name="cast_characters">Karakterler</string>
     <string name="cast_gender_female">Kadın</string>
     <string name="cast_gender_male">Erkek</string>

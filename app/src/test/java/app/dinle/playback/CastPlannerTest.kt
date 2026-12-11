@@ -32,6 +32,9 @@ class CastPlannerTest {
             RawBlock(BlockKind.PARAGRAPH, "Good my lord."),
             RawBlock(BlockKind.PARAGRAPH, "FIRST CLOWN. Is she to be buried?"),
             RawBlock(BlockKind.PARAGRAPH, "KING HENRY V. [Aside.] Once more."),
+            // Hamlet I.iii, as one verse line per block: the cue shares the segment with Ophelia's words.
+            RawBlock(BlockKind.PARAGRAPH, "OPHELIA. No more but so?"),
+            RawBlock(BlockKind.PARAGRAPH, "OPHELIA. I shall th’effect of this good lesson keep"),
         ),
         BookLanguage.EN,
     )
@@ -39,6 +42,12 @@ class CastPlannerTest {
 
     private fun range(part: String, voice: Int, cue: Boolean = false): VoicedRange {
         val s = chapter.text.indexOf(part)
+        return VoicedRange(s, s + part.length, voice, cue)
+    }
+
+    /** [part] where it starts at the first occurrence of [anchor] (a cue that also appears earlier). */
+    private fun rangeAfter(anchor: String, part: String, voice: Int, cue: Boolean = false): VoicedRange {
+        val s = chapter.text.indexOf(anchor)
         return VoicedRange(s, s + part.length, voice, cue)
     }
 
@@ -53,6 +62,8 @@ class CastPlannerTest {
         range("FIRST CLOWN.", 8, cue = true), range("Is she to be buried?", 8),
         // The aside is the narrator's, so when it shares a sentence with the cue they merge into one narrator slice.
         range("KING HENRY V.", 9, cue = true), range("Once more.", 9),
+        rangeAfter("OPHELIA. No", "OPHELIA.", 4, cue = true), range("No more but so?", 4),
+        rangeAfter("OPHELIA. I shall", "OPHELIA.", 4, cue = true), range("I shall th’effect of this good lesson keep", 4),
     ).groupBy { SegmentRef(0, chapter.segmentIndexAt(it.start)) }
 
     private fun segmentOf(part: String): Int = chapter.segmentIndexAt(chapter.text.indexOf(part))
@@ -82,7 +93,7 @@ class CastPlannerTest {
     fun aQuoteAndItsNarrationAreTwoVoices() = runTest {
         val spans = planner().planOf(0)!!
         assertEquals(listOf(7, 1), spans.map { it.voiceId })
-        assertEquals("\"Come in, Doctor Watson,\"", spans[0].text) // normalized like any sentence
+        assertEquals("\"Come in, Doctor Watson.\"", spans[0].text) // normalized; a speech ending on a comma is closed (fix 7)
         assertEquals("said Holmes.", spans[1].text)
     }
 
@@ -116,7 +127,7 @@ class CastPlannerTest {
     @Test
     fun aSpokenCueIsReadByTheNarrator() = runTest {
         val spans = planner().planOf(1)!!
-        assertEquals(listOf(SpeechSpan("Hamlet.", 1, isSpeakerCue = true), SpeechSpan("To be, or not to be.", 9)), spans)
+        assertEquals(listOf(SpeechSpan("Hamlet.", 1, isSpeakerCue = true, pauseAfter = true), SpeechSpan("To be, or not to be.", 9, pauseAfter = true)), spans)
     }
 
     /** Spec §2.6: a spoken cue is announced by the narrator, never in the voice of the character it names. */
@@ -132,7 +143,7 @@ class CastPlannerTest {
     fun aSpokenCueFollowsANarratorLock() = runTest {
         cast = cast!!.copy(narratorVoice = 6)
         assertEquals(
-            listOf(SpeechSpan("Hamlet.", 6, isSpeakerCue = true), SpeechSpan("To be, or not to be.", 9)),
+            listOf(SpeechSpan("Hamlet.", 6, isSpeakerCue = true, pauseAfter = true), SpeechSpan("To be, or not to be.", 9, pauseAfter = true)),
             planner().planOf(1),
         )
     }
@@ -140,8 +151,8 @@ class CastPlannerTest {
     @Test
     fun aCueStandingAloneIsReadByTheNarratorAndTheNextSentenceByTheCharacter() = runTest {
         cast = cast!!.copy(narratorVoice = 6)
-        assertEquals(listOf(SpeechSpan("Ophelia.", 6, isSpeakerCue = true)), planner().planOf(3))
-        assertEquals(listOf(SpeechSpan("Good my lord.", 4)), planner().planOf(4))
+        assertEquals(listOf(SpeechSpan("Ophelia.", 6, isSpeakerCue = true, pauseAfter = true)), planner().planOf(3))
+        assertEquals(listOf(SpeechSpan("Good my lord.", 4, pauseAfter = true)), planner().planOf(4))
     }
 
     @Test
@@ -155,9 +166,40 @@ class CastPlannerTest {
     fun aCueInCapitalsIsSaidAsAWordAndThePageIsUntouched() = runTest {
         val before = chapter.text
         val spans = (setOf(segmentOf("FIRST CLOWN."), segmentOf("Is she"))).flatMap { planner().planOf(it)!! }
-        assertEquals(listOf(SpeechSpan("First Clown.", 1, isSpeakerCue = true), SpeechSpan("Is she to be buried?", 8)), spans)
+        assertEquals(listOf(SpeechSpan("First Clown.", 1, isSpeakerCue = true, pauseAfter = true), SpeechSpan("Is she to be buried?", 8, pauseAfter = true)), spans)
         assertEquals(before, chapter.text)
         assertTrue(chapter.text.contains("FIRST CLOWN."))
+    }
+
+    /** On-device (Hamlet I.iii): both lines right after "OPHELIA." came out hurried. */
+    @Test
+    fun ophelias_noMoreButSo_isItsOwnSentenceAfterAPausedCue() = runTest {
+        val i = segmentOf("OPHELIA. No more")
+        assertEquals("OPHELIA. No more but so?", chapter.text.substring(segmentAt(i).start, segmentAt(i).end))
+        val spans = planner().planOf(i)!!
+        assertEquals(
+            listOf(SpeechSpan("Ophelia.", 1, isSpeakerCue = true, pauseAfter = true), SpeechSpan("No more but so?", 4, pauseAfter = true)),
+            spans,
+        )
+    }
+
+    @Test
+    fun ophelias_verseLineEndingInKeep_isClosedWithAPeriodForTheEngineOnly() = runTest {
+        val before = chapter.text
+        val i = segmentOf("OPHELIA. I shall")
+        val spans = planner().planOf(i)!!
+        assertEquals(SpeechSpan("Ophelia.", 1, isSpeakerCue = true, pauseAfter = true), spans[0])
+        assertEquals(SpeechSpan("I shall th'effect of this good lesson keep.", 4), spans[1])
+        // The page and its offsets are untouched: the line still ends on "keep" there.
+        assertEquals(before, chapter.text)
+        assertTrue(chapter.text.substring(segmentAt(i).start, segmentAt(i).end).endsWith("lesson keep"))
+    }
+
+    @Test
+    fun narrationIsNeverGivenAClosingPeriod() = runTest {
+        val spans = planner().planOf(0)!!
+        assertEquals("said Holmes.", spans[1].text)
+        assertTrue(spans.none { it.text.endsWith(",.") })
     }
 
     @Test
@@ -165,16 +207,16 @@ class CastPlannerTest {
         val spans = (setOf(segmentOf("KING HENRY"), segmentOf("Once more"))).flatMap { planner().planOf(it)!! }
         assertEquals(1, spans[0].voiceId)
         assertTrue(spans[0].text, spans[0].text.startsWith("King Henry V"))
-        assertEquals(SpeechSpan("Once more.", 9), spans.last())
+        assertEquals(SpeechSpan("Once more.", 9, pauseAfter = true), spans.last())
     }
 
     @Test
     fun aSkippedCueIsNotRead() = runTest {
         defaults = defaults.copy(skipCues = true)
-        assertEquals(listOf(SpeechSpan("To be, or not to be.", 9)), planner().planOf(1))
+        assertEquals(listOf(SpeechSpan("To be, or not to be.", 9, pauseAfter = true)), planner().planOf(1))
         defaults = defaults.copy(skipCues = false)
         cast = cast!!.copy(skipCues = true) // the book's own setting wins
-        assertEquals(listOf(SpeechSpan("To be, or not to be.", 9)), planner().planOf(1))
+        assertEquals(listOf(SpeechSpan("To be, or not to be.", 9, pauseAfter = true)), planner().planOf(1))
     }
 
     @Test

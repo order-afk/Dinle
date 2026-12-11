@@ -56,6 +56,19 @@ class MultiVoicePlaybackTest {
     }
 
     @Test
+    fun everySpanIsReadAtTheSameSpeedAsTheSingleVoiceSentencesAroundIt() = runTest {
+        settings = settings.copy(speed = 1.3f)
+        val engine = engine(4)
+        engine.play(FakeBook.id, SegmentRef(0, 0))
+        runCurrent()
+        val calls = host.synthesized.map { it.second }
+        assertEquals(5, calls.size)
+        // Speed, steps and language are the run's for the cue, the line and the plain sentences alike.
+        assertEquals(1, calls.map { it.copy(voiceId = 0) }.distinct().size)
+        assertEquals(1.3f, calls.first().speed)
+    }
+
+    @Test
     fun theSingleVoicePathAcquiresAsOftenAsTheMultiVoiceOne() = runTest {
         val engine = engine(4, cast = CastVoicing.NONE)
         engine.play(FakeBook.id, SegmentRef(0, 0))

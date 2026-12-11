@@ -121,6 +121,31 @@ class VoiceCastViewModelTest {
         assertEquals(1, changed)
     }
 
+    /** On-device (Kuyucaklı Yusuf): the global Turkish default was voice 5, never cast automatically for Turkish. */
+    @Test
+    fun aNarratorVoiceNotRecommendedForTheLanguageIsFlaggedAndLeftAsItIs() = runTest {
+        settings.value = Settings().withVoice(EngineKind.QUALITY, BookLanguage.TR, 5)
+        val flagged = vm.state.first { it.cast != null && it.defaultNarratorVoice == 5 }
+        assertEquals(BookLanguage.TR, flagged.language)
+        assertEquals(5, flagged.narratorVoice)
+        assertTrue(flagged.narratorNotRecommended)
+        // Nothing was changed for the user: the setting and the book still say voice 5.
+        assertEquals(5, settings.value.voiceFor(EngineKind.QUALITY, BookLanguage.TR))
+        assertNull(flagged.cast?.narrator)
+        assertEquals(0, changed)
+        vm.setNarratorVoice(8)
+        assertFalse(vm.state.first { it.cast?.narrator?.voiceId == 8 }.narratorNotRecommended)
+    }
+
+    @Test
+    fun aRecommendedNarratorVoiceShowsNoHint() = runTest {
+        settings.value = Settings().withVoice(EngineKind.QUALITY, BookLanguage.TR, 6)
+        assertFalse(vm.state.first { it.cast != null && it.defaultNarratorVoice == 6 }.narratorNotRecommended)
+        // English voice 5 is fine for English: the hint follows the book's language, not the voice number.
+        assertFalse(VoiceCastUi(defaultNarratorVoice = 5, language = BookLanguage.EN).narratorNotRecommended)
+        assertTrue(VoiceCastUi(defaultNarratorVoice = 5, language = BookLanguage.TR).narratorNotRecommended)
+    }
+
     @Test
     fun theNarratorCanBePickedAndHandedBackToTheDefault() = runTest {
         analyse()

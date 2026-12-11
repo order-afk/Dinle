@@ -146,6 +146,7 @@ fun VoiceCastScreen(vm: VoiceCastViewModel, onDismiss: () -> Unit) {
                             onPick = { picking = NARRATOR },
                             onPreview = { vm.preview(ui.narratorVoice, null) },
                             onMerge = null,
+                            hint = if (ui.narratorNotRecommended) stringResource(R.string.cast_narrator_not_recommended) else null,
                         )
                     }
                     item { SectionTitle(stringResource(R.string.cast_characters)) }
@@ -281,6 +282,8 @@ private fun CastRow(
     onPreview: () -> Unit,
     onMerge: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    /** A short caption under the detail (a voice not recommended for the book's language); the row stays tappable. */
+    hint: String? = null,
 ) {
     val previewLabel = stringResource(R.string.cast_preview_voice, name)
     val mergeLabel = stringResource(R.string.cast_merge)
@@ -303,6 +306,7 @@ private fun CastRow(
             Column(Modifier.weight(1f)) {
                 Text(name, style = MaterialTheme.typography.bodyLarge)
                 Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
             }
             Text(
                 stringResource(R.string.voice_number, voiceId),

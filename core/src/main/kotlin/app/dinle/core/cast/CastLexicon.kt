@@ -60,7 +60,7 @@ internal object CastLexicon {
             "nesrin nevin nezihe nihal nilüfer nur nuran nurhan pakize pembe perihan rabia rana rukiye sabiha safiye",
             "saliha selma semra sevda sevgi sevim seyhan sibel songül suna şükran şule tülay tülin türkan ümran yasemin",
             "yıldız zehra zekiye zeliha zerrin zeynep zübeyde züleyha",
-            "muazzez şahinde bihter firdevs füsun seniha münevver nalan suat peyker günseli nurten nurdan gülden",
+            "muazzez şahinde bihter firdevs füsun seniha münevver nalan peyker günseli nurten nurdan gülden",
         )
     }
 
@@ -207,6 +207,7 @@ internal object CastLexicon {
             "genç sıra sesi sözü yüzü gözleri ellerini artık hemen birden yine gene bütün herkes kimse hepsi öbürü öteki",
             "bunu şunu onu bana sana ona bize size buna şuna oraya burada orada nereye dışarı içeri galiba herhalde acaba",
             "demek peki tamam haydi hadi elbette tabii zaten bile asıl gerçekten yalnız sadece oysa halbuki üstelik",
+            "sonra şimdi nihayet fakat ancak çünkü bunun onun öyle böyle şöyle belki sanki tıpkı",
         )
     }
 
