@@ -28,6 +28,9 @@ data class PronunciationMatch(val start: Int, val end: Int, val rule: Pronunciat
  *
  * Matches are whole words: a source that starts (ends) with a letter or digit only matches where the text has no
  * letter or digit just before (after) it. Unicode-aware, so "Hamlet'in", "(Ophelia)" and Turkish letters work.
+ * v1.4.1 §3.1: an abbreviation-shaped source (it ends with "." and holds a letter or digit: "e.g.", "vb.", "et al.")
+ * also needs a non-word character or the end after it, so "e.g." never matches inside "e.g.x". A symbol-only source
+ * ("&", "%") keeps matching anywhere, as before.
  * Case-insensitive folding is per character, so offsets never shift: Turkish maps I→ı and İ→i, every other language
  * maps both to i. Precedence at one position: book rules over global ones, then the longest source, then a
  * case-sensitive rule over a folded one, then the earlier rule in the list.
@@ -51,7 +54,11 @@ class PronunciationReplacer(rules: List<PronunciationRule>, private val language
                 val key = if (rule.caseSensitive) c else fold(c)
                 node = node.children.getOrPut(key) { Node() }
             }
-            val candidate = Terminal(rule, source.length, order, startsWord = isWordChar(source[0]), endsWord = isWordChar(source.last()))
+            val candidate = Terminal(
+                rule, source.length, order,
+                startsWord = isWordChar(source[0]),
+                endsWord = isWordChar(source.last()) || isAbbreviation(source),
+            )
             if (node.terminal == null || candidate.beats(node.terminal!!)) node.terminal = candidate
             if (!rule.isBookScoped) node.hasGlobal = true
             added++
@@ -66,7 +73,11 @@ class PronunciationReplacer(rules: List<PronunciationRule>, private val language
         var copied = 0
         scan(text) { match ->
             val sb = out ?: StringBuilder(text.length + 16).also { out = it }
-            sb.append(text, copied, match.start).append(match.rule.replacement.trim())
+            val replacement = match.rule.replacement.trim()
+            sb.append(text, copied, match.start).append(replacement)
+            // v1.4.1 §3.1: "…, etc." ending the sentence also ends it when spoken; keep its period for prosody, as the
+            // normalizer does for its own abbreviations.
+            if (match.end == text.length && isAbbreviation(match.rule.source.trim()) && !endsSentence(replacement)) sb.append('.')
             copied = match.end
         }
         val sb = out ?: return text
@@ -171,6 +182,11 @@ class PronunciationReplacer(rules: List<PronunciationRule>, private val language
     }
 
     companion object {
+        /** "e.g.", "vb.", "a.k.a.", "et al.": a dot-terminated source with a word in it needs a boundary after it. */
+        private fun isAbbreviation(source: String): Boolean = source.isNotEmpty() && source.last() == '.' && source.any(::isWordChar)
+
+        private fun endsSentence(replacement: String): Boolean = replacement.lastOrNull()?.let { it in ".!?…" } ?: false
+
         /** No rules: every call returns its input. */
         val NONE: PronunciationReplacer = PronunciationReplacer(emptyList(), BookLanguage.EN)
 

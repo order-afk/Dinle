@@ -163,4 +163,64 @@ class PronunciationReplacerTest {
         assertSame(year, r.apply(year))
         assertEquals("üç kez", r.apply("3 kez"))
     }
+
+    // --- v1.4.1 §3.1: dot-terminated sources ------------------------------------------------------------------------
+
+    @Test fun dotTerminatedSourceMatchesBeforeSpaceCommaAndBracket() {
+        val r = en(rule("e.g.", "for example"), rule("etc.", "et cetera"))
+        assertEquals("for example Hamlet", r.apply("e.g. Hamlet"))
+        assertEquals("for example, Hamlet", r.apply("e.g., Hamlet"))
+        assertEquals("(et cetera)", r.apply("(etc.)"))
+        assertEquals("and so on, et cetera.", r.apply("and so on, etc."))
+    }
+
+    @Test fun dotTerminatedSourceDoesNotMatchBeforeAWordCharacter() {
+        val r = en(rule("e.g.", "for example"))
+        val glued = "e.g.x and e.g.5"
+        assertSame(glued, r.apply(glued))
+    }
+
+    @Test fun dotTerminatedSourceDoesNotMatchInsideAWord() {
+        val r = tr(rule("vb.", "ve benzeri"))
+        val inside = "avb. şeyler"
+        assertSame(inside, r.apply(inside))
+        assertEquals("kitaplar ve benzeri şeyler", r.apply("kitaplar vb. şeyler"))
+    }
+
+    @Test fun turkishAbbreviationBeforeAHeading() {
+        val r = tr(rule("bkz.", "bakınız"))
+        assertEquals("bakınız Bölüm 2", r.apply("bkz. Bölüm 2"))
+        assertEquals("(bakınız Bölüm 2)", r.apply("(bkz. Bölüm 2)"))
+        // Turkish case folding: "BKZ." matches a case-insensitive rule.
+        assertEquals("bakınız Bölüm 2", r.apply("BKZ. Bölüm 2"))
+    }
+
+    @Test fun multiWordAndMultiDotAbbreviations() {
+        val r = en(rule("et al.", "et alia"), rule("a.k.a.", "also known as"))
+        assertEquals("Smith et alia, 2020", r.apply("Smith et al., 2020"))
+        assertEquals("Hamlet, also known as the Dane", r.apply("Hamlet, a.k.a. the Dane"))
+        val glued = "et al.x"
+        assertSame(glued, r.apply(glued))
+    }
+
+    @Test fun symbolOnlySourceStillMatchesAnywhere() {
+        // Unchanged from v1.2: no boundary is needed around a source without a word character.
+        val r = en(rule("&", "and"))
+        assertEquals("RandD", r.apply("R&D"))
+    }
+
+    @Test fun apostropheSuffixAfterAnAbbreviationStillMatches() {
+        // A Turkish suffix after an apostrophe is not a word character next to the dot.
+        val r = tr(rule("vb.", "ve benzeri"))
+        assertEquals("ve benzeri'ni", r.apply("vb.'ni"))
+    }
+
+    @Test fun abbreviationEndingTheSentenceKeepsItsPeriod() {
+        val r = en(rule("etc.", "et cetera"), rule("Dr.", "Doctor."))
+        assertEquals("Apples, pears, et cetera.", r.apply("Apples, pears, etc."))
+        // Mid-sentence the dot belonged to the abbreviation only.
+        assertEquals("et cetera and more", r.apply("etc. and more"))
+        // A replacement that already ends a sentence gets no second period.
+        assertEquals("Ask the Doctor.", r.apply("Ask the Dr."))
+    }
 }
