@@ -128,9 +128,10 @@ Invariant: `autoCastEligible` ⇔ score ≥ 3.0. All ten voices stay selectable 
   - EN: said, asked, replied, whispered, shouted, murmured, answered, cried, exclaimed, added (with their forms);
   - TR: dedi, sordu, yanıtladı, fısıldadı, bağırdı, mırıldandı, ekledi, söyledi, cevapladı (with diye/ki).
 
-  The verb must stand next to a speaker:
+  The verb must stand next to a speaker, with at most two lowercase words between them (`dedi sonunda Ali`):
   - a proper name of 1–3 capitalised tokens, with an optional title (`Mr.`, `Lady`, `Ali Bey`, `Ayşe Hanım`);
-  - a title noun (`the old man`);
+  - a capitalised title, with an optional English article (`said the Captain`); a lowercase descriptor
+    (`the old man`) is not a speaker in v1.5.0;
   - in EN, a pronoun (he/she), resolved to the latest attributed speaker of that gender.
 
   Turkish possessive suffixes after an apostrophe are dropped (`Ali'ye` → `Ali`).
@@ -157,9 +158,10 @@ Invariant: `autoCastEligible` ⇔ score ≥ 3.0. All ten voices stay selectable 
 - **Order of evidence:**
   1. a gendered title or kin word in the name;
   2. the given name;
-  3. descriptor nouns seen next to the name;
-  4. EN pronoun votes (he/him/his vs she/her/hers in the narration around the character's attributed lines, a
-     two-vote margin).
+  3. EN pronoun votes: subject `he`/`she` in the narration of a paragraph whose one speaker is the character, and
+     `he said`/`she said` resolutions, with a two-vote margin.
+
+  An age word just before the name (`old Jolyon`, `little Pip`) adds an age hint.
 
   No evidence gives `UNKNOWN`. Age defaults to `ADULT`.
 - **Case.** Words are lowercased with the book's locale, so `İSMAİL`/`IŞIK` fold the Turkish way.
@@ -190,7 +192,8 @@ traits. A lock with no match is kept with count 0. The assigner then fills the r
 A pure function from (sentence, its spans, voices, narrator voice, skip-cues) to ordered slices
 `(displayStart, displayEnd, voiceId, isSpeakerCue)`.
 - Gaps between spans are narrator.
-- Adjacent slices with the same voice merge; a spoken cue merges with the narration around it.
+- Slices with no letter or digit are dropped. Same-voice slices with only punctuation or space between them merge,
+  so a quote split by a dash is one call; a narrator-read cue stays separate from the speech that follows it.
 - A skipped cue is dropped.
 
 ## 3. Phase 2: storage, background analysis, playback seam, backup
