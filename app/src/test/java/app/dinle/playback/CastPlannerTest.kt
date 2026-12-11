@@ -28,6 +28,8 @@ class CastPlannerTest {
             RawBlock(BlockKind.PARAGRAPH, "“Come in, Dr. Watson,” said Holmes."),
             RawBlock(BlockKind.PARAGRAPH, "HAMLET. To be, or not to be."),
             RawBlock(BlockKind.PARAGRAPH, "The fog lay thick over the street."),
+            RawBlock(BlockKind.PARAGRAPH, "OPHELIA."),
+            RawBlock(BlockKind.PARAGRAPH, "Good my lord."),
         ),
         BookLanguage.EN,
     )
@@ -42,6 +44,9 @@ class CastPlannerTest {
     private val ranges = mapOf(
         SegmentRef(0, 0) to listOf(quote),
         SegmentRef(0, 1) to listOf(range("HAMLET.", 9, cue = true), range("To be, or not to be.", 9)),
+        // A cue standing alone in its own sentence, then the speech in the next one.
+        SegmentRef(0, 3) to listOf(range("OPHELIA.", 4, cue = true)),
+        SegmentRef(0, 4) to listOf(range("Good my lord.", 4)),
     )
 
     private var cast: PlaybackCast? = PlaybackCast(VoiceCastMode.INHERIT, null, null, ranges)
@@ -103,6 +108,37 @@ class CastPlannerTest {
     fun aSpokenCueIsReadByTheNarrator() = runTest {
         val spans = planner().planOf(1)!!
         assertEquals(listOf(SpeechSpan("HAMLET.", 1, isSpeakerCue = true), SpeechSpan("To be, or not to be.", 9)), spans)
+    }
+
+    /** Spec §2.6: a spoken cue is announced by the narrator, never in the voice of the character it names. */
+    @Test
+    fun aSpokenCueTakesTheNarratorVoiceNotTheCharacters() = runTest {
+        val spans = planner().planOf(1)!!
+        val cue = spans.single { it.isSpeakerCue }
+        assertEquals(1, cue.voiceId) // the narrator (request.narratorVoice)
+        assertTrue(spans.filterNot { it.isSpeakerCue }.all { it.voiceId == 9 }) // then Hamlet's voice for the line
+    }
+
+    @Test
+    fun aSpokenCueFollowsANarratorLock() = runTest {
+        cast = cast!!.copy(narratorVoice = 6)
+        assertEquals(
+            listOf(SpeechSpan("HAMLET.", 6, isSpeakerCue = true), SpeechSpan("To be, or not to be.", 9)),
+            planner().planOf(1),
+        )
+    }
+
+    @Test
+    fun aCueStandingAloneIsReadByTheNarratorAndTheNextSentenceByTheCharacter() = runTest {
+        cast = cast!!.copy(narratorVoice = 6)
+        assertEquals(listOf(SpeechSpan("OPHELIA.", 6, isSpeakerCue = true)), planner().planOf(3))
+        assertEquals(listOf(SpeechSpan("Good my lord.", 4)), planner().planOf(4))
+    }
+
+    @Test
+    fun aSkippedCueStandingAloneLeavesASilentSentence() = runTest {
+        defaults = defaults.copy(skipCues = true)
+        assertEquals(emptyList<SpeechSpan>(), planner().planOf(3))
     }
 
     @Test
