@@ -21,6 +21,9 @@ import app.dinle.data.repository.BookmarkRepository
 import app.dinle.data.repository.PronunciationRepository
 import app.dinle.data.repository.ReadingStatsRepository
 import app.dinle.data.repository.ShelfRepository
+import app.dinle.fonts.CustomFontRepository
+import app.dinle.fonts.CustomFontValidator
+import app.dinle.fonts.TypefaceProbe
 import app.dinle.importer.EpubImporter
 import app.dinle.importer.ModelImporter
 import app.dinle.locale.AppLocaleController
@@ -59,6 +62,15 @@ class AppContainer(context: Context) {
     val bookRepository: BookRepository by lazy { BookRepository(database.bookDao()) }
     val positionRepository: PositionRepository by lazy { PositionRepository(database.positionDao(), appScope) }
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(appContext) }
+    /** v1.4 spec §4.2: imported reader fonts; the import staging lives in the cache, emptied by DinleApp at start. */
+    val customFontRepository: CustomFontRepository by lazy {
+        CustomFontRepository(
+            fontsDir = File(appContext.filesDir, "fonts"),
+            tempDir = File(appContext.cacheDir, "font_import"),
+            settings = settingsRepository,
+            validator = CustomFontValidator(probe = TypefaceProbe::canLoad),
+        )
+    }
     val shelfRepository: ShelfRepository by lazy { ShelfRepository(database.shelfDao()) }
     val readingStatsRepository: ReadingStatsRepository by lazy { ReadingStatsRepository(database.readingSessionDao()) }
 
@@ -96,6 +108,7 @@ class AppContainer(context: Context) {
             epubImporter = epubImporter,
             contentHashBackfill = contentHashBackfill,
             settingsRepository = settingsRepository,
+            fontRepository = customFontRepository,
             positionRepository = positionRepository,
             playback = playback,
             appVersion = BuildConfig.VERSION_NAME,

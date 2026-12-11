@@ -1,6 +1,7 @@
 package app.dinle.core.backup
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -141,6 +142,15 @@ class BackupCodecTest {
         assertTrue(text.contains("\"author\":null"))
     }
 
+    /**
+     * Pinned from the v1.3 encoder before the v1.4 schema additions (readerPreferences, customFonts): data without
+     * them must keep serializing byte-identically, so a v1.3 export and its hash never move.
+     */
+    @Test
+    fun v13ShapedDataKeepsItsPayloadHash() {
+        assertEquals(V13_PAYLOAD_SHA256, BackupCodec.payloadSha256(envelope.data))
+    }
+
     @Test
     fun encodeIsStableAndIgnoresGivenHash() {
         val first = BackupCodec.encode(envelope)
@@ -247,5 +257,19 @@ class BackupCodecTest {
 
         val emptyPrefs = ok(handMade(JsonObject(mapOf("preferences" to JsonObject(emptyMap())))))
         assertEquals(BackupPreferences(), emptyPrefs.data.preferences)
+        assertNull(emptyPrefs.data.readerPreferences)
+        assertTrue(emptyPrefs.data.customFonts.isEmpty())
+    }
+
+    @Test
+    fun v13ShapedDataWritesNoV14Keys() {
+        val text = BackupCodec.encode(envelope)
+        assertFalse(text.contains("readerPreferences"))
+        assertFalse(text.contains("customFonts"))
+    }
+
+    private companion object {
+        /** payloadSha256 of [envelope]'s data as the v1.3 encoder (commit 005e75f) wrote it. */
+        const val V13_PAYLOAD_SHA256: String = "7280901856df1a8fb96626e163569385617dd5145c04d40147952ee5b3494abb"
     }
 }

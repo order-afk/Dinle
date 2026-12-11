@@ -4,9 +4,11 @@ import app.dinle.core.backup.BackupBook
 import app.dinle.core.backup.BackupBookShelf
 import app.dinle.core.backup.BackupBookmark
 import app.dinle.core.backup.BackupChapter
+import app.dinle.core.backup.BackupCustomFont
 import app.dinle.core.backup.BackupData
 import app.dinle.core.backup.BackupPreferences
 import app.dinle.core.backup.BackupPronunciationRule
+import app.dinle.core.backup.BackupReaderPreferences
 import app.dinle.core.backup.BackupReadingSession
 import app.dinle.core.backup.BackupShelf
 import app.dinle.core.backup.Local
@@ -54,7 +56,16 @@ data class SnapshotResult(val data: BackupData, val skippedBooks: Int)
  */
 object BackupSnapshot {
 
-    fun toBackupData(rows: RoomRows, preferences: BackupPreferences?): SnapshotResult {
+    /**
+     * [readerPreferences] and [customFonts] are v1.4's (spec §7.1); left at their defaults the payload is exactly
+     * v1.3's, byte for byte.
+     */
+    fun toBackupData(
+        rows: RoomRows,
+        preferences: BackupPreferences?,
+        readerPreferences: BackupReaderPreferences? = null,
+        customFonts: List<BackupCustomFont> = emptyList(),
+    ): SnapshotResult {
         val m = Mapped(rows)
         return SnapshotResult(
             data = BackupData(
@@ -65,6 +76,8 @@ object BackupSnapshot {
                 readingSessions = m.sessions.map { it.value },
                 pronunciationRules = m.rules.map { it.value },
                 preferences = preferences,
+                readerPreferences = readerPreferences,
+                customFonts = customFonts,
             ),
             skippedBooks = rows.books.count { it.contentHash == null },
         )

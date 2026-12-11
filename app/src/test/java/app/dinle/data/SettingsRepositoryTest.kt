@@ -3,7 +3,9 @@ package app.dinle.data
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import app.dinle.core.model.BookLanguage
 import app.dinle.core.tts.EngineKind
@@ -15,6 +17,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -155,5 +159,108 @@ class SettingsRepositoryTest {
         assertEquals(LibraryViewMode.SPINES, low.libraryViewMode)
         withRepository(file) { repo -> repo.update { it.copy(dailyGoalMinutes = 999) } }
         assertEquals(180, withRepository(file) { it.settings.first() }.dailyGoalMinutes)
+    }
+
+    // ---- v1.4 spec §6: reader preferences ----
+
+    @Test
+    fun readerPreferencesDefaults() { // also what a v1.3 install reads
+        val file = File(tmp.root, "settings.preferences_pb")
+        val s = withRepository(file) { it.settings.first() }
+        assertEquals(PageFlipMode.VERTICAL, s.pageFlipMode)
+        assertEquals("builtin:literata", s.fontId)
+        assertTrue(s.brightnessAuto)
+        assertEquals(0.6f, s.lightBrightness)
+        assertEquals(0.3f, s.darkBrightness)
+        assertTrue(s.brightnessStripExpanded)
+    }
+
+    @Test
+    fun readerPreferencesRoundTrip() {
+        val file = File(tmp.root, "settings.preferences_pb")
+        withRepository(file) { repo ->
+            repo.update {
+                it.copy(
+                    pageFlipMode = PageFlipMode.HORIZONTAL,
+                    fontId = "custom:" + "ab".repeat(32),
+                    brightnessAuto = false,
+                    lightBrightness = 0.85f,
+                    darkBrightness = 0.05f,
+                    brightnessStripExpanded = false,
+                )
+            }
+        }
+        val s = withRepository(file) { it.settings.first() }
+        assertEquals(PageFlipMode.HORIZONTAL, s.pageFlipMode)
+        assertEquals("custom:" + "ab".repeat(32), s.fontId)
+        assertFalse(s.brightnessAuto)
+        assertEquals(0.85f, s.lightBrightness)
+        assertEquals(0.05f, s.darkBrightness)
+        assertFalse(s.brightnessStripExpanded)
+    }
+
+    @Test
+    fun readerPreferencesUseTheSpecKeys() { // the keys are a contract (spec §6): backups and old installs rely on them
+        val file = File(tmp.root, "settings.preferences_pb")
+        withStore(file) { store ->
+            store.edit {
+                it[stringPreferencesKey("page_flip_mode")] = "HORIZONTAL"
+                it[stringPreferencesKey("font_id")] = "builtin:alice"
+                it[booleanPreferencesKey("brightness_auto")] = false
+                it[floatPreferencesKey("light_brightness")] = 0.7f
+                it[floatPreferencesKey("dark_brightness")] = 0.2f
+                it[booleanPreferencesKey("brightness_strip_expanded")] = false
+            }
+        }
+        val s = withRepository(file) { it.settings.first() }
+        assertEquals(PageFlipMode.HORIZONTAL, s.pageFlipMode)
+        assertEquals("builtin:alice", s.fontId)
+        assertFalse(s.brightnessAuto)
+        assertEquals(0.7f, s.lightBrightness)
+        assertEquals(0.2f, s.darkBrightness)
+        assertFalse(s.brightnessStripExpanded)
+    }
+
+    @Test
+    fun brightnessIsClampedOnWrite() {
+        val file = File(tmp.root, "settings.preferences_pb")
+        withRepository(file) { repo -> repo.update { it.copy(lightBrightness = 0f, darkBrightness = 7f) } }
+        val stored = withStore(file) { it.data.first() }
+        assertEquals(0.01f, stored[floatPreferencesKey("light_brightness")])
+        assertEquals(1.0f, stored[floatPreferencesKey("dark_brightness")])
+        withRepository(file) { repo -> repo.update { it.copy(lightBrightness = Float.NaN, darkBrightness = -0.5f) } }
+        val s = withRepository(file) { it.settings.first() }
+        assertEquals(0.6f, s.lightBrightness) // NaN is the default
+        assertEquals(0.01f, s.darkBrightness)
+    }
+
+    @Test
+    fun brightnessIsClampedOnRead() {
+        val file = File(tmp.root, "settings.preferences_pb")
+        withStore(file) { store ->
+            store.edit {
+                it[floatPreferencesKey("light_brightness")] = 0f
+                it[floatPreferencesKey("dark_brightness")] = Float.NaN
+            }
+        }
+        val s = withRepository(file) { it.settings.first() }
+        assertEquals(0.01f, s.lightBrightness)
+        assertEquals(0.3f, s.darkBrightness)
+        withStore(file) { store -> store.edit { it[floatPreferencesKey("light_brightness")] = 3.5f } }
+        assertEquals(1.0f, withRepository(file) { it.settings.first() }.lightBrightness)
+    }
+
+    @Test
+    fun anUnknownPageFlipModeIsVertical() {
+        val file = File(tmp.root, "settings.preferences_pb")
+        withStore(file) { store -> store.edit { it[stringPreferencesKey("page_flip_mode")] = "SCROLL3D" } }
+        assertEquals(PageFlipMode.VERTICAL, withRepository(file) { it.settings.first() }.pageFlipMode)
+    }
+
+    @Test
+    fun anyFontIdIsKeptAsIs() { // resolution, not storage, falls back to Literata
+        val file = File(tmp.root, "settings.preferences_pb")
+        withRepository(file) { repo -> repo.update { it.copy(fontId = "builtin:gone_in_v2") } }
+        assertEquals("builtin:gone_in_v2", withRepository(file) { it.settings.first() }.fontId)
     }
 }

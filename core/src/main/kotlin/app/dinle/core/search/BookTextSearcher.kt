@@ -1,0 +1,201 @@
+package app.dinle.core.search
+
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+/** One chapter's display text, as the searcher needs it; [text] is `ChapterText.text`, so offsets are positions. */
+data class SearchChapter(val chapterIndex: Int, val title: String, val text: String)
+
+/**
+ * A match at `[charOffset, charOffset + matchLength)` of the chapter's text. [snippet] is the cleaned-up context
+ * shown in a result row; `[snippetMatchStart, snippetMatchStart + snippetMatchLength)` is the match inside it.
+ */
+data class SearchHit(
+    val chapterIndex: Int,
+    val chapterTitle: String,
+    val charOffset: Int,
+    val matchLength: Int,
+    val snippet: String,
+    val snippetMatchStart: Int,
+    val snippetMatchLength: Int,
+)
+
+/** The hits in reading order; [capped] is true when at least one further match exists beyond the last hit. */
+data class SearchResult(val hits: List<SearchHit>, val capped: Boolean) {
+    companion object {
+        val EMPTY: SearchResult = SearchResult(emptyList(), capped = false)
+    }
+}
+
+/**
+ * A one-to-one, locale-free fold for search (spec §13.4).
+ *
+ * Every char maps to exactly one char, so an offset in the folded text is the same offset in the original and a hit
+ * needs no mapping back. That rules out `String.lowercase()`, which can change the length (`İ` → `i̇`) and, under a
+ * Turkish locale, maps `I` to `ı`. Turkish diacritics are dropped so a reader without a Turkish keyboard still finds
+ * `ışık` by typing `isik`.
+ */
+object TurkishFold {
+    /** The folded form of [c]; any whitespace becomes a plain space, so a query's space matches a line break. */
+    fun fold(c: Char): Char = when (c) {
+        'İ', 'I', 'ı', 'i', 'Î', 'î' -> 'i'
+        'Ş', 'ş' -> 's'
+        'Ğ', 'ğ' -> 'g'
+        'Ü', 'ü', 'Û', 'û' -> 'u'
+        'Ö', 'ö' -> 'o'
+        'Ç', 'ç' -> 'c'
+        'Â', 'â' -> 'a'
+        else -> if (c.isWhitespace()) ' ' else c.lowercaseChar()
+    }
+
+    /** [s] folded char by char; the result has the same length as [s]. */
+    fun fold(s: String): String {
+        val out = CharArray(s.length)
+        for (i in s.indices) out[i] = fold(s[i])
+        return String(out)
+    }
+}
+
+/**
+ * Offline full-text search over a book's chapters (spec §13.4).
+ *
+ * Chapters are loaded one at a time through the caller's `load`, so only one chapter's text plus its folded copy is
+ * in memory at once (beyond what the caller caches). The search is cancellable between chapters and every
+ * [CHECK_EVERY_CHARS] characters inside one, so a new query typed by the reader stops the old scan promptly.
+ */
+class BookTextSearcher(
+    private val maxHits: Int = MAX_HITS,
+    private val snippetRadius: Int = 40,
+) {
+    /**
+     * Searches chapters `0 until chapterCount` in order. A chapter `load` returns null for (unreadable) is skipped.
+     * Matches do not overlap. Stops after [maxHits] hits; `capped` is set only when one more match exists, so a book
+     * with exactly [maxHits] matches is not reported as "200+".
+     */
+    suspend fun search(query: String, chapterCount: Int, load: suspend (Int) -> SearchChapter?): SearchResult {
+        val needle = normalizeQuery(query)
+        if (needle.length < MIN_QUERY_CHARS) return SearchResult.EMPTY
+        val hits = ArrayList<SearchHit>()
+        for (index in 0 until chapterCount) {
+            currentCoroutineContext().ensureActive()
+            val chapter = load(index) ?: continue
+            val folded = foldCancellable(chapter.text)
+            var from = 0
+            var nextCheck = CHECK_EVERY_CHARS
+            while (true) {
+                val at = folded.indexOf(needle, from)
+                if (at < 0) break
+                if (hits.size >= maxHits) return SearchResult(hits, capped = true)
+                hits += hitAt(chapter, at, needle.length)
+                from = at + needle.length
+                if (from >= nextCheck) {
+                    currentCoroutineContext().ensureActive()
+                    nextCheck = from + CHECK_EVERY_CHARS
+                }
+            }
+        }
+        return SearchResult(hits, capped = false)
+    }
+
+    /** Trims, collapses whitespace runs to one space and folds, so the query compares with folded text directly. */
+    fun normalizeQuery(query: String): String {
+        val out = StringBuilder(query.length)
+        for (c in query) {
+            val f = TurkishFold.fold(c)
+            if (f != ' ') {
+                out.append(f)
+            } else if (out.isNotEmpty() && out[out.length - 1] != ' ') {
+                out.append(' ')
+            }
+        }
+        if (out.isNotEmpty() && out[out.length - 1] == ' ') out.setLength(out.length - 1)
+        return out.toString()
+    }
+
+    private suspend fun foldCancellable(text: String): String {
+        val out = CharArray(text.length)
+        for (i in text.indices) {
+            if (i > 0 && i % CHECK_EVERY_CHARS == 0) currentCoroutineContext().ensureActive()
+            out[i] = TurkishFold.fold(text[i])
+        }
+        return String(out)
+    }
+
+    private fun hitAt(chapter: SearchChapter, start: Int, length: Int): SearchHit {
+        val snip = Snippets.around(chapter.text, start, start + length, snippetRadius)
+        return SearchHit(
+            chapterIndex = chapter.chapterIndex,
+            chapterTitle = chapter.title,
+            charOffset = start,
+            matchLength = length,
+            snippet = snip.text,
+            snippetMatchStart = snip.matchStart,
+            snippetMatchLength = snip.matchLength,
+        )
+    }
+
+    companion object {
+        const val MIN_QUERY_CHARS: Int = 2
+        const val MAX_HITS: Int = 200
+        private const val CHECK_EVERY_CHARS: Int = 65_536
+    }
+}
+
+/** The context shown around one match: whitespace collapsed, cut at word boundaries, `…` where text was cut. */
+internal object Snippets {
+    data class Snippet(val text: String, val matchStart: Int, val matchLength: Int)
+
+    private const val ELLIPSIS: Char = '…'
+
+    fun around(text: String, start: Int, end: Int, radius: Int): Snippet {
+        var from = (start - radius).coerceAtLeast(0)
+        var to = (end + radius).coerceAtMost(text.length)
+        // Mid-word on the left: drop the partial word, unless the whole window is one word (then cut hard).
+        if (from > 0 && !text[from - 1].isWhitespace()) {
+            var i = from
+            while (i < start && !text[i].isWhitespace()) i++
+            if (i < start) from = i
+        }
+        if (to < text.length && !text[to].isWhitespace()) {
+            var j = to
+            while (j > end && !text[j - 1].isWhitespace()) j--
+            if (j > end) to = j
+        }
+        val body = StringBuilder(to - from)
+        var matchStart = 0
+        var matchEnd = 0
+        for (i in from until to) {
+            // The match starts and ends on non-whitespace (the query is trimmed), so these land on real chars.
+            if (i == start) matchStart = body.length
+            if (i == end) matchEnd = body.length
+            val c = text[i]
+            if (!c.isWhitespace()) {
+                body.append(c)
+            } else if (body.isNotEmpty() && body[body.length - 1] != ' ') {
+                body.append(' ')
+            }
+        }
+        if (end == to) matchEnd = body.length
+        if (body.isNotEmpty() && body[body.length - 1] == ' ') body.setLength(body.length - 1)
+        val cutLeft = hasTextBefore(text, from)
+        val cutRight = hasTextAfter(text, to)
+        val prefix = if (cutLeft) 1 else 0
+        val snippet = buildString(body.length + 2) {
+            if (cutLeft) append(ELLIPSIS)
+            append(body)
+            if (cutRight) append(ELLIPSIS)
+        }
+        return Snippet(snippet, matchStart + prefix, matchEnd - matchStart)
+    }
+
+    // Only real text counts as cut: a chapter that merely starts or ends with whitespace gets no ellipsis.
+    private fun hasTextBefore(text: String, from: Int): Boolean {
+        for (i in from - 1 downTo 0) if (!text[i].isWhitespace()) return true
+        return false
+    }
+
+    private fun hasTextAfter(text: String, to: Int): Boolean {
+        for (i in to until text.length) if (!text[i].isWhitespace()) return true
+        return false
+    }
+}

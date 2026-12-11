@@ -15,8 +15,14 @@ object BackupFormat {
     const val JSON_EXTENSION: String = ".dinle.json"
     const val ZIP_EXTENSION: String = ".dinle.zip"
 
-    /** `[0-9a-f]{64}`: the only form of contentHash the app writes or accepts. */
+    /** `[0-9a-f]{64}`: the only form of contentHash (and of a custom font's sha256) the app writes or accepts. */
     val CONTENT_HASH: Regex = Regex("^[0-9a-f]{64}$")
+
+    /** Custom-font file extensions (v1.4): taken from the font's magic bytes at import, never from its name. */
+    val FONT_EXTENSIONS: Set<String> = setOf("ttf", "otf")
+
+    /** Largest custom font accepted anywhere (import, backup entry, restore): 15 MiB, spec v1.4 §4.2. */
+    const val FONT_MAX_BYTES: Long = 15L * 1024 * 1024
 
     /** BookId is the first 16 hex chars of the content hash (PLAN §2.2), so a pending row gets the id its EPUB will have. */
     fun bookIdFor(contentHash: String): String = contentHash.take(16)
@@ -45,6 +51,13 @@ data class BackupData(
     val pronunciationRules: List<BackupPronunciationRule> = emptyList(),
     /** Null when the export left preferences out (never today) or the file had none. */
     val preferences: BackupPreferences? = null,
+    /** v1.4 reader settings; null for a v1.3 file. Written only when non-null, so v1.3-shaped data hashes as before. */
+    val readerPreferences: BackupReaderPreferences? = null,
+    /**
+     * v1.4 custom fonts (metadata only; the files travel as `fonts/<sha256>.<ext>` in a .dinle.zip). Empty for a v1.3
+     * file. Written only when non-empty; at most one entry per sha256 (the first wins on both encode and decode).
+     */
+    val customFonts: List<BackupCustomFont> = emptyList(),
 )
 
 /** A chapter skeleton: lets a pending book show progress and keeps saved offsets meaningful before its EPUB returns. */
@@ -155,4 +168,32 @@ data class BackupPreferences(
     val engine: String? = null,
     /** Speaker ids by "QUALITY"/"ECO" then language tag, e.g. {"QUALITY": {"en": 1, "tr": 0}}. */
     val voices: Map<String, Map<String, Int>> = emptyMap(),
+)
+
+/**
+ * v1.4 reader preferences (spec v1.4 §7.1). Like [BackupPreferences], a null field is left untouched on restore. The
+ * codec checks only JSON types; value ranges (brightness 0.01..1.0, known enum names, font ids) are :app's job.
+ */
+data class BackupReaderPreferences(
+    /** PageFlipMode.name: VERTICAL or HORIZONTAL. */
+    val pageFlipMode: String? = null,
+    /** "builtin:<name>" or "custom:<sha256>"; an id this device cannot resolve falls back to Literata. */
+    val fontId: String? = null,
+    val brightnessAuto: Boolean? = null,
+    /** Reader window brightness for Paper and Sepia. */
+    val lightBrightness: Double? = null,
+    /** Reader window brightness for Night and Black. */
+    val darkBrightness: Double? = null,
+)
+
+/**
+ * One row of `filesDir/fonts/index.json`, minus its device-local addedAt. [sha256] is the font file's full SHA-256
+ * (64 lowercase hex) and names its archive entry; [ext] is one of [BackupFormat.FONT_EXTENSIONS]; [byteSize] is
+ * 0..[BackupFormat.FONT_MAX_BYTES].
+ */
+data class BackupCustomFont(
+    val sha256: String,
+    val displayName: String,
+    val ext: String,
+    val byteSize: Long,
 )

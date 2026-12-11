@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -25,6 +26,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -34,10 +37,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.unit.dp
 import app.dinle.R
 import app.dinle.core.model.BlockKind
@@ -84,25 +83,18 @@ fun ReaderBlock(
     onTap: (localOffset: Int) -> Unit,
     /** v1.2: long-press on a sentence (opens its actions); TalkBack gets it as a custom action on the block's first one. */
     onLongPress: (localOffset: Int) -> Unit = {},
+    /**
+     * v1.4 HORIZONTAL: false leaves taps and long-presses to the page's single gesture detector (a press there is a
+     * page turn, a chrome toggle or a long-press, never a sentence tap). The TalkBack custom action stays.
+     */
+    gesturesEnabled: Boolean = true,
+    /** v1.4: false for a LIST_ITEM fragment that continues on a new page; its 20 dp bullet column stays empty. */
+    showBullet: Boolean = true,
+    /** v1.4 HORIZONTAL: where the block's Text sits, so the page can hit-test a long-press against [onLayout]'s result. */
+    onTextPositioned: ((LayoutCoordinates) -> Unit)? = null,
 ) {
-    val style = remember(kind, bookStyle) {
-        when (kind) {
-            // Literata stops at SemiBold (spec §5.1).
-            BlockKind.HEADING -> bookStyle.copy(
-                fontWeight = FontWeight.SemiBold,
-                fontSize = bookStyle.fontSize * 1.3f,
-                lineHeight = bookStyle.lineHeight * 1.3f,
-            )
-            BlockKind.QUOTE -> bookStyle.copy(fontStyle = FontStyle.Italic)
-            BlockKind.PREFORMATTED -> bookStyle.copy(
-                fontFamily = FontFamily.Monospace,
-                fontSize = bookStyle.fontSize * 0.9f,
-                lineHeight = bookStyle.lineHeight * 0.9f,
-                hyphens = Hyphens.None,
-            )
-            BlockKind.PARAGRAPH, BlockKind.LIST_ITEM -> bookStyle
-        }
-    }
+    // Shared with the paginator's measurer (spec §3.2), so pages are measured with the style they are drawn with.
+    val style = remember(kind, bookStyle) { readerBlockStyle(kind, bookStyle) }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val colors = LocalReaderColors.current
     val savedBar = MaterialTheme.colorScheme.primary
@@ -120,9 +112,9 @@ fun ReaderBlock(
         if (fadeTracker.fading != null) fade.animateTo(0f, tween(DurationShort))
     }
 
-    var textModifier = Modifier
-        .fillMaxWidth()
-        .pointerInput(text) {
+    var textModifier = Modifier.fillMaxWidth()
+    if (gesturesEnabled) {
+        textModifier = textModifier.pointerInput(text) {
             detectTapGestures(
                 onLongPress = { pos ->
                     layout?.let {
@@ -133,6 +125,9 @@ fun ReaderBlock(
                 onTap = { pos -> layout?.let { onTap(it.getOffsetForPosition(pos)) } },
             )
         }
+    }
+    if (onTextPositioned != null) textModifier = textModifier.onGloballyPositioned(onTextPositioned)
+    textModifier = textModifier
         .semantics { customActions = listOf(CustomAccessibilityAction(actionsLabel) { longPress(0); true }) }
         .drawBehind {
             val l = layout ?: return@drawBehind
@@ -183,7 +178,11 @@ fun ReaderBlock(
             .then(if (kind == BlockKind.HEADING) Modifier.padding(bottom = with(density) { (style.lineHeight * 0.25f).toDp() }) else Modifier),
     ) {
         if (kind == BlockKind.LIST_ITEM) {
-            Text("•", style = bookStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(20.dp))
+            if (showBullet) {
+                Text("•", style = bookStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(20.dp))
+            } else {
+                Spacer(Modifier.width(20.dp))
+            }
         }
         Text(
             text,

@@ -1,9 +1,15 @@
 package app.dinle.ui.reader
 
+import android.os.SystemClock
 import android.util.Log
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.dinle.core.epub.BookIndexer
+import app.dinle.core.epub.EpubArchive
+import app.dinle.core.epub.TocNavigation
+import app.dinle.core.epub.TocNode
 import app.dinle.core.model.Book
 import app.dinle.core.model.BookId
 import app.dinle.core.model.BookLanguage
@@ -17,10 +23,11 @@ import app.dinle.core.tts.PlaybackState
 import app.dinle.core.tts.PlaybackStatus
 import app.dinle.core.tts.SleepTimer
 import app.dinle.data.BookRepository
-import app.dinle.data.InstalledModel
-import app.dinle.data.ReaderTheme
 import app.dinle.data.ChapterTextCache
+import app.dinle.data.InstalledModel
+import app.dinle.data.PageFlipMode
 import app.dinle.data.PositionRepository
+import app.dinle.data.ReaderTheme
 import app.dinle.data.Settings
 import app.dinle.data.SettingsRepository
 import app.dinle.data.db.BookmarkEntity
@@ -32,7 +39,21 @@ import app.dinle.playback.PlaybackEngine
 import app.dinle.playback.PlaybackEvent
 import app.dinle.playback.ProfileResolver
 import app.dinle.ui.nav.ReaderJump
+import app.dinle.ui.reader.paging.CompletedSentence
+import app.dinle.ui.reader.paging.PageSlice
+import app.dinle.ui.reader.paging.PageTurn
+import app.dinle.ui.reader.paging.SentenceClock
+import app.dinle.ui.reader.paging.SplitSentenceTurnScheduler
+import app.dinle.ui.reader.paging.anchorAfterSettle
+import app.dinle.ui.reader.paging.firstSentenceStartOn
+import app.dinle.ui.reader.paging.modeSwitchAnchor
+import app.dinle.ui.reader.paging.pageBlocks
+import app.dinle.ui.reader.paging.segmentAtBlockOffset
+import app.dinle.ui.reader.paging.segmentOnPage
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -47,6 +68,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 
 data class ReaderUiState(
     val book: Book? = null,
@@ -126,6 +150,27 @@ class ReaderViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
+    /** v1.4 rc2 §13.4: in-book search; chapter texts come from the cache without entering its LRU. */
+    val search: BookSearch = BookSearch(viewModelScope, { _state.value.book }, { book, index -> cache.read(book, index) })
+
+    /**
+     * v1.4 rc3 §14.1: the Contents tree: the EPUB's own table of contents, else the flat spine list without textless
+     * covers. Null while it loads; the sheet then shows the flat fallback. Read-only: positions stay spine offsets.
+     */
+    private val _contents = MutableStateFlow<List<TocNode>?>(null)
+    val contents: StateFlow<List<TocNode>?> = _contents.asStateFlow()
+
+    /**
+     * v1.4.0 polish: the spine index of the book's cover page, once spine 0 is known to be a textless item before the
+     * first text whose picture decodes; null otherwise. Shown only by stepping back from the first real chapter.
+     */
+    private val _cover = MutableStateFlow<Int?>(null)
+    val cover: StateFlow<Int?> = _cover.asStateFlow()
+
+    /** Reads the cover picture's bytes (EPUB image, else the extracted thumbnail); set with [cover]. */
+    @Volatile private var coverSource: (() -> ByteArray?)? = null
+    private var coverDecode: Deferred<ImageBitmap?>? = null
+
     /** A jump asked for before the book finished loading (the reader opened from a saved quote). */
     private var pendingJump: ReaderJump? = null
 
@@ -138,7 +183,34 @@ class ReaderViewModel(
     /** Where an unreadable chapter was being opened, so "Try again" returns to that offset. */
     private var failedOffset: Int = 0
 
+    /**
+     * v1.4 §3.3: the reading place in the displayed chapter, a chapter offset. Set by every load (the restore
+     * offset), then by the view: the first sentence of a page the user or the voice turned to (HORIZONTAL), the line
+     * at the restore gap (VERTICAL). Re-pagination and mode switches land on it. UI state only, never persisted; this
+     * Activity-scoped ViewModel already outlives rotation, so it needs no saved-state copy.
+     */
+    var anchorOffset: Int = 0
+        private set
+
+    /**
+     * v1.4 rc2 §13.1: the audible time spent in the current sentence and the calibrated reading rate. One of each per
+     * reader, so the calibration survives chapter changes and page-flip mode switches. Touched on the main thread
+     * only (the listen collector below and the pager's effects).
+     */
+    private val sentenceClock = SentenceClock()
+    private val turnScheduler = SplitSentenceTurnScheduler()
+
+    /** The sentence [sentenceClock] last saw, so a pager that runs ahead of the collector never reads a stale time. */
+    private var clockRef: SegmentRef? = null
+
     init {
+        // §13.1: feed the clock every state (and speed), from the start, independent of the book load below.
+        viewModelScope.launch {
+            combine(listen, settingsRepository.settings.map { it.speed }.distinctUntilChanged(), ::Pair).collect { (l, speed) ->
+                clockRef = l.current
+                sentenceClock.onState(l.status, l.current, speed, SystemClock.elapsedRealtime())?.let(::calibrate)
+            }
+        }
         viewModelScope.launch {
             val stored = books.book(bookId)?.takeIf { opensInReader(books.isEpubMissing(bookId)) }
             if (stored == null) {
@@ -146,10 +218,23 @@ class ReaderViewModel(
                 return@launch
             }
             val book = importer.reindexIfStale(stored)
+            // §14.1: parsed once per book off the main thread; a broken TOC yields the flat fallback, never a crash.
+            val tree = async {
+                val toc = withContext(Dispatchers.IO) {
+                    runCatching { books.filePath(bookId)?.let { BookIndexer.toc(File(it), book.chapters) } }.getOrNull()
+                }
+                TocNavigation.contentsTree(book.chapters, toc.orEmpty())
+            }
+            launch { _contents.value = tree.await() }
+            val coverCheck = async { runCatching { detectCover(book) }.getOrNull() }
             // Settings › "Follow audio" is the default each time a book opens; a drag still turns it off.
             val followDefault = settingsRepository.settings.first().followAudio
             _state.update { it.copy(follow = followDefault) }
             saved = positions.observe(bookId).first()
+            // Known before the first chapter shows, so page 1 of the first chapter already has its way back to the
+            // cover; a slow check finishes later (the pager is keyed on it, so it never slips a page).
+            _cover.value = withTimeoutOrNull(FIRST_OPEN_TOC_WAIT_MS) { coverCheck.await() }
+            launch { _cover.value = coverCheck.await() }
             // While this book plays, the reader opens where the voice is, not where the last debounced write was.
             val playing = listen.value.current?.takeIf { listen.value.engaged }
             val jump = pendingJump?.takeIf { it.chapterIndex in book.chapters.indices }
@@ -161,7 +246,18 @@ class ReaderViewModel(
                 loadAt(book, playing)
             } else {
                 val position = saved?.takeIf { it.chapterIndex in book.chapters.indices }
-                load(book, position?.chapterIndex ?: 0, position?.charOffset ?: 0)
+                if (position != null) {
+                    // A position on a textless spine item (an older version opened the blank cover) lands on text.
+                    val (chapterIndex, charOffset) = ReadableChapters.landing(book.chapters, position.chapterIndex, position.charOffset)
+                    load(book, chapterIndex, charOffset)
+                } else {
+                    // §14.1 first open: skip a textless cover to the first real text. Nothing is written, and a saved
+                    // position (above) always wins. The tree gets 500 ms; after that the flat rule decides.
+                    val opening = withTimeoutOrNull(FIRST_OPEN_TOC_WAIT_MS) { tree.await() }
+                        ?: TocNavigation.contentsTree(book.chapters, emptyList())
+                    val (chapterIndex, charOffset) = TocNavigation.firstOpenPosition(book.chapters, opening)
+                    load(book, chapterIndex, charOffset)
+                }
             }
             launch { positions.observe(bookId).collect { saved = it } }
             launch { listen.collect { followChapter(it) } }
@@ -178,31 +274,43 @@ class ReaderViewModel(
             viewModelScope.launch { load(book, index, failedOffset) }
             return
         }
-        if (index == st.chapterIndex) return
+        // The cover page is shown when asked for ("Previous chapter" from the first chapter); other textless items
+        // give way to the nearest text.
+        val target = if (index == _cover.value) index else ReadableChapters.landing(book.chapters, index)
+        if (target == st.chapterIndex) return
         // Browsing to another chapter while listening is a manual departure: stop following.
-        if (listen.value.active) _state.update { it.copy(follow = false) } else write(index, 0, PositionSource.JUMP)
-        viewModelScope.launch { load(book, index, 0) }
+        if (listen.value.active) _state.update { it.copy(follow = false) } else write(target, 0, PositionSource.JUMP)
+        viewModelScope.launch { load(book, target, 0) }
     }
 
     /** Tap → segment; tapping the selected segment again clears the selection. */
     fun onTap(blockIndex: Int, localOffset: Int) {
         val chapter = _state.value.chapter ?: return
-        val block = chapter.blocks.getOrNull(blockIndex) ?: return
-        val seg = chapter.segmentIndexAt(block.start + localOffset)
-        if (seg < 0 || chapter.segments[seg].blockIndex != blockIndex) return
+        val seg = segmentAtBlockOffset(chapter, blockIndex, localOffset) ?: return
         _state.update { it.copy(selectedSegment = if (it.selectedSegment == seg) null else seg) }
     }
 
     /** v1.2: long-press → that sentence becomes the anchor (Play starts there) and its action sheet opens. */
     fun onLongPress(blockIndex: Int, localOffset: Int) {
         val chapter = _state.value.chapter ?: return
-        val block = chapter.blocks.getOrNull(blockIndex) ?: return
-        val seg = chapter.segmentIndexAt(block.start + localOffset)
-        if (seg < 0 || chapter.segments[seg].blockIndex != blockIndex) return
+        val seg = segmentAtBlockOffset(chapter, blockIndex, localOffset) ?: return
         _state.update { it.copy(selectedSegment = seg, actionSegment = seg) }
     }
 
     fun closeSentenceActions() = _state.update { it.copy(actionSegment = null) }
+
+    /**
+     * v1.4 rc2 §13.2 "Listen from here": play from sentence [segmentIndex] of the displayed chapter. The index comes
+     * from the long-press (`segmentAtBlockOffset`), so a paragraph continued from the previous page names the right
+     * sentence. It is §3.1 rule 1 (the anchor wins), and the reader follows the voice from there.
+     */
+    fun listenFrom(segmentIndex: Int) {
+        val st = _state.value
+        val chapter = st.chapter ?: return
+        if (segmentIndex !in chapter.segments.indices) return
+        _state.update { it.copy(selectedSegment = null, actionSegment = null, follow = true) }
+        controller.play(bookId, SegmentRef(st.chapterIndex, segmentIndex))
+    }
 
     /** v1.2: the long-pressed sentence's text (copy, pronunciation preview). */
     fun sentenceText(segmentIndex: Int): String? {
@@ -268,6 +376,20 @@ class ReaderViewModel(
         )
     }
 
+    /**
+     * v1.4 rc3 §14.1: a Contents tree entry, in both modes and also within the shown chapter. Like a chapter pick it is
+     * a manual departure while listening (follow off, "Return to audio") and a JUMP position otherwise; unlike a
+     * search hit or a bookmark it selects no sentence.
+     */
+    fun openContentsEntry(chapterIndex: Int, charOffset: Int) {
+        val book = _state.value.book ?: return
+        if (chapterIndex !in book.chapters.indices) return
+        // A book's own TOC may list its blank cover; that entry opens the first text after it.
+        val (index, offset) = if (chapterIndex == _cover.value) chapterIndex to 0 else ReadableChapters.landing(book.chapters, chapterIndex, charOffset)
+        if (listen.value.active) _state.update { it.copy(follow = false) } else write(index, offset, PositionSource.JUMP)
+        viewModelScope.launch { load(book, index, offset) }
+    }
+
     /** Called 800 ms after a user scroll settles, and on Activity stop if a scroll is still unsaved (§3.1). */
     fun onViewportSettled(viewport: Viewport) {
         val chapter = _state.value.chapter ?: return
@@ -276,6 +398,97 @@ class ReaderViewModel(
         val spoken = lastSpoken(chapter)
         if (spoken != null && spoken in VisibleBlocks(chapter, viewport.visibleBlocks)) return
         write(_state.value.chapterIndex, anchorOffset(chapter, viewport), PositionSource.MANUAL)
+    }
+
+    /**
+     * v1.4 §3.1: swiping left past the first page opens the previous chapter at its last page. Same semantics as
+     * [openChapter]: a manual departure while listening (follow off), otherwise a JUMP position, here at the start of
+     * the chapter's last sentence. The anchor is the chapter end, which every pagination puts on its last page.
+     */
+    fun openChapterAtEnd(index: Int) {
+        val st = _state.value
+        val book = st.book ?: return
+        if (index !in book.chapters.indices || st.error != null) return
+        // Going backwards, a textless spine item gives way to the readable chapter before it.
+        val cover = _cover.value
+        val target = if (ReadableChapters.canShow(book.chapters, index, cover)) index else ReadableChapters.previous(book.chapters, index, cover) ?: return
+        if (target == st.chapterIndex) return
+        val listening = listen.value.active
+        if (listening) _state.update { it.copy(follow = false) }
+        viewModelScope.launch {
+            val chapter = load(book, target, Int.MAX_VALUE) ?: return@launch
+            if (!listening) write(target, chapter.segments.lastOrNull()?.start ?: 0, PositionSource.JUMP)
+        }
+    }
+
+    /**
+     * v1.4 §3.3: the VERTICAL list reports the sentence at its restore gap. Ignored while a restore is pending (the
+     * list has not been positioned yet, or it belongs to the chapter being left).
+     */
+    fun onVerticalAnchor(chapterIndex: Int, offset: Int) {
+        val st = _state.value
+        if (st.chapter == null || st.chapterIndex != chapterIndex || st.restore != null) return
+        anchorOffset = offset
+    }
+
+    /** v1.4 §3.3: the pager settled on [pageIndex] of [slices] (any settle: user, voice or landing). */
+    fun onPageShown(chapterIndex: Int, slices: List<PageSlice>, pageIndex: Int) {
+        val st = _state.value
+        val chapter = st.chapter ?: return
+        if (st.chapterIndex != chapterIndex || st.restore != null) return
+        anchorOffset = anchorAfterSettle(chapter, slices, pageIndex, anchorOffset)
+    }
+
+    /**
+     * v1.4 §3.1: 800 ms after the user settles on [page] (and on Activity stop if still unsaved), the HORIZONTAL twin
+     * of [onViewportSettled] with the same guards: no write while listening, and a TTS position whose sentence is
+     * still on this page is kept. Writes the first sentence that starts on the page, else the page start.
+     */
+    fun onPageSettled(chapterIndex: Int, page: PageSlice) {
+        val st = _state.value
+        val chapter = st.chapter ?: return
+        if (st.chapterIndex != chapterIndex) return
+        if (listen.value.active) return
+        val spoken = lastSpoken(chapter)
+        if (spoken != null && spoken.chapterIndex == chapterIndex && segmentOnPage(chapter, spoken.segmentIndex, page)) return
+        write(chapterIndex, firstSentenceStartOn(chapter, page), PositionSource.MANUAL)
+    }
+
+    /**
+     * v1.4 §3.1: the page-flip mode changed while this chapter is shown. Playback keeps running; the new view lands
+     * on the audible sentence while listening, else on the anchor. VERTICAL gets it as a restore target, which its
+     * RestoreEffect applies like any other; HORIZONTAL paginates and lands on [anchorOffset].
+     */
+    fun onPageFlipModeChanged(mode: PageFlipMode) {
+        val st = _state.value
+        val chapter = st.chapter ?: return
+        val l = listen.value
+        anchorOffset = modeSwitchAnchor(chapter, anchorOffset, l.active, l.current)
+        if (mode == PageFlipMode.VERTICAL) _state.update { it.copy(restore = restoreTarget(chapter, anchorOffset)) }
+    }
+
+    /**
+     * v1.4 rc2 §13.1: audible ms already heard of sentence [ref]; 0 while the clock has not seen [ref] yet (the
+     * sentence has only just become audible).
+     */
+    fun sentenceElapsedMs(ref: SegmentRef): Long =
+        if (ref == clockRef) sentenceClock.elapsedMs(SystemClock.elapsedRealtime()) else 0L
+
+    /**
+     * v1.4 rc2 §13.1: every estimated mid-sentence turn for the sentence `[segStart, segEnd)` at [speed], one per page
+     * boundary of [slices] inside it, in order. Empty when the sentence is on one page.
+     */
+    fun splitTurns(slices: List<PageSlice>, segStart: Int, segEnd: Int, speed: Float): List<PageTurn> =
+        turnScheduler.turnsFor(slices, segStart, segEnd, speed)
+
+    /**
+     * §13.1 calibration: a sentence heard without interruption into its successor teaches the reading rate. Only a
+     * sentence of the displayed chapter can be measured in characters (the only ChapterText held here).
+     */
+    private fun calibrate(done: CompletedSentence) {
+        val chapter = _state.value.chapter?.takeIf { it.chapterIndex == done.ref.chapterIndex } ?: return
+        val seg = chapter.segments.getOrNull(done.ref.segmentIndex) ?: return
+        turnScheduler.recordSentence(seg.end - seg.start, done.audibleMs, done.speed)
     }
 
     /** A user drag (never a programmatic scroll) during playback stops following the voice. */
@@ -289,12 +502,37 @@ class ReaderViewModel(
         followChapter(listen.value)
     }
 
+    /**
+     * v1.4: ListenBar's big button in HORIZONTAL. The page is the viewport: rule 2 (the last spoken sentence) applies
+     * when that sentence is on [page], and the viewport anchor is the first sentence starting on it.
+     */
+    fun onPlayPausePage(page: PageSlice?) {
+        if (listen.value.active) {
+            controller.pause()
+            return
+        }
+        if (playFromCover()) return
+        val st = _state.value
+        val chapter = st.chapter ?: return
+        val anchor = st.selectedSegment?.let { SegmentRef(st.chapterIndex, it) }
+        val pageAnchor = SegmentRef(
+            st.chapterIndex,
+            page?.let { chapter.segmentIndexAt(firstSentenceStartOn(chapter, it)) }?.coerceAtLeast(0) ?: 0,
+        )
+        val spoken = lastSpoken(chapter)?.takeIf { it.chapterIndex == st.chapterIndex && page != null && segmentOnPage(chapter, it.segmentIndex, page) }
+        val visible = page?.let { VisibleBlocks(chapter, pageBlocks(chapter, it)) }
+        val from = resolvePlayStart(anchor, spoken, visible, pageAnchor)
+        _state.update { it.copy(selectedSegment = null, follow = true) }
+        controller.play(bookId, from)
+    }
+
     /** ListenBar's big button: pause while active, otherwise resolve where to start (§3.1) and play. */
     fun onPlayPause(viewport: Viewport?) {
         if (listen.value.active) {
             controller.pause()
             return
         }
+        if (playFromCover()) return
         val st = _state.value
         val chapter = st.chapter ?: return
         val anchor = st.selectedSegment?.let { SegmentRef(st.chapterIndex, it) }
@@ -305,6 +543,49 @@ class ReaderViewModel(
         val from = resolvePlayStart(anchor, lastSpoken(chapter), viewport?.let { VisibleBlocks(chapter, it.visibleBlocks) }, viewportAnchor)
         _state.update { it.copy(selectedSegment = null, follow = true) }
         controller.play(bookId, from)
+    }
+
+    /**
+     * v1.4.0 polish: Play on the cover page starts at the first sentence of the first real chapter, here in the
+     * reader, so the playback core is never asked to speak a textless item. Follow is on, so the reader turns to it.
+     */
+    private fun playFromCover(): Boolean {
+        val st = _state.value
+        val book = st.book ?: return false
+        val from = ReadableChapters.playStartFromCover(book.chapters, st.chapterIndex, _cover.value) ?: return false
+        _state.update { it.copy(selectedSegment = null, follow = true) }
+        controller.play(bookId, from)
+        return true
+    }
+
+    /** The cover page's picture, decoded once per reader on IO at most [CoverDecoder.MAX_EDGE_PX]; null if it fails. */
+    suspend fun coverImage(): ImageBitmap? {
+        val decode = coverDecode ?: viewModelScope.async(Dispatchers.IO) {
+            coverSource?.let { source -> runCatching { source()?.let(CoverDecoder::decode) }.getOrNull() }
+        }.also { coverDecode = it }
+        return decode.await()
+    }
+
+    /**
+     * Whether spine 0 is a cover page: textless, before the first text ([ReadableChapters.coverCandidate]), with a
+     * picture this device decodes: the image its own XHTML draws, the OPF's cover image, else the thumbnail made at
+     * import. Only the header is decoded here; [coverImage] decodes the picture when the page is first shown.
+     */
+    private suspend fun detectCover(book: Book): Int? = withContext(Dispatchers.IO) {
+        val candidate = ReadableChapters.coverCandidate(book.chapters) ?: return@withContext null
+        val epub = books.filePath(bookId)?.let(::File)?.takeIf { it.isFile }
+        val sources = buildList<() -> ByteArray?> {
+            if (epub != null) {
+                for (href in BookIndexer.coverImageCandidates(epub, book.chapters[candidate])) {
+                    add { EpubArchive(epub).use { it.readBytes(href) } }
+                }
+            }
+            book.coverPath?.let(::File)?.takeIf { it.isFile }?.let { thumbnail -> add { thumbnail.readBytes() } }
+        }
+        val source = sources.firstOrNull { read -> runCatching { read()?.let(CoverDecoder::decodable) }.getOrNull() == true }
+            ?: return@withContext null
+        coverSource = source
+        candidate
     }
 
     fun skip(delta: Int) {
@@ -376,7 +657,8 @@ class ReaderViewModel(
         return viewportAnchorOffset(chapter, viewport.firstBlock, lineStart)
     }
 
-    private fun updateSettings(transform: (Settings) -> Settings) {
+    /** v1.4: reader preferences (font, page turning, brightness) are plain settings edits made from the sheets. */
+    fun updateSettings(transform: (Settings) -> Settings) {
         viewModelScope.launch { settingsRepository.update(transform) }
     }
 
@@ -385,7 +667,18 @@ class ReaderViewModel(
         load(book, ref.chapterIndex, offset ?: 0)
     }
 
-    private suspend fun load(book: Book, index: Int, charOffset: Int) {
+    /**
+     * Loads chapter [requestedIndex] with [requestedOffset] as its restore target and anchor, or, for a textless spine
+     * item, the readable chapter [ReadableChapters.landing] picks, from its top; null when it cannot be read.
+     */
+    private suspend fun load(book: Book, requestedIndex: Int, requestedOffset: Int): ChapterText? {
+        // The last line of defence: whatever asked, a textless spine item other than the cover page is never shown
+        // while the book has text.
+        val (index, charOffset) = if (ReadableChapters.canShow(book.chapters, requestedIndex, _cover.value)) {
+            requestedIndex to requestedOffset
+        } else {
+            ReadableChapters.landing(book.chapters, requestedIndex, requestedOffset)
+        }
         val chapter = try {
             cache.get(book, index)
         } catch (e: Exception) {
@@ -393,8 +686,11 @@ class ReaderViewModel(
             Log.w(TAG, "Cannot open chapter $index: ${e.message}")
             failedOffset = charOffset
             _state.update { it.copy(book = book, chapterIndex = index, chapter = null, restore = null, error = ReaderError.ChapterUnreadable) }
-            return
+            return null
         }
+        // Set before the state: a view that sees the new chapter must also see its anchor (an offset past the end,
+        // from openChapterAtEnd, is the chapter end, i.e. the last page).
+        anchorOffset = charOffset.coerceIn(0, chapter.text.length)
         _state.update {
             ReaderUiState(
                 book = book,
@@ -404,9 +700,14 @@ class ReaderViewModel(
                 follow = it.follow,
             )
         }
+        return chapter
     }
 
     private fun write(chapterIndex: Int, charOffset: Int, source: PositionSource) {
+        // Never a position on a textless item (the cover page): it has no sentence to resume or play, so the saved
+        // place stays the last real one and a reopen lands on text.
+        val chapters = _state.value.book?.chapters
+        if (chapters != null && !ReadableChapters.hasText(chapters.getOrNull(chapterIndex))) return
         val position = ReadingPosition(bookId, chapterIndex, charOffset, source, System.currentTimeMillis())
         saved = position
         positions.saveNow(position)
@@ -414,5 +715,6 @@ class ReaderViewModel(
 
     private companion object {
         const val TAG = "ReaderViewModel"
+        const val FIRST_OPEN_TOC_WAIT_MS = 500L
     }
 }

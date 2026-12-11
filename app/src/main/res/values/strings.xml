@@ -52,6 +52,7 @@
     <string name="reader_next_chapter">Next chapter</string>
     <string name="reader_the_end">The end</string>
     <string name="reader_empty_chapter">This chapter has no text.</string>
+    <string name="reader_cover">Cover</string>
     <string name="reader_error_book_missing">This book is no longer on this phone.</string>
     <string name="reader_error_chapter">This chapter could not be opened.</string>
     <string name="reader_return_to_audio">Return to audio</string>
@@ -322,7 +323,7 @@
     <string name="bookmark_note">Note</string>
     <string name="contents_tab_chapters">Chapters</string>
     <string name="contents_tab_bookmarks">Bookmarks</string>
-    <string name="contents_bookmarks_empty">Long-press any sentence to bookmark it or save it as a quote.</string>
+    <string name="contents_bookmarks_empty">Long-press any sentence to bookmark it.</string>
     <string name="listening_pronunciation">Pronunciation</string>
     <string name="listening_pronunciation_none">No rules yet. Teach Dinle how to say a name.</string>
     <string name="journal_quotes_title">Bookmarks &amp; Quotes</string>
@@ -466,4 +467,69 @@
     <string name="pending_delete_title">Delete this book?</string>
     <string name="pending_delete_body">Its quotes stay in Bookmarks &amp; Quotes. Its pronunciation rules are removed.</string>
     <string name="pending_delete_confirm">Delete</string>
+    <!-- v1.4 rc3: contents tree, quiet page return, compact page row (docs/specs/v1-4-reading-experience.md §14.4) -->
+    <string name="reader_back_to_page_short">‹ %1$d</string>
+    <string name="reader_page_counter">%1$d / %2$d</string>
+    <string name="cd_toc_expand">Expand %1$s</string>
+    <string name="cd_toc_collapse">Collapse %1$s</string>
+    <string name="contents_expanded">Expanded</string>
+    <string name="contents_collapsed">Collapsed</string>
+    <!-- v1.4 rc2: reader navigation, search, listen from here (docs/specs/v1-4-reading-experience.md §13.6) -->
+    <string name="sentence_listen_from_here">Listen from here</string>
+    <string name="reader_go_to_page">Go to page</string>
+    <string name="reader_go_to_page_field">Page number</string>
+    <string name="reader_go_to_page_range">Enter a page from 1 to %1$d</string>
+    <string name="action_go">Go</string>
+    <string name="reader_back_to_page">Back to page %1$d</string>
+    <string name="cd_page_scrubber">Page slider</string>
+    <string name="reader_search">Search in book</string>
+    <string name="search_field_hint">Search this book</string>
+    <string name="search_clear">Clear search</string>
+    <plurals name="search_results">
+        <item quantity="one">%1$d result</item>
+        <item quantity="other">%1$d results</item>
+    </plurals>
+    <string name="search_results_capped">%1$d+ results</string>
+    <string name="search_searching">Searching…</string>
+    <string name="search_too_short">Type at least 2 characters</string>
+    <string name="search_empty">No matches in this book</string>
+    <string name="contents_tab_quotes">Quotes</string>
+    <string name="contents_quotes_empty">Long-press a sentence and choose Save as quote.</string>
+    <!-- v1.4: page turning, fonts, brightness -->
+    <string name="reader_page_of">Page %1$d of %2$d</string>
+    <string name="reader_page_flip">Page turning</string>
+    <string name="page_flip_vertical">Scroll</string>
+    <string name="page_flip_horizontal">Pages</string>
+    <string name="reader_chapter_previous_swipe">Swipe for the previous chapter</string>
+    <string name="cd_page_previous">Previous page</string>
+    <string name="cd_page_next">Next page</string>
+    <string name="cd_toggle_reader_controls">Show or hide reader controls</string>
+    <string name="font_title">Font</string>
+    <string name="font_import">Import font (.ttf / .otf)</string>
+    <string name="font_section_custom">My fonts</string>
+    <string name="font_section_serif">Serif</string>
+    <string name="font_section_sans">Sans-serif</string>
+    <string name="font_section_accessibility">Accessibility</string>
+    <string name="font_section_monospace">Monospace</string>
+    <string name="font_section_decorative">Decorative</string>
+    <string name="font_preview_sample">The quick brown fox · Çığ öğüş İı</string>
+    <string name="font_delete_title">Remove this font?</string>
+    <string name="font_delete_body">“%1$s” will be removed from this phone. If you read with it, the reader switches to Literata.</string>
+    <string name="font_delete_confirm">Remove</string>
+    <string name="font_import_too_large">This font is larger than 15 MB.</string>
+    <string name="font_import_not_a_font">This file is not a TrueType or OpenType font.</string>
+    <string name="font_import_unreadable">This font could not be loaded.</string>
+    <string name="font_import_added">Font added: %1$s</string>
+    <string name="font_import_already">“%1$s” is already in your fonts.</string>
+    <string name="cd_font_delete">Remove %1$s</string>
+    <string name="brightness_auto">A</string>
+    <string name="cd_brightness_auto_on">Automatic brightness, on</string>
+    <string name="cd_brightness_auto_off">Automatic brightness, off</string>
+    <string name="cd_brightness_slider">Brightness</string>
+    <string name="cd_brightness_collapse">Hide brightness</string>
+    <string name="cd_brightness_expand">Show brightness</string>
+    <string name="backup_preview_fonts">Custom fonts</string>
+    <string name="backup_result_fonts">Custom fonts added</string>
+    <string name="backup_export_fonts">Custom fonts are included in the .dinle.zip archive.</string>
+    <string name="backup_error_font_mismatch">A font in the archive does not match its name.</string>
 </resources>

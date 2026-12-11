@@ -30,6 +30,9 @@ enum class BackupError {
     /** An archived EPUB's SHA-256 differs from its entry name. */
     EPUB_MISMATCH,
 
+    /** v1.4: an archived custom font's SHA-256 differs from its entry name. */
+    FONT_MISMATCH,
+
     /** The output could not be written (export). */
     EXPORT_FAILED,
 
@@ -46,6 +49,8 @@ data class ExportSummary(
     val rules: Int,
     /** Books skipped because their EPUB could not be read for hashing (v1.0–v1.2 rows with a missing file). */
     val skippedBooks: Int,
+    /** v1.4: custom font files written into a .dinle.zip; always 0 for a .dinle.json (it carries metadata only). */
+    val fonts: Int = 0,
 )
 
 sealed interface ExportResult {
@@ -67,7 +72,10 @@ data class RestorePreview(
     val bookmarks: Int,
     val sessions: Int,
     val rules: Int,
+    /** Preferences, reader preferences (v1.4) or both: what "Also restore preferences" would write. */
     val hasPreferences: Boolean,
+    /** v1.4: custom font files staged from a .dinle.zip; 0 for a .dinle.json, which never carries font files. */
+    val fonts: Int = 0,
 )
 
 sealed interface PrepareResult {
@@ -84,6 +92,8 @@ data class RestoreSummary(
     val bookmarksAdded: Int,
     val sessionsAdded: Int,
     val rulesAdded: Int,
+    /** v1.4: staged fonts adopted as new custom fonts (already present or refused ones are not counted). */
+    val fontsAdded: Int = 0,
 )
 
 sealed interface RestoreResult {
@@ -102,8 +112,9 @@ interface BackupService {
     suspend fun prepareRestore(source: Uri): PrepareResult
 
     /**
-     * Pauses playback and flushes the saved place, merges in one Room transaction, then links the staged EPUBs.
-     * Writes preferences only if [restorePreferences]. Always releases the staging, success or not.
+     * Pauses playback and flushes the saved place, merges in one Room transaction, then links the staged EPUBs and
+     * adopts the staged fonts. Writes preferences only if [restorePreferences]. Always releases the staging, success
+     * or not.
      */
     suspend fun applyRestore(token: String, restorePreferences: Boolean): RestoreResult
 

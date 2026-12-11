@@ -17,6 +17,7 @@ object BackupErrors {
         ArchiveRejection.UNSAFE_ENTRY, ArchiveRejection.DUPLICATE_ENTRY -> BackupError.UNSAFE_ARCHIVE
         ArchiveRejection.TOO_LARGE, ArchiveRejection.TOO_MANY_ENTRIES -> BackupError.TOO_LARGE
         ArchiveRejection.HASH_MISMATCH -> BackupError.EPUB_MISMATCH
+        ArchiveRejection.FONT_MISMATCH -> BackupError.FONT_MISMATCH
         // A zip without a usable manifest is not one of our backups.
         ArchiveRejection.MANIFEST_MISSING, ArchiveRejection.CORRUPT -> BackupError.NOT_A_BACKUP
     }

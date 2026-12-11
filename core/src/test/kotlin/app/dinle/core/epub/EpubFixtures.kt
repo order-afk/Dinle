@@ -29,12 +29,12 @@ object EpubFixtures {
         return file
     }
 
-    private fun container(opfPath: String) = """<?xml version="1.0" encoding="UTF-8"?>
+    internal fun container(opfPath: String) = """<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
   <rootfiles><rootfile full-path="$opfPath" media-type="application/oebps-package+xml"/></rootfiles>
 </container>"""
 
-    private fun xhtml(title: String, body: String) = """<?xml version="1.0" encoding="utf-8"?>
+    internal fun xhtml(title: String, body: String) = """<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
 <head><title/><meta charset="utf-8"/><link rel="stylesheet" href="s.css"/><style>p { margin: 0 }</style>

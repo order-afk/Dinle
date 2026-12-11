@@ -13,10 +13,27 @@ sealed interface BackupDecodeResult {
 /**
  * Envelope <-> JSON text. JSON keys are the Kotlin property names in BackupModels.kt; a null field keeps its key so
  * the output is deterministic. Unknown fields are ignored on read (forward compatibility, spec §5.3).
+ *
+ * v1.4 (spec v1.4 §7.1) adds two optional `data` keys, written only when present so that v1.3-shaped data keeps its
+ * exact bytes and payloadSha256: `readerPreferences` (an object whose five keys are always written, null as JSON
+ * null, like `preferences`) when non-null, and `customFonts` (an array of `{byteSize, displayName, ext, sha256}`)
+ * when non-empty. Both read as null / empty when absent or JSON null. `schemaVersion` stays 1.
  */
 object BackupCodec {
 
-    fun dataToJson(data: BackupData): JsonObject = obj(
+    fun dataToJson(data: BackupData): JsonObject {
+        val v13: JsonObject = v13DataToJson(data)
+        // Absent rather than null/[]: adding a key would change the canonical bytes, and so the hash, of v1.3 data.
+        val v14: List<Pair<String, JsonValue>> = listOfNotNull(
+            data.readerPreferences?.let { "readerPreferences" to readerPreferencesToJson(it) },
+            uniqueFonts(data.customFonts).takeIf { it.isNotEmpty() }?.let { fonts ->
+                "customFonts" to JsonArray(fonts.map(::customFontToJson))
+            },
+        )
+        return if (v14.isEmpty()) v13 else JsonObject(v13.fields + v14)
+    }
+
+    private fun v13DataToJson(data: BackupData): JsonObject = obj(
         "books" to JsonArray(data.books.map(::bookToJson)),
         "shelves" to JsonArray(
             data.shelves.map {
@@ -195,6 +212,27 @@ object BackupCodec {
         ),
     )
 
+    private fun readerPreferencesToJson(p: BackupReaderPreferences): JsonObject = obj(
+        "pageFlipMode" to str(p.pageFlipMode),
+        "fontId" to str(p.fontId),
+        "brightnessAuto" to bool(p.brightnessAuto),
+        "lightBrightness" to num(p.lightBrightness),
+        "darkBrightness" to num(p.darkBrightness),
+    )
+
+    private fun customFontToJson(f: BackupCustomFont): JsonObject = obj(
+        "sha256" to str(f.sha256),
+        "displayName" to str(f.displayName),
+        "ext" to str(f.ext),
+        "byteSize" to num(f.byteSize),
+    )
+
+    /**
+     * One entry per font file: the sha256 names the archive entry and the on-device file, so a second row for the same
+     * bytes could only disagree about metadata. The first wins, on encode and decode alike, so a round trip is exact.
+     */
+    private fun uniqueFonts(fonts: List<BackupCustomFont>): List<BackupCustomFont> = fonts.distinctBy { it.sha256 }
+
     // ---- reading: each accessor throws BackupJsonException naming the path, which becomes the MALFORMED detail ----
 
     private fun envelopeFromJson(root: JsonObject, schema: JsonNumber): BackupEnvelope {
@@ -257,6 +295,8 @@ object BackupCodec {
             )
         },
         preferences = d.objOrNull("preferences")?.let(::preferences),
+        readerPreferences = d.objOrNull("readerPreferences")?.let(::readerPreferences),
+        customFonts = uniqueFonts(d.list("customFonts") { customFont(it) }),
     )
 
     private fun book(b: Reader): BackupBook = BackupBook(
@@ -304,6 +344,25 @@ object BackupCodec {
             }
         } ?: emptyMap(),
     )
+
+    private fun readerPreferences(p: Reader): BackupReaderPreferences = BackupReaderPreferences(
+        pageFlipMode = p.stringOrNull("pageFlipMode"),
+        fontId = p.stringOrNull("fontId"),
+        brightnessAuto = p.boolOrNull("brightnessAuto"),
+        lightBrightness = p.doubleOrNull("lightBrightness"),
+        darkBrightness = p.doubleOrNull("darkBrightness"),
+    )
+
+    /** The checks :app relies on to name `fonts/<sha256>.<ext>` safely; finer value rules are :app's. */
+    private fun customFont(f: Reader): BackupCustomFont {
+        val sha256: String = f.contentHash("sha256")
+        val displayName: String = f.string("displayName")
+        val ext: String = f.string("ext")
+        f.require("ext", ext in BackupFormat.FONT_EXTENSIONS, "one of ${BackupFormat.FONT_EXTENSIONS.joinToString()}")
+        val byteSize: Long = f.long("byteSize")
+        f.require("byteSize", byteSize in 0..BackupFormat.FONT_MAX_BYTES, "0..${BackupFormat.FONT_MAX_BYTES}")
+        return BackupCustomFont(sha256 = sha256, displayName = displayName, ext = ext, byteSize = byteSize)
+    }
 
     /** Typed access to one JSON object; [path] makes error details point at the offending field. */
     private class Reader(val json: JsonObject, val path: String) {
@@ -363,6 +422,11 @@ object BackupCodec {
         }
 
         fun obj(key: String): Reader = objOrNull(key) ?: fail(key, "an object")
+
+        /** For value checks beyond the JSON type; [expected] ends up in the MALFORMED detail. */
+        fun require(key: String, valid: Boolean, expected: String) {
+            if (!valid) fail(key, expected)
+        }
 
         fun contentHashOrNull(key: String): String? = stringOrNull(key)?.also {
             if (!BackupFormat.CONTENT_HASH.matches(it)) fail(key, "64 lowercase hex characters")

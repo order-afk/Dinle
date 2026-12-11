@@ -49,6 +49,7 @@
     <string name="reader_next_chapter">Sonraki bölüm</string>
     <string name="reader_the_end">Son</string>
     <string name="reader_empty_chapter">Bu bölümde metin yok.</string>
+    <string name="reader_cover">Kapak</string>
     <string name="reader_error_book_missing">Bu kitap artık bu telefonda yok.</string>
     <string name="reader_error_chapter">Bu bölüm açılamadı.</string>
     <string name="reader_return_to_audio">Sese dön</string>
@@ -315,7 +316,7 @@
     <string name="bookmark_note">Not</string>
     <string name="contents_tab_chapters">Bölümler</string>
     <string name="contents_tab_bookmarks">Yer İmleri</string>
-    <string name="contents_bookmarks_empty">Yer imi eklemek ya da alıntı olarak kaydetmek için bir cümleye uzun basın.</string>
+    <string name="contents_bookmarks_empty">Yer imi eklemek için bir cümleye uzun basın.</string>
     <string name="listening_pronunciation">Telaffuz</string>
     <string name="listening_pronunciation_none">Henüz kural yok. Dinle\'ye bir adın nasıl okunacağını öğretin.</string>
     <string name="journal_quotes_title">Yer İmleri ve Alıntılar</string>
@@ -457,4 +458,69 @@
     <string name="pending_delete_title">Bu kitap silinsin mi?</string>
     <string name="pending_delete_body">Alıntıları Yer İmleri ve Alıntılar bölümünde kalır. Telaffuz kuralları kaldırılır.</string>
     <string name="pending_delete_confirm">Sil</string>
+    <!-- v1.4 rc3: içindekiler ağacı, sessiz sayfa dönüşü, sade sayfa satırı (docs/specs/v1-4-reading-experience.md §14.4) -->
+    <string name="reader_back_to_page_short">‹ %1$d</string>
+    <string name="reader_page_counter">%1$d / %2$d</string>
+    <string name="cd_toc_expand">Genişlet: %1$s</string>
+    <string name="cd_toc_collapse">Daralt: %1$s</string>
+    <string name="contents_expanded">Açık</string>
+    <string name="contents_collapsed">Kapalı</string>
+    <!-- v1.4 rc2: okuyucuda gezinme, arama, buradan dinle (docs/specs/v1-4-reading-experience.md §13.6) -->
+    <string name="sentence_listen_from_here">Buradan dinle</string>
+    <string name="reader_go_to_page">Sayfaya git</string>
+    <string name="reader_go_to_page_field">Sayfa numarası</string>
+    <string name="reader_go_to_page_range">1 ile %1$d arasında bir sayfa girin</string>
+    <string name="action_go">Git</string>
+    <string name="reader_back_to_page">%1$d. sayfaya dön</string>
+    <string name="cd_page_scrubber">Sayfa kaydırıcısı</string>
+    <string name="reader_search">Kitapta ara</string>
+    <string name="search_field_hint">Bu kitapta ara</string>
+    <string name="search_clear">Aramayı temizle</string>
+    <plurals name="search_results">
+        <item quantity="one">%1$d sonuç</item>
+        <item quantity="other">%1$d sonuç</item>
+    </plurals>
+    <string name="search_results_capped">%1$d+ sonuç</string>
+    <string name="search_searching">Aranıyor…</string>
+    <string name="search_too_short">En az 2 karakter yazın</string>
+    <string name="search_empty">Bu kitapta eşleşme yok</string>
+    <string name="contents_tab_quotes">Alıntılar</string>
+    <string name="contents_quotes_empty">Bir cümleye uzun basıp Alıntı olarak kaydet\'i seçin.</string>
+    <!-- v1.4: sayfa çevirme, fontlar, parlaklık -->
+    <string name="reader_page_of">Sayfa %1$d / %2$d</string>
+    <string name="reader_page_flip">Sayfa çevirme</string>
+    <string name="page_flip_vertical">Kaydırma</string>
+    <string name="page_flip_horizontal">Sayfalar</string>
+    <string name="reader_chapter_previous_swipe">Önceki bölüm için kaydırın</string>
+    <string name="cd_page_previous">Önceki sayfa</string>
+    <string name="cd_page_next">Sonraki sayfa</string>
+    <string name="cd_toggle_reader_controls">Okuyucu denetimlerini göster veya gizle</string>
+    <string name="font_title">Font</string>
+    <string name="font_import">Font içe aktar (.ttf / .otf)</string>
+    <string name="font_section_custom">Özel Fontlarım</string>
+    <string name="font_section_serif">Serif</string>
+    <string name="font_section_sans">Sans-Serif</string>
+    <string name="font_section_accessibility">Erişilebilirlik</string>
+    <string name="font_section_monospace">Monospace</string>
+    <string name="font_section_decorative">Dekoratif</string>
+    <string name="font_preview_sample">Çığ öğüş İı · The quick brown fox</string>
+    <string name="font_delete_title">Bu font kaldırılsın mı?</string>
+    <string name="font_delete_body">“%1$s” bu telefondan kaldırılacak. Bu fontla okuyorsanız okuyucu Literata\'ya geçer.</string>
+    <string name="font_delete_confirm">Kaldır</string>
+    <string name="font_import_too_large">Bu font 15 MB\'tan büyük.</string>
+    <string name="font_import_not_a_font">Bu dosya bir TrueType veya OpenType fontu değil.</string>
+    <string name="font_import_unreadable">Bu font yüklenemedi.</string>
+    <string name="font_import_added">Font eklendi: %1$s</string>
+    <string name="font_import_already">“%1$s” zaten fontlarınız arasında.</string>
+    <string name="cd_font_delete">%1$s fontunu kaldır</string>
+    <string name="brightness_auto">A</string>
+    <string name="cd_brightness_auto_on">Otomatik parlaklık açık</string>
+    <string name="cd_brightness_auto_off">Otomatik parlaklık kapalı</string>
+    <string name="cd_brightness_slider">Parlaklık</string>
+    <string name="cd_brightness_collapse">Parlaklığı gizle</string>
+    <string name="cd_brightness_expand">Parlaklığı göster</string>
+    <string name="backup_preview_fonts">Özel fontlar</string>
+    <string name="backup_result_fonts">Eklenen özel fontlar</string>
+    <string name="backup_export_fonts">Özel fontlar .dinle.zip arşivine dahil edilir.</string>
+    <string name="backup_error_font_mismatch">Arşivdeki bir font adıyla eşleşmiyor.</string>
 </resources>

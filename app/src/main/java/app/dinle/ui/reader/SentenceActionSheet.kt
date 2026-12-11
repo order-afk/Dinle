@@ -65,6 +65,8 @@ fun SentenceActionSheet(
     onRemoveQuote: () -> Unit,
     onFixPronunciation: () -> Unit,
     onDismiss: () -> Unit,
+    /** v1.4 rc2 §13.2: play from this sentence; the caller closes the sheet. */
+    onListenFromHere: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     DinleSheet(title = stringResource(R.string.sentence_sheet_title), onDismiss = onDismiss) {
@@ -76,6 +78,14 @@ fun SentenceActionSheet(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
+        )
+
+        // v1.4 rc2 §13.2: the primary action, first in both page-flip modes.
+        ActionRow(
+            icon = R.drawable.ic_play,
+            label = stringResource(R.string.sentence_listen_from_here),
+            tint = colors.primary,
+            onClick = onListenFromHere,
         )
 
         val addedLabel = stringResource(R.string.bookmark_added)

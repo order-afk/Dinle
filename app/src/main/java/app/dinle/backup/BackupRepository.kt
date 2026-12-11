@@ -17,6 +17,7 @@ import app.dinle.data.ContentHashBackfill
 import app.dinle.data.PositionRepository
 import app.dinle.data.SettingsRepository
 import app.dinle.data.db.DinleDatabase
+import app.dinle.fonts.CustomFontRepository
 import app.dinle.importer.EpubImporter
 import app.dinle.playback.endSessionFor
 import kotlinx.coroutines.CancellationException
@@ -36,7 +37,8 @@ import java.util.UUID
  * v1.3 backup and restore (spec §5–§7). Export snapshots Room and Settings into a .dinle.json or .dinle.zip; restore
  * stages and validates first ([prepareRestore], changing nothing), then merges in one Room transaction and links the
  * staged EPUBs ([applyRestore]). SAF only: every byte goes through [contentResolver] on the Uri the user picked.
- * One [mutex] serializes export, prepare, apply and discard.
+ * One [mutex] serializes export, prepare, apply and discard. v1.4 (spec §7) adds the reader preferences and the custom
+ * fonts of [fontRepository]: listed in every backup, their files carried in a .dinle.zip.
  */
 class BackupRepository(
     private val contentResolver: ContentResolver,
@@ -45,6 +47,7 @@ class BackupRepository(
     private val epubImporter: EpubImporter,
     private val contentHashBackfill: ContentHashBackfill,
     private val settingsRepository: SettingsRepository,
+    private val fontRepository: CustomFontRepository,
     private val positionRepository: PositionRepository,
     private val playback: PlaybackController,
     private val appVersion: String,
@@ -52,8 +55,14 @@ class BackupRepository(
     private val restoreTransaction: RestoreTransaction = RestoreTransaction(database),
 ) : BackupService {
 
-    /** A validated restore waiting for the user's confirmation. [dir] is null for a plain JSON file. */
-    private class Staged(val envelope: BackupEnvelope, val epubs: Map<String, File>, val dir: File?)
+    /**
+     * A validated restore waiting for the user's confirmation. [dir] is null for a plain JSON file. Staged [fonts] live
+     * in `dir/fonts/`, so releasing [dir] (and the app-start cleanup of the staging root) covers them too.
+     */
+    private class Staged(val envelope: BackupEnvelope, val epubs: Map<String, File>, val fonts: Map<String, File>, val dir: File?)
+
+    /** What [prepareLocked] read from the chosen file, before it is decoded. */
+    private class Unpacked(val manifest: String, val epubs: Map<String, File>, val fonts: Map<String, File>)
 
     private val stagingRoot = File(cacheDir, STAGING_DIR)
     private val mutex = Mutex()
@@ -84,8 +93,15 @@ class BackupRepository(
         contentHashBackfill.run()
         // One read transaction: the rows are a consistent picture even if a position write lands meanwhile.
         val rows = database.withTransaction { database.backupDao().readRows() }
-        val preferences = PreferencesBackup.toBackup(settingsRepository.settings.first())
-        val snapshot = BackupSnapshot.toBackupData(rows, preferences)
+        val settings = settingsRepository.settings.first()
+        val fonts = fontRepository.fontsSnapshot()
+        val snapshot = BackupSnapshot.toBackupData(
+            rows,
+            PreferencesBackup.toBackup(settings),
+            readerPreferences = PreferencesBackup.toReaderBackup(settings),
+            // Listed in both formats: a .dinle.json restore can then at least name the font it cannot bring.
+            customFonts = FontBackup.toBackup(fonts),
+        )
         val epubs: List<Pair<String, File>> = if (!includeEpubs) {
             emptyList()
         } else {
@@ -97,6 +113,7 @@ class BackupRepository(
                 .distinctBy { it.first }
                 .toList()
         }
+        val fontFiles = if (includeEpubs) FontBackup.archiveFiles(fonts, fontRepository::fileFor) else emptyList()
         val now = clock()
         val json = BackupCodec.encode(
             BackupEnvelope(
@@ -108,7 +125,7 @@ class BackupRepository(
             ),
         )
         openOutput(target).use { out ->
-            if (includeEpubs) BackupArchiveWriter.write(out, json, epubs) else out.write(json.toByteArray(Charsets.UTF_8))
+            if (includeEpubs) BackupArchiveWriter.write(out, json, epubs, fontFiles) else out.write(json.toByteArray(Charsets.UTF_8))
             out.flush()
         }
         val data = snapshot.data
@@ -120,6 +137,7 @@ class BackupRepository(
                 sessions = data.readingSessions.size,
                 rules = data.pronunciationRules.size,
                 skippedBooks = snapshot.skippedBooks,
+                fonts = fontFiles.size,
             ),
         )
     }
@@ -166,17 +184,18 @@ class BackupRepository(
     private fun prepareLocked(source: Uri, newStagingDir: () -> File): PrepareResult {
         val input = contentResolver.openInputStream(source) ?: return PrepareResult.Rejected(BackupError.NOT_A_BACKUP)
         var stagingDir: File? = null
-        val (manifest, epubs) = BufferedInputStream(input).use { stream ->
+        val unpacked = BufferedInputStream(input).use { stream ->
             val header = BackupIo.peek(stream, BackupSniff.HEADER_BYTES)
             if (BackupSniff.isZip(header, header.size)) {
                 val dir = newStagingDir().also { stagingDir = it }
                 val archive = BackupArchiveReader.read(stream, dir)
-                archive.manifestJson to archive.epubs
+                Unpacked(archive.manifestJson, archive.epubs, archive.fonts)
             } else {
-                BackupIo.readTextCapped(stream) to emptyMap()
+                Unpacked(BackupIo.readTextCapped(stream), emptyMap(), emptyMap())
             }
         }
-        val envelope = when (val decoded = BackupCodec.decode(manifest)) {
+        val epubs = unpacked.epubs
+        val envelope = when (val decoded = BackupCodec.decode(unpacked.manifest)) {
             is BackupDecodeResult.Rejected -> {
                 Log.w(TAG, "backup refused: ${decoded.reason}: ${decoded.detail}")
                 return PrepareResult.Rejected(BackupErrors.from(decoded.reason))
@@ -188,7 +207,9 @@ class BackupRepository(
         val kept = epubs.filter { (hash, file) -> (hash in known).also { if (!it) file.delete() } }
 
         val token = UUID.randomUUID().toString()
-        staged[token] = Staged(envelope, kept, stagingDir)
+        // Every staged font is kept, listed or not: it is a verified file the user chose to restore, and adoption
+        // validates it again before it is used (an unlisted one gets a fallback name).
+        staged[token] = Staged(envelope, kept, unpacked.fonts, stagingDir)
         val data = envelope.data
         return PrepareResult.Ready(
             RestorePreview(
@@ -200,7 +221,8 @@ class BackupRepository(
                 bookmarks = data.bookmarks.size,
                 sessions = data.readingSessions.size,
                 rules = data.pronunciationRules.size,
-                hasPreferences = data.preferences != null,
+                hasPreferences = data.preferences != null || data.readerPreferences != null,
+                fonts = unpacked.fonts.size,
             ),
         )
     }
@@ -262,10 +284,22 @@ class BackupRepository(
             }
         }
 
+        // v1.4 spec §7.2: outside the Room transaction, after the commit, so a font never holds the database open.
+        // Before the preferences, so a restored `custom:` font id finds its font.
+        val fontsAdded = FontBackup.adopt(s.fonts, s.envelope.data.customFonts, fontRepository)
+
         val preferences = outcome.plan.preferences
-        if (restorePreferences && preferences != null) {
+        // MergePlan carries only the v1.3 preferences; the v1.4 reader ones come straight from the decoded data.
+        val readerPreferences = s.envelope.data.readerPreferences
+        if (restorePreferences && (preferences != null || readerPreferences != null)) {
             try {
-                settingsRepository.update { PreferencesBackup.applyPreferences(it, preferences) }
+                val customFontShas = if (readerPreferences != null) FontBackup.presentShas(fontRepository) else emptySet()
+                settingsRepository.update { current ->
+                    var next = current
+                    if (preferences != null) next = PreferencesBackup.applyPreferences(next, preferences)
+                    if (readerPreferences != null) next = PreferencesBackup.applyReaderPreferences(next, readerPreferences, customFontShas)
+                    next
+                }
             } catch (e: IOException) {
                 // The merge is committed; the restore as a whole still succeeded.
                 Log.w(TAG, "preferences not restored", e)
@@ -281,6 +315,7 @@ class BackupRepository(
                 bookmarksAdded = outcome.counts.bookmarksAdded,
                 sessionsAdded = outcome.counts.sessionsAdded,
                 rulesAdded = outcome.counts.rulesAdded,
+                fontsAdded = fontsAdded,
             ),
         )
     }
