@@ -95,6 +95,10 @@ Today a source that ends with `.` has no right-boundary check, so `e.g.` matches
 Required matches: `e.g. Hamlet`, `e.g., Hamlet`, `(etc.)`, `vb. şeyler`, `bkz. Bölüm 2`. Required non-matches:
 `e.g.x`, `avb. şeyler`.
 
+A dot-terminated source that ends the text keeps the sentence's period: `etc.` → "et cetera" at the end of
+"Apples, pears, etc." gives "… et cetera.", so the voice still drops its pitch. No period is added when the
+replacement already ends in `.`, `!`, `?` or `…`.
+
 Symbol-only sources (`&`, `%`) keep their old behaviour, so a rule like `&` → `and` still works in "R&D". The
 replacer stays regex-free, single-pass, longest-match-first and offset-stable.
 
@@ -139,7 +143,9 @@ Checked against the normalizer's built-in abbreviations:
 ### 3.3 Import (`:app`)
 
 `PronunciationRepository.importStarterPack(pack)` runs under the repository's write lock and inserts the missing
-rules in one `@Transaction` DAO call, as global rules (`bookId = null`). A rule counts as already present when a
+rules as global rules (`bookId = null`). The DAO's `insertMissingGlobal` is a `@Transaction` default method: it
+reads the language's global rules, filters the pack and batch-inserts what is missing, so the check and the inserts
+are one transaction. No entity, index or schema change (Room stays at v4). A rule counts as already present when a
 global rule exists with the same language and the same source:
 - trimmed, NFC, and lowercased with the language's locale (the v1.3 duplicate key);
 - the existing rule's case setting is ignored;
@@ -159,8 +165,9 @@ Snackbar messages:
 
 - **No global rules:** the empty-state text is followed by two full-width outlined buttons: "Turkish starter pack
   (10)" / "Türkçe başlangıç paketi (10)" and "English starter pack (8)" / "İngilizce başlangıç paketi (8)".
-- **Some global rules:** a top-bar action, "Add starter pack" / "Başlangıç paketi ekle", opens a sheet with one row
-  per pack. Each row shows the pack's name and rule count, and "All added" / "Tümü ekli" once every rule exists;
+- A short line above the buttons says what the packs do and that existing rules are kept.
+- **Any time:** the top bar's overflow menu (⋮, "More options" / "Diğer seçenekler") holds "Add starter pack" /
+  "Başlangıç paketi ekle", which opens a sheet with one row per pack. Each row shows the pack's name and rule count ("3 new rules, 7 already added" when part of it exists), and "All added" / "Tümü ekli" once every rule exists;
   such a row is disabled. Rows are 56 dp or taller and wrap at 200% font scale. TalkBack reads the name, the count
   and the status as one node.
 

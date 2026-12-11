@@ -4,6 +4,7 @@ import app.dinle.core.model.BookId
 import app.dinle.core.model.BookLanguage
 import app.dinle.core.text.PronunciationReplacer
 import app.dinle.core.text.PronunciationRule
+import app.dinle.core.text.StarterPack
 import app.dinle.data.db.PronunciationRuleDao
 import app.dinle.data.db.PronunciationRuleEntity
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +30,9 @@ data class RuleDraft(
     val caseSensitive: Boolean = false,
     val enabled: Boolean = true,
 )
+
+/** v1.4.1 §3.3: what importing a starter pack did. [skippedCount]: pack rules a global rule already covered. */
+data class StarterPackImportResult(val addedCount: Int, val skippedCount: Int)
 
 sealed interface RuleSaveResult {
     /** [merged]: an equal rule existed (same scope, language, source and case setting) and was updated instead. */
@@ -123,6 +127,24 @@ class PronunciationRepository(
         }
     }
 
+    /**
+     * v1.4.1 §3.3: adds the [pack]'s rules as global rules of its language, skipping every one whose source a global
+     * rule of that language already has (compared trimmed, NFC and case-folded, whatever either rule's case setting;
+     * a disabled rule counts). Existing rules are never changed; the inserts run in one transaction.
+     */
+    suspend fun importStarterPack(pack: StarterPack): StarterPackImportResult = lock.withLock {
+        val now = clock()
+        val candidates = pack.rules.map {
+            PronunciationRuleEntity(
+                bookId = null, language = pack.language.tag,
+                sourceText = Normalizer.normalize(it.source.trim(), Normalizer.Form.NFC), replacementText = it.replacement.trim(),
+                caseSensitive = it.caseSensitive, enabled = true, createdAtEpochMs = now,
+            )
+        }
+        val added = dao.insertMissingGlobal(pack.language.tag, candidates) { starterKey(it, pack.language) }
+        StarterPackImportResult(addedCount = added, skippedCount = candidates.size - added)
+    }
+
     suspend fun setEnabled(id: Long, enabled: Boolean) = lock.withLock { dao.setEnabled(id, enabled) }
 
     suspend fun delete(id: Long) = lock.withLock { dao.delete(id) }
@@ -134,6 +156,15 @@ class PronunciationRepository(
 
         fun PronunciationRuleEntity.toRule(): PronunciationRule =
             PronunciationRule(sourceText, replacementText, caseSensitive, isBookScoped = bookId != null)
+
+        /** How many of the [pack]'s rules no global rule of its language in [rules] covers yet (keys as [importStarterPack]). */
+        fun missingCount(pack: StarterPack, rules: List<PronunciationRuleEntity>): Int {
+            val present = rules.filter { it.bookId == null && it.language == pack.language.tag }
+                .mapTo(HashSet()) { starterKey(it.sourceText, pack.language) }
+            return pack.rules.map { starterKey(it.source, pack.language) }.distinct().count { it !in present }
+        }
+
+        private fun starterKey(source: String, language: BookLanguage): String = sourceKey(source, caseSensitive = false, language)
 
         private fun sourceKey(source: String, caseSensitive: Boolean, language: BookLanguage): String {
             val nfc = Normalizer.normalize(source.trim(), Normalizer.Form.NFC)

@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,12 +75,14 @@ fun PronunciationScreen(container: AppContainer, onBack: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(TAB_GLOBAL) }
     var editorOpen by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var packsOpen by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val resources = LocalResources.current
 
     LaunchedEffect(notice) {
         val shown = notice ?: return@LaunchedEffect
-        snackbar.showSnackbar(resources.getString(shown.message))
+        snackbar.showSnackbar(shown.text.resolve(resources))
         vm.noticeShown(shown)
     }
 
@@ -112,6 +117,21 @@ fun PronunciationScreen(container: AppContainer, onBack: () -> Unit) {
                     IconButton(onClick = { openEditor(null) }) {
                         Icon(painterResource(R.drawable.ic_add), contentDescription = stringResource(R.string.pron_add))
                     }
+                    // v1.4.1 §3.4: the starter packs stay reachable once the dictionary has rules.
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(painterResource(R.drawable.ic_more_vert), contentDescription = stringResource(R.string.pron_more))
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.pron_pack_action)) },
+                                onClick = {
+                                    menuOpen = false
+                                    packsOpen = true
+                                },
+                            )
+                        }
+                    }
                 },
             )
         },
@@ -141,6 +161,7 @@ fun PronunciationScreen(container: AppContainer, onBack: () -> Unit) {
             if (tab == TAB_GLOBAL) {
                 if (state.globalTr.isEmpty() && state.globalEn.isEmpty()) {
                     EmptyText(stringResource(R.string.pron_empty_global))
+                    StarterPackButtons(state.starterPacks, vm::importStarterPack)
                 } else {
                     LanguageSection(stringResource(R.string.pron_group_tr), state.globalTr, rowsFor)
                     LanguageSection(stringResource(R.string.pron_group_en), state.globalEn, rowsFor)
@@ -154,6 +175,16 @@ fun PronunciationScreen(container: AppContainer, onBack: () -> Unit) {
                         SettingsGroup(rowsFor(group.rules))
                     }
                 }
+            }
+        }
+    }
+
+    if (packsOpen) {
+        val close = { packsOpen = false }
+        DinleSheet(title = stringResource(R.string.pron_pack_action), onDismiss = close) {
+            StarterPackSheetContent(state.starterPacks) { pack ->
+                vm.importStarterPack(pack)
+                close()
             }
         }
     }
