@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -31,6 +32,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.dinle.R
 import app.dinle.core.cast.VoiceCastMode
@@ -38,6 +40,8 @@ import app.dinle.core.tts.EngineKind
 import app.dinle.core.tts.SleepTimer
 import app.dinle.ui.cast.VoiceCastUi
 import app.dinle.ui.cast.VoiceModeSegments
+import app.dinle.ui.cast.ecoHintVisible
+import app.dinle.ui.cast.equalHeight
 import app.dinle.ui.common.DinleSheet
 import app.dinle.ui.common.SectionTitle
 import app.dinle.ui.common.Stepper
@@ -110,14 +114,15 @@ fun EngineSegments(selected: EngineKind, onPick: (EngineKind) -> Unit, modifier:
         Triple(EngineKind.QUALITY, R.drawable.ic_spark, R.string.engine_quality),
         Triple(EngineKind.ECO, R.drawable.ic_eco, R.string.engine_eco),
     )
-    SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
+    SingleChoiceSegmentedButtonRow(modifier.equalHeight()) {
         options.forEachIndexed { i, (kind, icon, label) ->
             SegmentedButton(
                 selected = selected == kind,
                 onClick = { onPick(kind) },
                 shape = SegmentedButtonDefaults.itemShape(i, options.size),
+                modifier = Modifier.fillMaxHeight(),
                 icon = { Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp)) },
-                label = { Text(stringResource(label)) },
+                label = { Text(stringResource(label), textAlign = TextAlign.Center) },
             )
         }
     }
@@ -155,7 +160,8 @@ private fun VoiceSection(voice: VoiceChoice, onPick: (Int) -> Unit) {
 private fun CastSection(cast: VoiceCastUi, engine: EngineKind, onMode: (VoiceCastMode) -> Unit, onOpen: () -> Unit) {
     SectionTitle(stringResource(R.string.listening_voice_mode))
     VoiceModeSegments(cast.effectiveMode, onMode)
-    if (engine == EngineKind.ECO) {
+    // The reader's live engine (playback's, else the saved choice): the same engine the Quality | Eco row shows.
+    if (ecoHintVisible(engine, cast.effectiveMode)) {
         Text(
             stringResource(R.string.cast_eco_hint),
             style = MaterialTheme.typography.bodyMedium,

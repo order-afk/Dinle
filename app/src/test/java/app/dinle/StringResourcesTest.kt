@@ -64,6 +64,15 @@ class StringResourcesTest {
         }
     }
 
+    /** The third Voice cast segment stays one short word in Turkish, so it sits on one line beside its neighbours. */
+    @Test fun voiceModeLabelsAreShortInTurkish() {
+        assertEquals(listOf("Varsayılan"), tr.getValue("cast_mode_default").values)
+        listOf("cast_mode_multi", "cast_mode_single", "cast_mode_default").forEach { key ->
+            assertTrue(key, tr.getValue(key).values.single().length <= 10)
+        }
+        assertTrue(tr.getValue("cast_mode_default_help").values.single().contains("Ayarlar")) // the help text is unchanged
+    }
+
     @Test fun v15NarratorHintExistsInBothLanguages() {
         assertEquals(listOf("Not recommended for this language — tap to change"), en.getValue("cast_narrator_not_recommended").values)
         assertEquals(listOf("Bu dil için önerilmez — değiştirmek için dokunun"), tr.getValue("cast_narrator_not_recommended").values)

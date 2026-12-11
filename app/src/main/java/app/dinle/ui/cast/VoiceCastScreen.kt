@@ -122,6 +122,7 @@ fun VoiceCastScreen(vm: VoiceCastViewModel, onDismiss: () -> Unit) {
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
                 ) {
                     item { ModeSection(ui, vm::setMode) }
+                    if (ui.showsEcoHint) item { EcoHint() }
                     if (ui.cast?.style == CastStyle.DRAMA) {
                         item {
                             Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = CardShape, modifier = Modifier.padding(top = 16.dp)) {
@@ -238,6 +239,19 @@ private fun ModeSection(ui: VoiceCastUi, onPick: (VoiceCastMode) -> Unit) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+}
+
+/** Eco is reading, so this book's voice cast waits for Quality: said once, without blocking anything. */
+@Composable
+private fun EcoHint() {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = CardShape, modifier = Modifier.padding(top = 16.dp).fillMaxWidth()) {
+        Text(
+            stringResource(R.string.cast_eco_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
         )
     }
 }

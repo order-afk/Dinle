@@ -20,8 +20,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+/**
+ * v1.5.0: Eco reads in one voice, so the hint is due exactly when Eco is the engine in use and the book would
+ * otherwise be read in several voices (its own Multi-voice, or Use default resolving to it). One rule for the
+ * Listening sheet and Voice cast, so the two can never disagree.
+ */
+fun ecoHintVisible(engine: EngineKind, effectiveMode: VoiceCastMode): Boolean =
+    engine == EngineKind.ECO && effectiveMode == VoiceCastMode.MULTI_VOICE
 
 /** What the Listening sheet's Voices section and the Voice cast screen show for one book. */
 data class VoiceCastUi(
@@ -34,6 +43,8 @@ data class VoiceCastUi(
     val preview: PreviewAvailability = PreviewAvailability.NO_VOICE,
     /** The book's language, which decides which voices are recommended. */
     val language: BookLanguage = BookLanguage.EN,
+    /** The engine reading now: playback's engine once it has one, else the one chosen in Settings. */
+    val engine: EngineKind = EngineKind.QUALITY,
 ) {
     val mode: VoiceCastMode get() = cast?.mode ?: VoiceCastMode.INHERIT
     val effectiveMode: VoiceCastMode get() = mode.takeIf { it != VoiceCastMode.INHERIT } ?: defaultMode
@@ -45,6 +56,8 @@ data class VoiceCastUi(
      * scraping noise), so the row says so. Nothing is changed for the user, globally or for the book.
      */
     val narratorNotRecommended: Boolean get() = !VoiceCatalog.profile(language, narratorVoice).autoCastEligible
+    /** The one-line "Multi-voice uses Quality; Eco reads in one voice." hint (see [ecoHintVisible]). */
+    val showsEcoHint: Boolean get() = ecoHintVisible(engine, effectiveMode)
     val analyzing: Boolean get() = cast != null && !cast.analyzed
     val characters: List<CastCharacter> get() = cast?.characters.orEmpty()
 }
@@ -64,9 +77,11 @@ class VoiceCastViewModel(
     private val onCastChanged: () -> Unit,
     private val bookId: BookId,
     private val language: BookLanguage,
+    /** Playback's engine (null until it has loaded one): the live engine, ahead of the saved choice. */
+    activeEngine: Flow<EngineKind?> = flowOf(null),
 ) : ViewModel() {
     val state: StateFlow<VoiceCastUi> =
-        combine(repository.observe(bookId), settings, previewAvailability) { cast, s, preview ->
+        combine(repository.observe(bookId), settings, previewAvailability, activeEngine) { cast, s, preview, active ->
             VoiceCastUi(
                 cast = cast,
                 defaultMode = s.defaultVoiceCastMode,
@@ -74,6 +89,7 @@ class VoiceCastViewModel(
                 defaultNarratorVoice = s.voiceFor(EngineKind.QUALITY, language),
                 preview = preview,
                 language = language,
+                engine = active ?: s.engine,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), VoiceCastUi())
 

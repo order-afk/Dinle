@@ -44,6 +44,7 @@ class VoiceCastViewModelTest {
     private var released = 0
     private val analyzed = mutableListOf<BookId>()
     private var changed = 0
+    private val activeEngine = MutableStateFlow<EngineKind?>(null)
 
     private lateinit var vm: VoiceCastViewModel
 
@@ -63,6 +64,7 @@ class VoiceCastViewModelTest {
             onCastChanged = { changed++ },
             bookId = book,
             language = BookLanguage.TR,
+            activeEngine = activeEngine,
         )
     }
 
@@ -144,6 +146,53 @@ class VoiceCastViewModelTest {
         // English voice 5 is fine for English: the hint follows the book's language, not the voice number.
         assertFalse(VoiceCastUi(defaultNarratorVoice = 5, language = BookLanguage.EN).narratorNotRecommended)
         assertTrue(VoiceCastUi(defaultNarratorVoice = 5, language = BookLanguage.TR).narratorNotRecommended)
+    }
+
+    /** On-device: Eco took over during playback, and Voice cast never said the cast waits for Quality. */
+    @Test
+    fun theEcoHintShowsWhileEcoReadsAMultiVoiceBook() = runTest {
+        activeEngine.value = EngineKind.ECO
+        val inherited = vm.state.first { it.cast != null && it.engine == EngineKind.ECO }
+        assertEquals(VoiceCastMode.INHERIT, inherited.mode) // Use default, resolving to Multi-voice
+        assertEquals(VoiceCastMode.MULTI_VOICE, inherited.effectiveMode)
+        assertTrue(inherited.showsEcoHint)
+        vm.setMode(VoiceCastMode.MULTI_VOICE)
+        assertTrue(vm.state.first { it.mode == VoiceCastMode.MULTI_VOICE }.showsEcoHint)
+    }
+
+    @Test
+    fun theEcoHintIsHiddenOnQualityOrInSingleVoice() = runTest {
+        activeEngine.value = EngineKind.QUALITY
+        assertFalse(vm.state.first { it.cast != null && it.engine == EngineKind.QUALITY }.showsEcoHint)
+        activeEngine.value = EngineKind.ECO
+        vm.setMode(VoiceCastMode.SINGLE_VOICE)
+        assertFalse(vm.state.first { it.engine == EngineKind.ECO && it.mode == VoiceCastMode.SINGLE_VOICE }.showsEcoHint)
+        // Use default, when the default in Settings is Single voice.
+        vm.setMode(VoiceCastMode.INHERIT)
+        settings.value = Settings().copy(defaultVoiceCastMode = VoiceCastMode.SINGLE_VOICE)
+        val inherited = vm.state.first { it.mode == VoiceCastMode.INHERIT && it.defaultMode == VoiceCastMode.SINGLE_VOICE }
+        assertFalse(inherited.showsEcoHint)
+    }
+
+    @Test
+    fun theLiveEngineWinsAndTheSavedChoiceStandsInBeforePlayback() = runTest {
+        settings.value = Settings().copy(engine = EngineKind.ECO)
+        assertTrue(vm.state.first { it.cast != null && it.engine == EngineKind.ECO }.showsEcoHint) // nothing played yet
+        activeEngine.value = EngineKind.QUALITY // playback is on Quality, whatever was saved
+        assertFalse(vm.state.first { it.engine == EngineKind.QUALITY }.showsEcoHint)
+        activeEngine.value = EngineKind.ECO // Auto-Eco or a switch during playback
+        assertTrue(vm.state.first { it.engine == EngineKind.ECO }.showsEcoHint)
+    }
+
+    @Test
+    fun theListeningSheetAndVoiceCastShareOneEcoRule() {
+        assertTrue(ecoHintVisible(EngineKind.ECO, VoiceCastMode.MULTI_VOICE))
+        assertFalse(ecoHintVisible(EngineKind.ECO, VoiceCastMode.SINGLE_VOICE))
+        assertFalse(ecoHintVisible(EngineKind.QUALITY, VoiceCastMode.MULTI_VOICE))
+        assertFalse(ecoHintVisible(EngineKind.QUALITY, VoiceCastMode.SINGLE_VOICE))
+        // The effective mode is what counts: INHERIT resolves through the default before the rule sees it.
+        assertTrue(VoiceCastUi(defaultMode = VoiceCastMode.MULTI_VOICE, engine = EngineKind.ECO).showsEcoHint)
+        assertFalse(VoiceCastUi(defaultMode = VoiceCastMode.SINGLE_VOICE, engine = EngineKind.ECO).showsEcoHint)
     }
 
     @Test

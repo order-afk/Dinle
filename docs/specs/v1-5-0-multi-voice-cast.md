@@ -289,6 +289,16 @@ locks are kept. Room stays at v5 and `TEXT_PIPELINE_VERSION` stays at 1.
     "Bu dil için önerilmez — değiştirmek için dokunun".
   - Nothing is changed for the user, globally or for the book. Tapping the row opens the voice picker as before.
   - The book's language is carried in `VoiceCastUi.language`, and `narratorNotRecommended` is derived from it.
+- **Equal-height segments (UI fix 1).** Every segmented row (Voice mode in the Listening sheet, Settings and Voice
+  cast; Quality | Eco) is `fillMaxWidth().height(IntrinsicSize.Min)`, each segment is `fillMaxHeight()`, and labels
+  are centred.
+  - A label that wraps at 200% font makes all segments taller together, so the top border never steps.
+  - The Turkish third label is "Varsayılan" (was "Varsayılanı kullan"); its help text is unchanged.
+- **Eco hint (UI fix 2).** `ecoHintVisible(engine, effectiveMode)` = the engine in use is ECO and the book's effective
+  mode is Multi-voice (its own, or Use default resolving to it).
+  - The engine in use is playback's engine once it has one, else the choice in Settings.
+  - The Listening sheet shows the hint under Voice mode. Voice cast shows it as a tonal banner under its mode control.
+  - Before, the sheet keyed the hint on the engine alone, and Voice cast had no hint at all.
 - **Re-analysis:** `castAnalyzerVersion` moves to 2 once over the first v1.5.0 build (VERSION 1), so books analysed on
   devices are redone automatically and `isUserLocked` voices are kept. Fixes 7 and 8 change playback and UI only,
   not analysis output, so no further bump is needed.
@@ -373,7 +383,7 @@ locks are kept. Room stays at v5 and `TEXT_PIPELINE_VERSION` stays at 1.
 - **Listening sheet:**
   - a Voice mode segmented control (Single voice / Multi-voice) for this book;
   - a Voice cast row ("12 characters", "Analyzing…", or "No characters found") that opens Voice cast;
-  - with ECO on, a one-line hint: "Multi-voice uses Quality; Eco reads in one voice."
+  - with ECO on, a one-line hint: "Multi-voice uses Quality; Eco reads in one voice." (see 2.7 for the exact rule).
 - **Voice cast** (a full-screen dialog):
   - top bar with back and a ⋮ menu: Re-analyze book (keeps locks), Reset cast to defaults;
   - mode control (Multi-voice / Single voice / Use default);
@@ -450,3 +460,7 @@ locks are kept. Room stays at v5 and `TEXT_PIPELINE_VERSION` stays at 1.
    "I shall th'effect of this good lesson keep" at the same pace as Laertes' lines.
 9. A Turkish book with the global Turkish Quality voice set to 5: Voice cast's Narrator row shows the "not
    recommended" caption. Choosing voice 8 there hides it, and the global setting still says voice 5.
+10. Turkish UI at 200% font: Voice cast's Çok sesli / Tek ses / Varsayılan segments share one top border, and so do
+    Quality | Eco in the Listening sheet.
+11. Multi-voice book playing, Listening sheet › Eco: once Eco is reading, the hint shows under Voice mode. Open Voice
+    cast: the banner shows. Switch to Single voice, or back to Quality: both hints go.

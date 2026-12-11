@@ -547,7 +547,7 @@
     <string name="listening_voice_mode">Sesler</string>
     <string name="cast_mode_multi">Çok sesli</string>
     <string name="cast_mode_single">Tek ses</string>
-    <string name="cast_mode_default">Varsayılanı kullan</string>
+    <string name="cast_mode_default">Varsayılan</string>
     <string name="cast_mode_default_help">Varsayılan, Ayarlar\'dan gelir: %1$s.</string>
     <string name="cast_mode_multi_help">Her karakter kendi sesiyle konuşur. Gerisini anlatıcı okur.</string>
     <string name="cast_mode_single_help">Kitabın tamamını varsayılan sesiniz okur.</string>
