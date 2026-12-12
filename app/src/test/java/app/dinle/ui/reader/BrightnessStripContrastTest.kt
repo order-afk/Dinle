@@ -11,8 +11,9 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * v1.4 spec §1.6: the strip's colour pairs on every reader palette, with PaletteContrastTest's WCAG formula. Text
- * (the `A`) needs 4.5:1; the ember thumb and track and the off ring are non-text controls and need 3:1.
+ * v1.4 spec §1.6: the strip's colour pairs on every reader palette, with PaletteContrastTest's WCAG formula. The ember
+ * thumb and track and the chevron are non-text controls and need 3:1. v1.5.1: the `(A)` is now the sun button, whose
+ * pairs SunIconContrastTest checks.
  */
 class BrightnessStripContrastTest {
     private fun ratio(a: Color, b: Color): Double {
@@ -30,9 +31,6 @@ class BrightnessStripContrastTest {
     fun stripPairsMeetTheirFloors() {
         Palette.entries.forEach { p ->
             val c = colorSchemeFor(p)
-            check("$p A on (auto on)", c.onPrimary, c.primary, 4.5)
-            check("$p A on surface (auto off)", c.onSurfaceVariant, c.surface, 4.5)
-            check("$p off ring", c.onSurfaceVariant, c.surface, 3.0)
             check("$p ember thumb and track", c.primary, c.surface, 3.0)
             check("$p ember against the inactive track", c.primary, c.surfaceContainerHighest, 3.0)
             check("$p chevron", c.onSurfaceVariant, c.surface, 3.0)

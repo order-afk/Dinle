@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- docs/specs/ui-polish-v1.md Appendix A. Keys: screen prefix, snake_case. -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- A.1 Common -->
     <string name="app_name" translatable="false">Dinle</string>
     <string name="action_back">Back</string>
@@ -543,7 +543,8 @@
     <string name="font_import_added">Font added: %1$s</string>
     <string name="font_import_already">“%1$s” is already in your fonts.</string>
     <string name="cd_font_delete">Remove %1$s</string>
-    <string name="brightness_auto">A</string>
+    <!-- v1.5.1: the sun button draws its A as a vector path; the label is kept for the (A) design it replaces. -->
+    <string name="brightness_auto" tools:ignore="UnusedResources">A</string>
     <string name="cd_brightness_auto_on">Automatic brightness, on</string>
     <string name="cd_brightness_auto_off">Automatic brightness, off</string>
     <string name="cd_brightness_slider">Brightness</string>

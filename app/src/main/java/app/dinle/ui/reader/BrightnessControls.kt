@@ -37,4 +37,28 @@ object BrightnessControls {
 
     /** The slider's spoken value, 1..100 (the floor reads as 1 %, never 0 %). */
     fun percent(value: Float): Int = (ReaderBrightness.clamp(value) * 100).roundToInt().coerceIn(1, 100)
+
+    /** v1.5.1 §2.2: the single-canvas slider's sizes, in dp: a 2 dp track and a plain round thumb in a 48 dp box. */
+    const val SLIDER_TOUCH_HEIGHT_DP: Float = 48f
+    const val SLIDER_TRACK_DP: Float = 2f
+    const val SLIDER_THUMB_DP: Float = 20f
+
+    /** The slider value (floor..1) as the thumb's share of the track. */
+    fun fractionOf(value: Float): Float {
+        val v = ReaderBrightness.clamp(value)
+        return (v - ReaderBrightness.MIN) / (ReaderBrightness.MAX - ReaderBrightness.MIN)
+    }
+
+    /** The inverse of [fractionOf]: a touch can never go below the floor, so the panel never goes fully dark. */
+    fun valueAt(fraction: Float): Float {
+        val f = if (fraction.isNaN()) 0f else fraction.coerceIn(0f, 1f)
+        return ReaderBrightness.clamp(ReaderBrightness.MIN + f * (ReaderBrightness.MAX - ReaderBrightness.MIN))
+    }
+
+    /**
+     * v1.5.1 §2.4: what a slider touch (its first frame while auto is on, and its release), a TalkBack adjustment or
+     * an arrow key stores: auto off and [value] in the slot of the palette in force. The other slot is kept.
+     */
+    fun onSliderTouch(settings: Settings, palette: Palette, value: Float): Settings =
+        ReaderBrightness.withManual(settings, palette, value)
 }
