@@ -533,7 +533,6 @@
     <string name="font_import_added">Font eklendi: %1$s</string>
     <string name="font_import_already">“%1$s” zaten fontlarınız arasında.</string>
     <string name="cd_font_delete">%1$s fontunu kaldır</string>
-    <string name="brightness_auto">A</string>
     <string name="cd_brightness_auto_on">Otomatik parlaklık açık</string>
     <string name="cd_brightness_auto_off">Otomatik parlaklık kapalı</string>
     <string name="cd_brightness_slider">Parlaklık</string>

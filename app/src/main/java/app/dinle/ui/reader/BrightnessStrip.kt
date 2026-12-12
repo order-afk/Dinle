@@ -1,9 +1,7 @@
 package app.dinle.ui.reader
 
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -11,19 +9,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,19 +25,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.dinle.R
 import app.dinle.data.Settings
-import app.dinle.ui.theme.LocalPalette
 
 /**
- * v1.4 spec §5: the brightness strip under the reader's top bar: `(A)` auto toggle, an ember slider over
- * [ReaderBrightness.MIN]..[ReaderBrightness.MAX], and a collapse/expand chevron. An overlay: it never moves the text.
+ * v1.4 spec §5: the brightness strip under the reader's top bar: the auto toggle (v1.5.1: the vector sun button,
+ * [SunToggle], in place of the `(A)`), an ember slider over [ReaderBrightness.MIN]..[ReaderBrightness.MAX]
+ * ([BrightnessSlider]), and a collapse/expand chevron. An overlay: it never moves the text.
  * Reads the palette from `LocalPalette`; every change goes through [onUpdate] (ReaderViewModel.updateSettings).
  */
 @Composable
@@ -72,8 +62,16 @@ private fun ExpandedStrip(settings: Settings, onUpdate: ((Settings) -> Settings)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AutoToggle(auto = settings.brightnessAuto, onToggle = { onUpdate(BrightnessControls::withAutoToggled) })
-        BrightnessSlider(settings, onUpdate, Modifier.weight(1f).padding(horizontal = 8.dp))
+        // v1.5.1 §2: the sun button replaces the (A): it shows the mode and one tap flips it. A slider touch that turns
+        // auto off holds its manual face from the first frame (the write lands asynchronously).
+        val hold = remember { ManualHold() }
+        LaunchedEffect(settings) { hold.awaiting = false }
+        SunToggle(
+            auto = settings.brightnessAuto,
+            face = SunIcon.face(settings.brightnessAuto, hold.held),
+            onToggle = { onUpdate(SunIcon::onTap) },
+        )
+        BrightnessSlider(settings, onUpdate, hold, Modifier.weight(1f).padding(horizontal = 8.dp))
         IconButton(onClick = { onUpdate { it.copy(brightnessStripExpanded = false) } }) {
             Icon(
                 painterResource(R.drawable.ic_expand_less),
@@ -82,73 +80,6 @@ private fun ExpandedStrip(settings: Settings, onUpdate: ((Settings) -> Settings)
             )
         }
     }
-}
-
-/** The `(A)`: ember-filled when on, an outlined ring when off. 48 dp touch target around a 32 dp circle. */
-@Composable
-private fun AutoToggle(auto: Boolean, onToggle: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val description = stringResource(if (auto) R.string.cd_brightness_auto_on else R.string.cd_brightness_auto_off)
-    Box(
-        Modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .toggleable(value = auto, role = Role.Switch, onValueChange = { onToggle() })
-            .semantics { contentDescription = description },
-        contentAlignment = Alignment.Center,
-    ) {
-        val circle = Modifier.size(32.dp).clip(CircleShape)
-        Box(
-            if (auto) circle.background(colors.primary) else circle.border(1.5.dp, colors.onSurfaceVariant, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                stringResource(R.string.brightness_auto),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = if (auto) colors.onPrimary else colors.onSurfaceVariant,
-                // The description above already says it: TalkBack must not also read "A".
-                modifier = Modifier.clearAndSetSemantics { },
-            )
-        }
-    }
-}
-
-/**
- * The slider's state is a local draft while dragging, written straight to the reader window so the screen follows
- * the finger frame by frame; DataStore gets one write on release ([Slider]'s `onValueChangeFinished`), which turns
- * auto off and stores the value in the palette's slot. Writing settings per frame would mean one file write per
- * drag step for a value only the release needs.
- */
-@Composable
-private fun BrightnessSlider(settings: Settings, onUpdate: ((Settings) -> Settings) -> Unit, modifier: Modifier) {
-    val colors = MaterialTheme.colorScheme
-    val palette = LocalPalette.current
-    val window = LocalActivity.current?.window
-    val stored = BrightnessControls.sliderValue(settings, palette)
-    // The state is the draft: only our onValueChange moves it, and nothing is stored until the release.
-    val state = rememberSliderState(stored, 0, BrightnessControls.SLIDER_RANGE)
-    // An outside change (a commit landing, a theme switch to the other slot, a restore) moves the thumb.
-    LaunchedEffect(stored) { state.value = stored }
-    val description = stringResource(R.string.cd_brightness_slider)
-    val percent = stringResource(R.string.percent_value, BrightnessControls.percent(state.value))
-    Slider(
-        state = state,
-        onValueChange = { v ->
-            state.value = ReaderBrightness.clamp(v, stored)
-            window?.applyReaderBrightness(state.value)
-        },
-        onValueChangeFinished = { onUpdate { ReaderBrightness.withManual(it, palette, state.value) } },
-        colors = SliderDefaults.colors(
-            thumbColor = colors.primary,
-            activeTrackColor = colors.primary,
-            inactiveTrackColor = colors.surfaceContainerHighest,
-        ),
-        modifier = modifier.semantics {
-            contentDescription = description
-            stateDescription = percent
-        },
-    )
 }
 
 /** Collapsed: a small tab hanging from the top bar's end, with a 64 × 48 dp touch area. */

@@ -14,7 +14,10 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,16 +53,20 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -79,6 +86,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -106,6 +114,9 @@ import app.dinle.ui.cast.voiceCastViewModel
 import app.dinle.ui.nav.ReaderJump
 import app.dinle.ui.pronunciation.BookPronunciationSheet
 import app.dinle.ui.reader.paging.PageSlice
+import app.dinle.ui.reader.paging.PagerOverlayLayout
+import app.dinle.ui.reader.paging.ScrollJumpBackState
+import app.dinle.ui.reader.paging.ScrollPageMapper
 import app.dinle.ui.reader.paging.lineAnchorOffset
 import app.dinle.ui.theme.CardShape
 import app.dinle.ui.theme.DinleTheme
@@ -117,6 +128,7 @@ import app.dinle.ui.theme.Palette
 import app.dinle.ui.theme.TABULAR_NUMS
 import app.dinle.ui.theme.bookTextStyle
 import app.dinle.ui.theme.resolve
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
@@ -308,12 +320,13 @@ private fun ReaderContent(container: AppContainer, vm: ReaderViewModel, onBack: 
                         }
                     }
                     // HORIZONTAL draws "Return to audio" itself, just above its page band (§14.3), so it never
-                    // overlaps the page row; VERTICAL keeps the v1.3 pill.
+                    // overlaps the page row; VERTICAL keeps the v1.3 pill, at the same height (v1.5.1).
                     if (!horizontal) {
                         ReturnPill(
                             visible = listen.active && !state.follow,
                             onClick = vm::returnToAudio,
-                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+                            // v1.5.1: above the page band, as in HORIZONTAL, so it never covers the page row.
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = PagerOverlayLayout.CHIPS_BOTTOM_DP.dp),
                         )
                     }
                 }
@@ -625,9 +638,45 @@ private fun ChapterList(
     ManualSaveEffect(listState, chapter, layouts, vm, onDirty = { unsavedScroll = it }, isDirty = { unsavedScroll })
     FollowEffect(listState, layouts, chapter, spoken.takeIf { listen.active && state.follow && state.restore == null })
 
+    // v1.5.1 §1: the Pages page map for this same area, so `x / y` is the page Pages mode would show here.
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val slices = rememberReaderPages(chapter, bookStyle, maxWidth, constraints.maxHeight)
+        // The 40 dp band is always reserved under the list, as under the pager: the row showing up (page map ready,
+        // two pages or more) never resizes the list or moves its text.
+        Column(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
+            ChapterColumn(book, state, chapter, listen, vm, onBack, listState, layouts, bookStyle, blockGap, shaping, selected, spoken, savedStarts, cover)
+            Spacer(Modifier.fillMaxWidth().height(BAND_HEIGHT))
+        }
+        // After the list: the row's 48 dp touch height overhangs the band and the drag bubble rises over the text.
+        ScrollPageScrubber(state, chapter, slices, listState, layouts, topGapPx, vm, onDirty = { unsavedScroll = it })
+    }
+}
+
+/**
+ * The chapter as a list: the header (item 0), one item per block from [FIRST_BLOCK_ITEM], then the next-chapter card.
+ * Split out of [ChapterList] unchanged, so the page row can sit beside it.
+ */
+@Composable
+private fun ColumnScope.ChapterColumn(
+    book: Book,
+    state: ReaderUiState,
+    chapter: ChapterText,
+    listen: ListenState,
+    vm: ReaderViewModel,
+    onBack: () -> Unit,
+    listState: LazyListState,
+    layouts: SnapshotStateMap<Int, TextLayoutResult>,
+    bookStyle: TextStyle,
+    blockGap: Dp,
+    shaping: ReaderTextShaping,
+    selected: TextSegment?,
+    spoken: TextSegment?,
+    savedStarts: Set<Int>,
+    cover: Int?,
+) {
     LazyColumn(
         state = listState,
-        modifier = Modifier.widthIn(max = 640.dp).fillMaxSize(),
+        modifier = Modifier.fillMaxWidth().weight(1f),
         contentPadding = PaddingValues(horizontal = 24.dp),
         verticalArrangement = Arrangement.spacedBy(blockGap),
     ) {
@@ -686,6 +735,154 @@ private fun ChapterList(
             }
         }
     }
+}
+
+/**
+ * v1.5.1 §1.2–1.3: Scroll mode's page row and its jumps. The page is read through `derivedStateOf`, so scrolling
+ * recomposes the row only when the top line crosses into another page. A scrubber or "Go to page" jump is the
+ * user's, like a drag: it breaks follow while listening ("Return to audio") and is saved like a settled drag. The
+ * voice moving the list never touches `‹ x`; a Contents, search or bookmark jump within the chapter (a restore on
+ * this same list) leaves one. Keyed on the page map, so a re-pagination and a chapter change drop it.
+ */
+@Composable
+private fun BoxScope.ScrollPageScrubber(
+    state: ReaderUiState,
+    chapter: ChapterText,
+    slices: List<PageSlice>?,
+    listState: LazyListState,
+    layouts: SnapshotStateMap<Int, TextLayoutResult>,
+    topGapPx: Float,
+    vm: ReaderViewModel,
+    /** ManualSaveEffect's flag: a jump is an unsaved user move until its save below (or the stop/leave save). */
+    onDirty: (Boolean) -> Unit,
+) {
+    val page by remember(slices, listState, chapter) {
+        derivedStateOf { slices?.let { scrollPageAt(listState, chapter, layouts, topGapPx, it) } }
+    }
+    var jumpBack by remember(slices) { mutableStateOf(ScrollJumpBackState()) }
+    val scope = rememberCoroutineScope()
+    val jobs = remember { ScrollJumpJobs() }
+
+    // The page shown while no restore is pending: where a Contents, search or bookmark jump left from.
+    val stablePage = remember(slices) { IntHolder() }
+    if (state.restore == null) SideEffect { stablePage.value = page }
+    val restoreFrom = remember(slices) { IntHolder() }
+    LaunchedEffect(state.restore, slices) {
+        if (slices == null) return@LaunchedEffect
+        if (state.restore != null) {
+            if (restoreFrom.value == null) restoreFrom.value = stablePage.value
+            return@LaunchedEffect
+        }
+        val from = restoreFrom.value ?: return@LaunchedEffect
+        restoreFrom.value = null
+        // The restore's scroll is laid out on the next frame; read the page it landed on after it.
+        withFrameNanos { }
+        val to = page ?: return@LaunchedEffect
+        if (to != from) jumpBack = jumpBack.afterJump(from, to)
+    }
+
+    fun jump(to: Int, record: Boolean) {
+        val pages = slices ?: return
+        val from = page
+        if (to == from) return
+        vm.onUserDrag()
+        onDirty(true)
+        jumpBack = if (record) jumpBack.afterJump(from, to) else jumpBack.afterReturn()
+        jobs.jump?.cancel()
+        jobs.jump = scope.launch {
+            scrollListToPage(listState, chapter, layouts, topGapPx, pages, to)
+            // Saved like a settled drag, 800 ms after it lands, unless the reader is scrolling again by then (the
+            // drag's own save takes over). onViewportSettled writes nothing while listening.
+            delay(MANUAL_SAVE_IDLE_MS)
+            if (!listState.isScrollInProgress) {
+                readViewport(listState, chapter, layouts)?.let(vm::onViewportSettled)
+                onDirty(false)
+            }
+        }
+    }
+
+    ScrollPageBand(
+        slices = slices,
+        currentPage = page,
+        jumpBack = jumpBack,
+        onJump = { jump(it, record = true) },
+        onReturnToPage = { jumpBack.backPage?.let { jump(it, record = false) } },
+        modifier = Modifier.align(Alignment.BottomCenter),
+    )
+}
+
+/** Plain holders read from effects; nothing recomposes on them. */
+private class IntHolder(var value: Int? = null)
+
+private class ScrollJumpJobs(var jump: Job? = null)
+
+/**
+ * v1.5.1 §1.2: the page Scroll mode shows, from the Pages page map: the page of the top line's first character at the
+ * restore gap (where a restore and a jump put a page's first sentence), or the last page once the list can scroll no
+ * further. Null before the list's first layout (an empty layout would otherwise read as the end).
+ */
+private fun scrollPageAt(
+    listState: LazyListState,
+    chapter: ChapterText,
+    layouts: Map<Int, TextLayoutResult>,
+    gapPx: Float,
+    slices: List<PageSlice>,
+): Int? {
+    val items = listState.layoutInfo.visibleItemsInfo
+    if (items.isEmpty()) return null
+    if (!listState.canScrollForward) return ScrollPageMapper.pageAt(slices, null, atEnd = true)
+    val item = items.firstOrNull { it.offset + it.size > gapPx } ?: return null
+    val b = item.index - FIRST_BLOCK_ITEM
+    val offset = when {
+        b < 0 -> 0
+        b >= chapter.blocks.size -> chapter.text.length
+        else -> {
+            val block = chapter.blocks[b]
+            val into = (gapPx - item.offset).coerceAtLeast(0f)
+            val layout = layouts[b]
+            if (layout == null) {
+                // Not measured yet: the share of the block scrolled past, so a long paragraph still maps to a page.
+                ScrollPageMapper.approxOffsetInBlock(block.start, block.end, into, item.size)
+            } else {
+                // The raw line start, not a sentence: a page starting mid-sentence is still that page (+1 px as in
+                // gapAnchor, for a scroll that leaves the line top a fraction above the gap).
+                block.start + layout.getLineStart(layout.getLineForVerticalPosition(into + 1f))
+            }
+        }
+    }
+    return ScrollPageMapper.pageAt(slices, offset, atEnd = false)
+}
+
+/**
+ * v1.5.1 §1.2: scrolls the list to [page]'s first sentence ([ScrollPageMapper.landingOffset]), its line at the
+ * restore gap like a restore, so the page read back is [page]. A block not laid out within a moment lands by the
+ * character share of its measured height instead.
+ */
+private suspend fun scrollListToPage(
+    listState: LazyListState,
+    chapter: ChapterText,
+    layouts: SnapshotStateMap<Int, TextLayoutResult>,
+    gapPx: Float,
+    slices: List<PageSlice>,
+    page: Int,
+) {
+    val offset = ScrollPageMapper.landingOffset(chapter, slices, page) ?: return
+    val target = ScrollPageMapper.targetFor(chapter, offset)
+    if (target.isTop || (target.blockIndex == 0 && target.localOffset == 0)) {
+        listState.scrollToItem(0)
+        return
+    }
+    val item = target.blockIndex + FIRST_BLOCK_ITEM
+    listState.scrollToItem(item)
+    val layout = withTimeoutOrNull(LAYOUT_WAIT_MS) { snapshotFlow { layouts[target.blockIndex] }.filterNotNull().first() }
+    val intoItem = if (layout != null) {
+        layout.getLineTop(layout.getLineForOffset(target.localOffset))
+    } else {
+        val block = chapter.blocks[target.blockIndex]
+        val size = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == item }?.size ?: 0
+        ScrollPageMapper.approxPixelOffset(target.localOffset, block.end - block.start, size).toFloat()
+    }
+    listState.scrollBy(intoItem - gapPx)
 }
 
 /**
