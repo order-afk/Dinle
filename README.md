@@ -75,19 +75,21 @@ the bait, and the catch is yours.**
 
 <table align="center">
   <tr>
-    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/01-library.png" width="260" alt="The Library tab: a grid of book covers with status filters, an Add book button and a mini-player"><br><sub><b>Library</b><br>Covers, filters and a mini-player</sub></td>
-    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/02-reader-paper.png" width="260" alt="Wireframe of the reader in the Paper theme: a Frankenstein sentence highlighted, the page row and the listening bar"><br><sub><b>Reader · Paper</b><br>The sentence you hear, highlighted</sub></td>
-    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/03-reader-black.png" width="260" alt="Wireframe of the reader in the Black theme: Hamlet's soliloquy highlighted, the brightness strip with its sun button on top"><br><sub><b>Reader · Black</b><br>AMOLED black and the sun toggle</sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/01-now.png" width="260" alt="The Now tab: a Continue listening card for Hamlet with the time left, the Today goal ring at 20 of 20 minutes, and On your desk"><br><sub><b>Now</b><br>Continue listening, daily goal, On your desk</sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/02-library.png" width="260" alt="The Library tab: book covers with status filters, an Add book button and the mini-player"><br><sub><b>Library</b><br>Covers, status and shelf filters, mini-player</sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/03-journal.png" width="260" alt="The Journal tab: current and longest streak, listening and reading time, the daily goal, Bookmarks and Quotes, and the December activity calendar"><br><sub><b>Journal</b><br>Streaks, listening and reading time, calendar</sub></td>
   </tr>
   <tr>
-    <td align="center" valign="top"><img src="docs/screenshots/framed/04-voice-cast.png" width="260" alt="Wireframe of the voice cast for Hamlet: a narrator and characters, each with a gender and age badge and their own voice"><br><sub><b>Voice cast</b><br>A voice for every character</sub></td>
-    <td align="center" valign="top"><img src="docs/screenshots/framed/05-listening.png" width="260" alt="Wireframe of the Listening sheet: Quality or Eco, voice, voice mode, voice cast, speed and sleep timer"><br><sub><b>Listening</b><br>Quality or Eco, voice, speed, sleep</sub></td>
-    <td align="center" valign="top"><img src="docs/screenshots/framed/06-quotes.png" width="260" alt="Bookmarks and Quotes: saved Hamlet quotes, one with a note, and a search field"><br><sub><b>Bookmarks &amp; Quotes</b><br>Every quote and note, searchable</sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/04-reader-paper.png" width="260" alt="The reader in the Paper theme: a Frankenstein passage in Literata with the spoken sentence highlighted, the page row and the listening bar"><br><sub><b>Reader · Paper</b><br>Literata, highlighted sentence, page scrubber</sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/05-reader-black.png" width="260" alt="The reader in the Black theme: a Dorian Gray passage with the spoken sentence highlighted, the brightness strip with its sun toggle on Auto, and the page row"><br><sub><b>Reader · Black</b><br>AMOLED black, brightness strip, sun on Auto</sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/06-contents.png" width="260" alt="The Contents sheet for Hamlet: Chapters, Bookmarks and Quotes tabs over the play's expandable table of contents"><br><sub><b>Contents</b><br>Chapters, Bookmarks, Quotes; expandable tree</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/07-voice-cast.png" width="260" alt="The voice cast for Hamlet: Multi-voice, Single voice and Use default, Skip spoken character names, and characters with gender, age and line badges, each with their own voice"><br><sub><b>Voice cast</b><br>Multi-voice: a voice for every character</sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/08-listening.png" width="260" alt="The Listening sheet: Quality or Eco, a voice picker, Multi-voice or Single voice, a voice cast of 33 characters, speed and sleep timer"><br><sub><b>Listening</b><br>Quality or Eco, voices, speed, sleep timer</sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/09-quotes.png" width="260" alt="Bookmarks and Quotes: saved quotes from Frankenstein, Moby-Dick and Hamlet, each with a note and the date it was saved"><br><sub><b>Bookmarks &amp; Quotes</b><br>Saved quotes with your own notes</sub></td>
   </tr>
 </table>
-
-<p align="center"><sub>Screens 2 to 5 are wireframes of the v1.5.1 interface until fresh captures are in; 1 and 6 are
-captures from an earlier version, in the Night theme. How they are made: <a href="docs/screenshots/README.md">docs/screenshots</a>.</sub></p>
 
 ## What makes Dinle feel different
 
