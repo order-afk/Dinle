@@ -311,8 +311,10 @@ Instrumented tests (Room migrations, DAOs, restore rollback) need an emulator or
 `./gradlew :app:connectedDebugAndroidTest`. Keystores (`*.jks`, `*.keystore`) and `local.properties` are git-ignored;
 never commit them.
 
-The README's images are made from code: the SVGs in [`docs/assets/`](docs/assets/), and the framed screenshots by
-[`scripts/frame_screenshots.py`](scripts/frame_screenshots.py) (see [`docs/screenshots/README.md`](docs/screenshots/README.md)).
+The README's images are made from code. The SVGs in [`docs/assets/`](docs/assets/) are written by
+[`scripts/readme_svgs/build.py`](scripts/readme_svgs/build.py) (`python3 scripts/readme_svgs/build.py`; edit the copy in
+its modules, not in the SVGs), and the framed screenshots by [`scripts/frame_screenshots.py`](scripts/frame_screenshots.py)
+(see [`docs/screenshots/README.md`](docs/screenshots/README.md)).
 
 </details>
 

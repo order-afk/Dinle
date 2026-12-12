@@ -322,8 +322,10 @@ Cihaz testleri (Room geçişleri, DAO'lar, geri yükleme geri alımı) bir emül
 `./gradlew :app:connectedDebugAndroidTest`. Anahtar depoları (`*.jks`, `*.keystore`) ve `local.properties` git
 tarafından yok sayılır; bunları asla commit etmeyin.
 
-README'deki görseller koddan üretilir: [`docs/assets/`](docs/assets/) içindeki SVG'ler ve
-[`scripts/frame_screenshots.py`](scripts/frame_screenshots.py) ile çerçevelenen ekran görüntüleri (bkz.
+README'deki görseller koddan üretilir. [`docs/assets/`](docs/assets/) içindeki SVG'leri
+[`scripts/readme_svgs/build.py`](scripts/readme_svgs/build.py) yazar (`python3 scripts/readme_svgs/build.py`; metinleri
+SVG'lerde değil, betiğin modüllerinde düzenleyin); ekran görüntülerini de
+[`scripts/frame_screenshots.py`](scripts/frame_screenshots.py) çerçeveler (bkz.
 [`docs/screenshots/README.md`](docs/screenshots/README.md)).
 
 </details>
