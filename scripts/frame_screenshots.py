@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Frame Dinle's six README screenshots in a phone frame with a soft Paper/Ink shadow.
+"""Frame Dinle's nine README screenshots in a phone frame with a soft Paper/Ink shadow.
 
-The gallery is a fixed manifest of six v1.5.1 screens (run with --list to print it with the adb command for each).
-For every screen the script looks for a capture in the raw folder, named after the screen (for example
-raw/02-reader-paper.png; .png, .jpg, .jpeg and .webp are read), and writes framed/<name>.png:
+The gallery is a fixed manifest of nine v1.5.1 screens, laid out 3 x 3 in the README (run with --list to print it
+with the adb command for each). For every screen the script looks for a capture in the raw folder, named after the
+screen (for example raw/04-reader-paper.png; .png, .jpg, .jpeg and .webp are read), and writes framed/<name>.png:
 
-  * the capture, optionally cropped (status bar, gesture bar), scaled and rounded;
+  * the capture, optionally cropped (status bar, navigation bar), scaled and rounded;
   * a phone frame in Ink (#1E1B18) with a light rim, so it reads on GitHub's light and dark pages alike;
   * a soft Ink shadow on a transparent background, or on a Paper/Ink card with --card;
   * with --caption en|tr, the screen's title and subtitle under the phone (on a card), written as <name>-en.png or
@@ -16,16 +16,19 @@ marked WIREFRAME, so the gallery keeps its shape until a real capture is dropped
 
 Usage (from the repository root):
 
-    python3 scripts/frame_screenshots.py --crop-top 96 --crop-bottom 96
-    python3 scripts/frame_screenshots.py --only 02-reader-paper --caption tr --card paper
+    python3 scripts/frame_screenshots.py --crop-top 130 --crop-bottom 140
+    python3 scripts/frame_screenshots.py --only 04-reader-paper --caption tr --card paper
     python3 scripts/frame_screenshots.py --list
 
-Requires Pillow (pip install Pillow). The crop flags apply to real captures only; placeholders are drawn uncropped.
+The crop values above fit a 1220 x 2712 phone with 3-button navigation: 130 px of status bar, 140 px of navigation
+bar. Requires Pillow (pip install Pillow). The crop flags apply to real captures only; placeholders are drawn
+uncropped.
 """
 
 from __future__ import annotations
 
 import argparse
+import calendar
 import math
 import sys
 from dataclasses import dataclass
@@ -64,7 +67,7 @@ class Screen:
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# Wireframes: a 900 x 1808 canvas, the size of a 900 x 2000 capture without its status and gesture bars
+# Wireframes: a 900 x 1808 canvas, the size of a 900 x 2000 capture without its status and navigation bars
 # --------------------------------------------------------------------------------------------------------------------
 
 WF_W, WF_H = 900, 1808
@@ -103,6 +106,12 @@ def font(kind: str, size: float, weight: int = 400) -> ImageFont.FreeTypeFont | 
         f = ImageFont.load_default(round(size))
     _font_cache[key] = f
     return f
+
+
+def tint(color: str, k: float) -> str:
+    """[color] moved k of the way to Paper white, kept opaque: ImageDraw writes alpha into an RGBA canvas as is."""
+    r, g, b = (int(color.lstrip("#")[i: i + 2], 16) for i in (0, 2, 4))
+    return "#%02X%02X%02X" % tuple(round(v + (0xFF - v) * k) for v in (r, g, b))
 
 
 class Canvas:
@@ -203,6 +212,145 @@ class Canvas:
     def chevron_up(self, cx, cy, color):
         self.line([(cx - 13, cy + 7), (cx, cy - 6), (cx + 13, cy + 7)], color, 4)
 
+    def chevron_down(self, cx, cy, color):
+        self.line([(cx - 13, cy - 6), (cx, cy + 7), (cx + 13, cy - 6)], color, 4)
+
+    def chevron_right(self, cx, cy, color):
+        self.line([(cx - 6, cy - 14), (cx + 8, cy), (cx - 6, cy + 14)], color, 4)
+
+    def gear(self, cx, cy, color):
+        for i in range(8):
+            a = math.radians(i * 45)
+            self.line([(cx + 14 * math.cos(a), cy + 14 * math.sin(a)), (cx + 21 * math.cos(a), cy + 21 * math.sin(a))],
+                      color, 7)
+        self.circle(cx, cy, 14, outline=color, width=6)
+
+    def wave(self, cx, cy, color):
+        for i, h in enumerate((10, 24, 36, 24, 10)):
+            x = cx - 18 + i * 9
+            self.line([(x, cy - h / 2), (x, cy + h / 2)], color, 4)
+
+    def search(self, cx, cy, color):
+        self.circle(cx - 4, cy - 4, 13, outline=color, width=4)
+        self.line([(cx + 6, cy + 6), (cx + 17, cy + 17)], color, 5)
+
+    def share(self, cx, cy, color):
+        a, b, d = (cx + 13, cy - 15), (cx - 13, cy), (cx + 13, cy + 15)
+        self.line([a, b, d], color, 3)
+        for x, y in (a, b, d):
+            self.circle(x, y, 7, fill=color)
+
+    def pencil(self, cx, cy, color):
+        self.line([(cx - 12, cy + 12), (cx + 12, cy - 12)], color, 8)
+        self.d.polygon([(cx - 19, cy + 19), (cx - 16, cy + 9), (cx - 9, cy + 16)], fill=color)
+
+    def book_icon(self, cx, cy, color, filled=False):
+        """The Now tab's open book."""
+        for k in (-1, 1):
+            box = (cx, cy - 14, cx + 20, cy + 14) if k > 0 else (cx - 20, cy - 14, cx, cy + 14)
+            self.rrect(box, 3, fill=color if filled else None, outline=color, width=4)
+
+    def shelf_icon(self, cx, cy, color, filled=False):
+        """The Library tab's books on a shelf."""
+        for x, h in ((-16, 28), (-3, 32), (10, 26)):
+            self.rrect((cx + x - 5, cy + 16 - h, cx + x + 5, cy + 16), 2, fill=color if filled else None,
+                       outline=color, width=3)
+
+    def calendar_icon(self, cx, cy, color, filled=False):
+        """The Journal tab's calendar."""
+        self.rrect((cx - 18, cy - 14, cx + 18, cy + 18), 5, fill=color if filled else None, outline=color, width=4)
+        self.line([(cx - 18, cy - 4), (cx + 18, cy - 4)], self.t["primary_c"] if filled else color, 3)
+        for x in (-9, 9):
+            self.line([(cx + x, cy - 20), (cx + x, cy - 10)], color, 4)
+
+    # Shared app pieces -------------------------------------------------------------------------------------------
+    def tab_header(self, title, actions=("wave", "gear")):
+        """The top of the Now, Library and Journal tabs: a serif title and the tab's actions."""
+        self.text((48, 92), title, 48, kind="serif", weight=600)
+        x = WF_W - 150  # clear of the WIREFRAME ribbon in the corner
+        for a in reversed(actions):
+            getattr(self, a)(x, 74, self.t["ink"])
+            x -= 92
+
+    def nav_bar(self, selected):
+        """The bottom navigation: Now, Library, Journal."""
+        t = self.t
+        y0 = WF_H - 170
+        self.d.rectangle((0, y0, WF_W, WF_H), fill=t["low"])
+        tabs = (("Now", self.book_icon), ("Library", self.shelf_icon), ("Journal", self.calendar_icon))
+        for i, (label, icon) in enumerate(tabs):
+            cx, cy = WF_W * (2 * i + 1) / 6, y0 + 56
+            on = i == selected
+            if on:
+                self.rrect((cx - 64, cy - 32, cx + 64, cy + 32), 32, fill=t["primary_c"])
+            icon(cx, cy, t["on_primary_c"] if on else t["ink2"], filled=on)
+            self.text((cx, y0 + 130), label, 27, t["ink"] if on else t["ink2"], weight=700 if on else 500, anchor="ms")
+
+    def mini_player(self, title, cover_color):
+        """The mini-player above the navigation bar."""
+        t = self.t
+        y0 = WF_H - 170 - 128
+        self.d.rectangle((0, y0, WF_W, y0 + 128), fill=t["high"])
+        self.cover(40, y0 + 18, 62, 92, cover_color, title, label=False)
+        self.text((130, y0 + 76), title, 32, kind="serif", weight=600)
+        self.play_triangle(WF_W - 72, y0 + 64, 38, t["ink"])
+
+    def cover(self, x, y, w, h, color, title, author=None, label=True):
+        """A book cover: a coloured board with the title set in Literata."""
+        self.rrect((x, y, x + w, y + h), max(4, w // 20), fill=color)
+        if w < 80:
+            self.rrect((x + 6, y + 8, x + w - 6, y + h - 8), 2, outline=tint(color, 0.25), width=2)
+            return
+        self.rrect((x + 10, y + 10, x + w - 10, y + h - 10), 4, outline=tint(color, 0.33), width=2)
+        if not label:
+            return
+        size = max(16, round(w * 0.12))
+        f = font("serif", size, 600)
+        lines, line = [], ""
+        for word in title.split():
+            trial = f"{line} {word}".strip()
+            if line and self.d.textlength(trial, font=f) > w - 40:
+                lines.append(line)
+                line = word
+            else:
+                line = trial
+        lines.append(line)
+        for i, ln in enumerate(lines[:4]):
+            self.text((x + w / 2, y + 30 + size * 1.25 * (i + 1)), ln, size, "#FFF8EC", kind="serif", weight=600,
+                      anchor="ms")
+        if author:
+            self.text((x + w / 2, y + h - 30), author, max(14, round(size * 0.62)), tint(color, 0.75), anchor="ms")
+
+    def chip_row(self, x, y, labels, selected, size=29):
+        """Filter chips in one row; the selected one is filled. Chips past the edge run off it, as on a phone."""
+        t = self.t
+        for i, label in enumerate(labels):
+            w = 52 + self.width(label, size, weight=600)
+            on = i == selected
+            self.rrect((x, y, x + w, y + 70), 18, fill=t["primary_c"] if on else None,
+                       outline=None if on else t["line"], width=3)
+            self.text((x + w / 2, y + 46), label, size, t["on_primary_c"] if on else t["ink"], weight=600,
+                      anchor="ms")
+            x += w + 16
+
+    def segmented(self, y, labels, selected, x0=48, x1=None, h=88, size=32):
+        """A Material segmented button; the selected segment is filled and ticked."""
+        t = self.t
+        x1 = WF_W - 48 if x1 is None else x1
+        seg = (x1 - x0) / len(labels)
+        self.rrect((x0, y, x1, y + h), h // 2, outline=t["line"], width=3)
+        for i, label in enumerate(labels):
+            a, b = x0 + i * seg, x0 + (i + 1) * seg
+            if i == selected:
+                first, last = i == 0, i == len(labels) - 1
+                self.d.rounded_rectangle((a, y, b, y + h), radius=h // 2 - 1, fill=t["primary_c"],
+                                         corners=(first, last, last, first))
+            if i:
+                self.d.line((a, y, a, y + h), fill=t["line"], width=3)
+            on = i == selected
+            self.text(((a + b) / 2, y + h * 0.64), f"✓ {label}" if on else label, size,
+                      t["on_primary_c"] if on else t["ink"], weight=700 if on else 600, anchor="ms")
+
     def ribbon(self):
         """A corner ribbon, so a placeholder is never mistaken for a capture."""
         band = Image.new("RGBA", (520, 64), (0, 0, 0, 0))
@@ -229,6 +377,10 @@ class Canvas:
                 self.text((x, 82), "Aa", 38, weight=600, anchor="ms")
             elif a == "dots":
                 self.dots(x, 70, t["ink"])
+            elif a == "share":
+                self.share(x, 70, t["ink"])
+            elif a == "search":
+                self.search(x, 70, t["ink"])
             x -= 92
         self.d.line((0, 140, WF_W, 140), fill=t["line"], width=2)
 
@@ -277,6 +429,149 @@ class Canvas:
 
 def words(text: str, marked: bool = False) -> list[tuple[str, bool]]:
     return [(w, marked) for w in text.split()]
+
+
+# Covers for the wireframe shelves: muted board colours in the app's Paper family.
+COVERS = {"Hamlet": "#6E2E26", "Moby-Dick": "#2F4858", "Frankenstein": "#4A4A3C", "Dorian Gray": "#3E5641",
+          "Gatsby": "#1F3A5F", "Pride and Prejudice": "#7A4E2D"}
+
+
+def wf_now() -> Image.Image:
+    c = Canvas("paper")
+    t = c.t
+    c.tab_header("Now")
+    # Continue listening: the book in progress, time left in the chapter and the book.
+    y = 160
+    c.rrect((40, y, WF_W - 40, y + 360), 30, fill=t["low"])
+    c.cover(76, y + 36, 120, 180, COVERS["Hamlet"], "Hamlet", label=False)
+    c.text((228, y + 62), "Continue listening", 27, t["ink2"])
+    c.text((228, y + 112), "Hamlet", 40, kind="serif", weight=600)
+    c.text((228, y + 152), "Act III", 27, t["ink2"])
+    x0, x1 = 228, WF_W - 156
+    c.rrect((x0, y + 190, x1, y + 198), 4, fill=t["line"])
+    c.rrect((x0, y + 190, x0 + (x1 - x0) * 0.41, y + 198), 4, fill=t["primary"])
+    c.text((WF_W - 76, y + 204), "41%", 26, t["ink2"], anchor="rs")
+    c.text((228, y + 250), "Chapter: 39 min left", 27, t["ink2"])
+    c.text((228, y + 288), "Book: 2 h 7 min left", 27, t["ink2"])
+    c.text((WF_W - 180, y + 318), "Open", 30, t["primary"], weight=700, anchor="rs")
+    c.circle(WF_W - 110, y + 306, 40, fill=t["high"])
+    c.play_triangle(WF_W - 108, y + 306, 32, t["ink"])
+    # Today: the daily goal ring and the streak.
+    y += 392
+    c.rrect((40, y, WF_W - 40, y + 250), 30, fill=t["low"])
+    c.circle(150, y + 125, 74, outline=t["primary"], width=16)
+    c.text((150, y + 125), "20", 44, weight=700, anchor="mm")
+    c.text((262, y + 78), "Today", 36, weight=600)
+    c.text((262, y + 122), "20 / 20 min", 30, t["ink2"])
+    c.text((262, y + 164), "Goal reached", 30, t["tertiary"], weight=700)
+    c.text((262, y + 206), "1-day streak · Today counts toward your streak", 25, t["ink2"])
+    # On your desk: the books you have open.
+    y += 312
+    c.text((48, y), "On your desk", 32, weight=700)
+    y += 34
+    desk = (("Moby-Dick; Or, The Whale", "Herman Melville", "30%", "Moby-Dick"),
+            ("Frankenstein; or, The Modern Prometheus", "Mary Wollstonecraft Shelley", "44%", "Frankenstein"),
+            ("The Picture of Dorian Gray", "Oscar Wilde", "38%", "Dorian Gray"),
+            ("Pride and Prejudice", "Jane Austen", "New", "Pride and Prejudice"))
+    for title, author, done, key in desk:
+        if y + 130 > WF_H - 170:
+            break
+        c.cover(60, y, 76, 114, COVERS[key], title, label=False)
+        c.text((168, y + 42), title if c.width(title, 31, "serif") < WF_W - 220 else title.split(";")[0], 31,
+               kind="serif")
+        c.text((168, y + 80), author, 26, t["ink2"])
+        c.text((168, y + 112), done, 24, t["ink2"])
+        y += 146
+    c.nav_bar(0)
+    c.ribbon()
+    return c.img
+
+
+def wf_library() -> Image.Image:
+    c = Canvas("paper")
+    t = c.t
+    c.tab_header("Library", actions=("search", "wave", "gear"))
+    c.chip_row(40, 140, ["All", "Reading", "Up Next", "Finished", "+ New shelf"], 0)
+    shelf = (("The Great Gatsby", "F. Scott Fitzgerald", "New · EN", "Gatsby"),
+             ("Pride and Prejudice", "Jane Austen", "New · EN", "Pride and Prejudice"),
+             ("The Picture of Dorian Gray", "Oscar Wilde", "38% · EN", "Dorian Gray"),
+             ("Frankenstein", "Mary Wollstonecraft Shelley", "44% · EN", "Frankenstein"),
+             ("Hamlet", "William Shakespeare", "41% · EN", "Hamlet"),
+             ("Moby-Dick", "Herman Melville", "30% · EN", "Moby-Dick"))
+    w, h, gap = 244, 352, 24
+    for i, (title, author, meta, key) in enumerate(shelf):
+        x = 40 + (i % 3) * (w + gap)
+        y = 250 + (i // 3) * 560
+        c.cover(x, y, w, h, COVERS[key], title, author.split()[-1])
+        ty = c.paragraph(x, y + h + 44, w, words(title), 28, 36, kind="serif")
+        c.text((x, ty + 2), author if c.width(author, 25) < w else author[:16] + "…", 25, t["ink2"])
+        c.text((x, ty + 40), meta, 23, t["ink2"])
+    # The extended floating action button, over the shelf.
+    fx0, fy0 = WF_W - 330, WF_H - 170 - 128 - 128
+    c.rrect((fx0, fy0, WF_W - 40, fy0 + 104), 30, fill=t["primary_c"])
+    c.text((fx0 + 50, fy0 + 66), "+", 40, t["on_primary_c"], weight=600)
+    c.text((fx0 + 94, fy0 + 64), "Add book", 32, t["on_primary_c"], weight=700)
+    c.mini_player("Hamlet", COVERS["Hamlet"])
+    c.nav_bar(1)
+    c.ribbon()
+    return c.img
+
+
+def wf_journal() -> Image.Image:
+    c = Canvas("paper")
+    t = c.t
+    c.tab_header("Journal")
+    # Streaks and time this month.
+    y = 150
+    c.rrect((40, y, WF_W - 40, y + 300), 30, fill=t["low"])
+    stats = (("Current streak", "4 days"), ("Longest streak", "9 days"),
+             ("Listening", "3 h 20 min"), ("Reading", "1 h 45 min"))
+    for i, (label, value) in enumerate(stats):
+        x = 80 + (i % 2) * 400
+        sy = y + 62 + (i // 2) * 132
+        c.text((x, sy), label, 26, t["ink2"])
+        c.text((x, sy + 54), value, 40, kind="serif", weight=600)
+    # The daily goal and the way into Bookmarks & Quotes.
+    y += 324
+    c.rrect((40, y, WF_W - 40, y + 124), 30, fill=t["low"])
+    c.text((80, y + 52), "Daily goal", 26, t["ink2"])
+    c.text((80, y + 96), "20 minutes a day", 32, weight=600)
+    c.pencil(WF_W - 100, y + 62, t["ink"])
+    y += 148
+    c.rrect((40, y, WF_W - 40, y + 124), 30, fill=t["low"])
+    c.text((80, y + 92), "“", 76, t["primary"], kind="serif", weight=600)
+    c.text((150, y + 56), "Bookmarks & Quotes", 32, weight=600)
+    c.text((150, y + 96), "3 saved", 26, t["ink2"])
+    c.chevron_right(WF_W - 96, y + 62, t["ink2"])
+    # Activity: a month of days, each shaded by the time spent that day.
+    y += 186
+    c.text((48, y), "Activity", 32, weight=700)
+    y += 66
+    c.chevron_right(WF_W - 80, y - 12, t["ink2"])
+    c.line([(86, y - 26), (72, y - 12), (86, y + 2)], t["ink2"], 4)
+    c.text((WF_W / 2, y), "December 2026", 32, weight=600, anchor="ms")
+    y += 58
+    cw, ch, g = 106, 80, 10
+    x0 = (WF_W - 7 * cw - 6 * g) / 2
+    for i, d in enumerate("MTWTFSS"):
+        c.text((x0 + i * (cw + g) + cw / 2, y), d, 24, t["ink2"], anchor="ms")
+    y += 22
+    shades = {1: "high", 2: "high", 3: "primary_c", 5: "high", 6: "primary_c", 8: "primary_c", 9: "primary",
+              10: "high", 11: "primary_c", 12: "primary"}
+    for r, week in enumerate(calendar.monthcalendar(2026, 12)):
+        for col, day in enumerate(week):
+            if not day:
+                continue
+            bx, by = x0 + col * (cw + g), y + r * (ch + g)
+            if by + ch > WF_H - 170 - 128 - 16:
+                break
+            key = shades.get(day)
+            c.rrect((bx, by, bx + cw, by + ch), 12, fill=t[key] if key else None,
+                    outline=None if key else t["line"], width=2)
+    c.mini_player("Hamlet", COVERS["Hamlet"])
+    c.nav_bar(2)
+    c.ribbon()
+    return c.img
 
 
 def wf_reader_paper() -> Image.Image:
@@ -347,11 +642,57 @@ def wf_reader_black() -> Image.Image:
     return c.img
 
 
+def wf_contents() -> Image.Image:
+    c = Canvas("paper")
+    t = c.t
+    # The reader behind the sheet, dimmed by the scrim.
+    c.top_bar("Hamlet", "The Tragedy of Hamlet")
+    c.img.alpha_composite(Image.new("RGBA", (WF_W, WF_H), t["scrim"]))
+    top = 180
+    c.rrect((0, top, WF_W, WF_H + 60), 60, fill=t["low"])
+    c.rrect((WF_W / 2 - 36, top + 22, WF_W / 2 + 36, top + 32), 5, fill=t["line"])
+    c.text((48, top + 108), "Contents", 46, kind="serif", weight=600)
+    c.segmented(top + 150, ["Chapters", "Bookmarks", "Quotes"], 0, size=30)
+    y = top + 300
+
+    def row(y, label, level=0, chevron=None, current=False, color=None, h=92):
+        x = 60 + level * 50
+        if current:
+            c.rrect((40, y - 60, WF_W - 40, y + 30), 22, fill=t["high"])
+        c.text((x, y), label, 31, color or t["ink"], weight=700 if current else 400)
+        if chevron == "up":
+            c.chevron_up(WF_W - 90, y - 12, t["ink2"])
+        elif chevron == "down":
+            c.chevron_down(WF_W - 90, y - 12, t["ink2"])
+        return y + h
+
+    # The book's own nested table of contents, as the EPUB lays it out.
+    y = row(y, "THE TRAGEDY OF HAMLET,", color=t["primary"], h=44)
+    c.wave(WF_W - 90, y - 56, t["primary"])
+    y = row(y, "PRINCE OF DENMARK", color=t["primary"])
+    y = row(y, "Contents", chevron="up")
+    y = row(y, "Dramatis Personæ", level=1)
+    y = row(y, "SCENE. Elsinore.", level=1)
+    y = row(y, "ACT I", chevron="down")
+    y = row(y, "ACT II", chevron="down")
+    y = row(y, "ACT III", chevron="up")
+    y = row(y, "SCENE I. A room in the Castle.", level=1, current=True)
+    y = row(y, "SCENE II. A hall in the Castle.", level=1)
+    y = row(y, "SCENE III. A room in the Castle.", level=1)
+    y = row(y, "ACT IV", chevron="down")
+    row(y, "ACT V", chevron="down")
+    c.ribbon()
+    return c.img
+
+
 def wf_voice_cast() -> Image.Image:
     c = Canvas("paper")
     t = c.t
     c.top_bar("Voice cast", "Hamlet", actions=("dots",))
-    y = 196
+    # The book's mode: its own cast, one voice for everything, or whatever Settings says.
+    c.segmented(176, ["Multi-voice", "Single voice", "Use default"], 2, x0=40, x1=WF_W - 40, size=29)
+    c.text((48, 316), "The default comes from Settings: Multi-voice.", 27, t["ink2"])
+    y = 356
     # Skip spoken character names, with its switch on.
     c.text((48, y + 34), "Skip spoken character names", 34, weight=600)
     c.text((48, y + 80), "In a play, the name before each line", 28, t["ink2"])
@@ -452,25 +793,75 @@ def wf_listening() -> Image.Image:
     return c.img
 
 
+def wf_quotes() -> Image.Image:
+    c = Canvas("paper")
+    t = c.t
+    c.top_bar("Bookmarks & Quotes", actions=("share",), serif=True)
+    c.rrect((40, 170, WF_W - 40, 262), 46, fill=t["high"])
+    c.search(96, 216, t["ink2"])
+    c.text((140, 228), "Search quotes, notes and titles", 30, t["ink2"])
+    c.chip_row(40, 290, ["All", "Quotes", "Bookmarks"], 0)
+    y = 404
+    saved = (("Frankenstein; or, The Modern Prometheus", "Chapter 12",
+              "This was indeed a godlike science, and I ardently desired to become acquainted with it.",
+              "Where the creature learns that words can carry feeling."),
+             ("Moby-Dick; Or, The Whale", "Chapter 39",
+              "I know not all that may be coming, but be it what it will, I’ll go to it laughing.",
+              "A defiant embrace of the unknown."),
+             ("Hamlet", "Act III",
+              "To be, or not to be, that is the question.",
+              "Listen to this one in the Voice cast."))
+    for book, where, quote, note in saved:
+        if y > WF_H - 120:
+            break
+        c.text((60, y + 36), "“", 56, t["primary"], kind="serif", weight=600)
+        c.text((106, y + 30), book, 28, weight=600)
+        c.text((106, y + 68), where, 25, t["ink2"])
+        c.dots(WF_W - 70, y + 30, t["ink2"])
+        qy = c.paragraph(106, y + 138, WF_W - 190, words(quote), 34, 50)
+        c.rrect((70, y + 98, 76, qy - 34), 3, fill=t["primary"])
+        c.text((106, qy + 6), "Note", 25, t["ink2"], weight=700)
+        c.text((106, qy + 46), note, 28)
+        c.text((106, qy + 92), "Saved 12 Dec 2026", 24, t["ink2"])
+        y = qy + 136
+        c.d.line((40, y - 24, WF_W - 40, y - 24), fill=t["line"], width=2)
+    c.ribbon()
+    return c.img
+
+
 SCREENS: tuple[Screen, ...] = (
-    Screen("01-library", "Library", "Covers, status filters, mini-player",
-           "Kitaplık", "Kapaklar, durum filtreleri, mini oynatıcı",
-           "Library tab, a few books with covers, the mini-player showing", lambda: None),  # a capture exists
-    Screen("02-reader-paper", "Reader · Paper", "The sentence you hear, highlighted",
-           "Okuyucu · Kâğıt", "Duyduğunuz cümle vurgulanır",
-           "Paper theme, playing, controls shown: highlight, page row and listening bar visible", wf_reader_paper),
-    Screen("03-reader-black", "Reader · Black", "AMOLED black and the sun brightness toggle",
-           "Okuyucu · Siyah", "AMOLED siyahı ve güneş parlaklık düğmesi",
-           "Black theme, controls shown, brightness strip expanded (sun on Auto)", wf_reader_black),
-    Screen("04-voice-cast", "Voice cast", "A voice for every character",
-           "Ses kadrosu", "Her karaktere ayrı bir ses",
-           "A play (Hamlet) analyzed, Listening → Voice cast", wf_voice_cast),
-    Screen("05-listening", "Listening", "Quality or Eco, voice, speed, sleep timer",
-           "Dinleme", "Kalite ya da Eko, ses, hız, uyku zamanlayıcısı",
+    Screen("01-now", "Now", "Continue listening, daily goal, On your desk",
+           "Şimdi", "Dinlemeye devam edin, günlük hedef, Masanızda",
+           "Now tab with a book in progress: the Continue listening card, the Today goal ring and On your desk",
+           wf_now),
+    Screen("02-library", "Library", "Covers, status and shelf filters, mini-player",
+           "Kitaplık", "Kapaklar, durum ve raf filtreleri, mini oynatıcı",
+           "Library tab as covers, the All filter selected, a book playing in the mini-player", wf_library),
+    Screen("03-journal", "Journal", "Streaks, listening and reading time, calendar",
+           "Günlük", "Seriler, dinleme ve okuma süresi, takvim",
+           "Journal tab: streaks, listening and reading time, daily goal and the Activity calendar", wf_journal),
+    Screen("04-reader-paper", "Reader · Paper", "Literata, highlighted sentence, page scrubber",
+           "Okuyucu · Kâğıt", "Literata, vurgulanan cümle, sayfa kaydırıcısı",
+           "Paper theme, playing, controls shown: the highlighted sentence, the page scrubber and the listening bar",
+           wf_reader_paper),
+    Screen("05-reader-black", "Reader · Black", "AMOLED black, brightness strip, sun on Auto",
+           "Okuyucu · Siyah", "AMOLED siyahı, parlaklık şeridi, Otomatik güneş",
+           "Black theme, playing, controls shown, the brightness strip open with the sun toggle on Auto",
+           wf_reader_black),
+    Screen("06-contents", "Contents", "Chapters, Bookmarks, Quotes; expandable tree",
+           "İçindekiler", "Bölümler, Yer İmleri, Alıntılar; açılır ağaç",
+           "In the reader, Contents on the Chapters tab, a book with a nested table of contents partly expanded",
+           wf_contents),
+    Screen("07-voice-cast", "Voice cast", "Multi-voice: a voice for every character",
+           "Ses kadrosu", "Çok sesli: her karaktere ayrı bir ses",
+           "A play (Hamlet) analyzed, Listening → Voice cast: the mode row, Skip spoken character names, the cast",
+           wf_voice_cast),
+    Screen("08-listening", "Listening", "Quality or Eco, voices, speed, sleep timer",
+           "Dinleme", "Kalite ya da Eko, sesler, hız, uyku zamanlayıcısı",
            "In the reader, the Quality chip opens the Listening sheet", wf_listening),
-    Screen("06-quotes", "Bookmarks & Quotes", "Every quote and note, searchable",
-           "Yer İmleri ve Alıntılar", "Tüm alıntılar ve notlar, aranabilir",
-           "Journal → Bookmarks & Quotes with two or three saved quotes", lambda: None),  # a capture exists
+    Screen("09-quotes", "Bookmarks & Quotes", "Saved quotes with your own notes",
+           "Yer İmleri ve Alıntılar", "Kaydedilen alıntılar ve kendi notlarınız",
+           "Journal → Bookmarks & Quotes with two or three saved quotes and their notes", wf_quotes),
 )
 
 
@@ -581,28 +972,31 @@ def save(image: Image.Image, dst: Path, colors: int) -> None:
 
 
 def print_manifest(raw: Path) -> None:
-    print("The six README screens, in gallery order. Capture each with the phone connected over adb:\n")
+    print("The nine README screens, in gallery order. Capture each with the phone connected over adb:\n")
+    captured = 0
     for s in SCREENS:
-        have = find_capture(raw, s.name)
+        have = find_capture(raw, s.name) if raw.is_dir() else None
+        captured += have is not None
         state = f"capture: {have.name}" if have else "no capture yet (a wireframe is used)"
         print(f"{s.name:<17} {s.title_en} / {s.title_tr}  [{state}]")
         print(f"    on screen: {s.how}")
         print(f"    adb exec-out screencap -p > {raw.as_posix()}/{s.name}.png\n")
+    print(f"{captured} real captures, {len(SCREENS) - captured} wireframes")
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--raw", default=Path("docs/screenshots/raw"), type=Path, help="folder of captures")
     p.add_argument("--out", default=Path("docs/screenshots/framed"), type=Path, help="folder for framed PNGs")
-    p.add_argument("--only", nargs="+", metavar="NAME", help="frame only these screens (e.g. 02-reader-paper)")
-    p.add_argument("--list", action="store_true", help="print the six screens and their adb commands, then stop")
+    p.add_argument("--only", nargs="+", metavar="NAME", help="frame only these screens (e.g. 04-reader-paper)")
+    p.add_argument("--list", action="store_true", help="print the nine screens and their adb commands, then stop")
     p.add_argument("--no-placeholders", action="store_true", help="skip screens that have no capture")
     p.add_argument("--caption", choices=("en", "tr"), help="write the title and subtitle under the phone")
     p.add_argument("--card", choices=("paper", "ink"), help="lay the phone on a Paper or Ink card (default: none, "
                    "transparent; captions imply paper)")
     p.add_argument("--width", type=int, default=476, help="screen width in the output, px (default 476)")
     p.add_argument("--crop-top", type=int, default=0, help="capture px to cut from the top (status bar)")
-    p.add_argument("--crop-bottom", type=int, default=0, help="capture px to cut from the bottom (gesture bar)")
+    p.add_argument("--crop-bottom", type=int, default=0, help="capture px to cut from the bottom (navigation bar)")
     p.add_argument("--radius", type=float, default=30, help="screen corner radius, px")
     p.add_argument("--bezel", type=int, default=12, help="frame thickness, px")
     p.add_argument("--margin", type=int, default=30, help="space around the phone for its shadow, px")

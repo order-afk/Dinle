@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/order-afk/dinle/releases"><img alt="Sürüm 1.5.1" src="https://img.shields.io/badge/s%C3%BCr%C3%BCm-1.5.1-9A3F24?style=flat&labelColor=383029"></a>
+  <a href="https://github.com/order-afk/Dinle/releases/latest"><img alt="Son sürüm" src="https://img.shields.io/github/v/release/order-afk/Dinle?style=flat&labelColor=383029&color=9A3F24&label=s%C3%BCr%C3%BCm"></a>
   <img alt="Android 8.0 ve üstü" src="https://img.shields.io/badge/Android-8.0%2B-4A6636?style=flat&labelColor=383029">
   <a href="LICENSE"><img alt="Lisans: GPL-3.0-or-later" src="https://img.shields.io/badge/lisans-GPL--3.0--or--later-6B5B4B?style=flat&labelColor=383029"></a>
   <img alt="INTERNET izni: yok" src="https://img.shields.io/badge/INTERNET%20izni-yok-4A6636?style=flat&labelColor=383029">
@@ -76,20 +76,21 @@ getirirsiniz, av da sizindir.**
 
 <table align="center">
   <tr>
-    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/01-library.png" width="260" alt="Kitaplık sekmesi: durum filtreleri, Kitap ekle düğmesi ve mini oynatıcıyla kitap kapakları"><br><sub><b>Kitaplık</b><br>Kapaklar, filtreler ve mini oynatıcı</sub></td>
-    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/02-reader-paper.png" width="260" alt="Kâğıt temasında okuyucunun taslak çizimi: Frankenstein'dan vurgulanmış bir cümle, sayfa satırı ve dinleme çubuğu"><br><sub><b>Okuyucu · Kâğıt</b><br>Duyduğunuz cümle vurgulanır</sub></td>
-    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/03-reader-black.png" width="260" alt="Siyah temada okuyucunun taslak çizimi: Hamlet'in monoloğu vurgulanmış, üstte güneş düğmeli parlaklık şeridi"><br><sub><b>Okuyucu · Siyah</b><br>AMOLED siyahı ve güneş düğmesi</sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/01-now.png" width="260" alt="Şimdi sekmesi: Hamlet için kalan süreyle Dinlemeye devam edin kartı, hedefe ulaşmış Bugün halkası ve Masanızda bölümü"><br><sub><b>Şimdi</b><br>Dinlemeye devam edin, günlük hedef, Masanızda</sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/02-library.png" width="260" alt="Kitaplık sekmesi: durum filtreleri, Kitap ekle düğmesi ve mini oynatıcıyla kitap kapakları"><br><sub><b>Kitaplık</b><br>Kapaklar, durum ve raf filtreleri, mini oynatıcı</sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/03-journal.png" width="260" alt="Günlük sekmesi: şu anki ve en uzun seri, dinleme ve okuma süresi, günlük hedef, Yer İmleri ve Alıntılar ile Aralık ayının etkinlik takvimi"><br><sub><b>Günlük</b><br>Seriler, dinleme ve okuma süresi, takvim</sub></td>
   </tr>
   <tr>
-    <td align="center" valign="top"><img src="docs/screenshots/framed/04-voice-cast.png" width="260" alt="Hamlet için ses kadrosunun taslak çizimi: bir anlatıcı ve her biri cinsiyet ve yaş rozeti taşıyan, kendi sesine sahip karakterler"><br><sub><b>Ses kadrosu</b><br>Her karaktere ayrı bir ses</sub></td>
-    <td align="center" valign="top"><img src="docs/screenshots/framed/05-listening.png" width="260" alt="Dinleme panelinin taslak çizimi: Kalite ya da Eko, ses, ses modu, ses kadrosu, hız ve uyku zamanlayıcısı"><br><sub><b>Dinleme</b><br>Kalite ya da Eko, ses, hız, uyku</sub></td>
-    <td align="center" valign="top"><img src="docs/screenshots/framed/06-quotes.png" width="260" alt="Yer İmleri ve Alıntılar: biri notlu, kaydedilmiş Hamlet alıntıları ve bir arama alanı"><br><sub><b>Yer İmleri ve Alıntılar</b><br>Tüm alıntılar ve notlar, aranabilir</sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/04-reader-paper.png" width="260" alt="Kâğıt temasında okuyucu: Literata ile Frankenstein'dan bir bölüm, okunan cümle vurgulu, sayfa satırı ve dinleme çubuğu"><br><sub><b>Okuyucu · Kâğıt</b><br>Literata, vurgulanan cümle, sayfa kaydırıcısı</sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/05-reader-black.png" width="260" alt="Siyah temada okuyucu: Dorian Gray'den bir bölüm, okunan cümle vurgulu, güneş düğmesi Otomatik konumunda olan parlaklık şeridi ve sayfa satırı"><br><sub><b>Okuyucu · Siyah</b><br>AMOLED siyahı, parlaklık şeridi, Otomatik güneş</sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/06-contents.png" width="260" alt="Hamlet için İçindekiler paneli: oyunun açılıp kapanan içindekiler ağacı üzerinde Bölümler, Yer İmleri ve Alıntılar sekmeleri"><br><sub><b>İçindekiler</b><br>Bölümler, Yer İmleri, Alıntılar; açılır ağaç</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/07-voice-cast.png" width="260" alt="Hamlet için ses kadrosu: Çok sesli, Tek ses ve Varsayılan seçenekleri, Konuşmacı adlarını okuma ayarı ve cinsiyet, yaş ve konuşma sayısı rozetleriyle her biri kendi sesine sahip karakterler"><br><sub><b>Ses kadrosu</b><br>Çok sesli: her karaktere ayrı bir ses</sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/08-listening.png" width="260" alt="Dinleme paneli: Kalite ya da Eko, ses seçici, Çok sesli ya da Tek ses, 33 karakterlik ses kadrosu, hız ve uyku zamanlayıcısı"><br><sub><b>Dinleme</b><br>Kalite ya da Eko, sesler, hız, uyku zamanlayıcısı</sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/framed/09-quotes.png" width="260" alt="Yer İmleri ve Alıntılar: Frankenstein, Moby-Dick ve Hamlet'ten, her biri notlu ve kayıt tarihli alıntılar"><br><sub><b>Yer İmleri ve Alıntılar</b><br>Kaydedilen alıntılar ve kendi notlarınız</sub></td>
   </tr>
 </table>
-
-<p align="center"><sub>2–5 numaralı ekranlar, yeni görüntüler eklenene kadar v1.5.1 arayüzünün taslak çizimleridir
-(wireframe); 1 ve 6, önceki bir sürümden Gece temasında alınmış görüntülerdir. Nasıl hazırlandıkları:
-<a href="docs/screenshots/README.md">docs/screenshots</a>.</sub></p>
 
 ## Dinle'yi farklı kılan ne?
 
