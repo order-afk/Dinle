@@ -67,7 +67,7 @@
 ### 2.1 Scope: the Leftmost Button Becomes the Sun
 * Replace the leftmost **`(A)` auto-brightness button** in `BrightnessStrip.kt` with a two-state **vector sun** drawn inside a single `Canvas` (`SunToggle`). It is both the Auto ↔ Manual switch and the indicator of the current mode.
 * Preserve all existing behavior: no `WRITE_SETTINGS` permission, AMOLED-safe `0.01f` minimum floor, and separate manual brightness memory for Light vs. Dark themes.
-* Preserve TalkBack semantics: a switch (`Role.Switch`) announced with the existing `cd_brightness_auto_on` / `cd_brightness_auto_off` strings (EN and TR). The former `brightness_auto` text label (`A`) stays in both string files; it is no longer drawn, because the `A` is a vector path.
+* Preserve TalkBack semantics: a switch (`Role.Switch`) announced with the existing `cd_brightness_auto_on` / `cd_brightness_auto_off` strings (EN and TR). The former `brightness_auto` text label (`A`) is removed from both string files, because the `A` is now a vector path.
 
 ### 2.2 Geometry & Pixel Alignment
 * **Sun button:**
