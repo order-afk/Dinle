@@ -104,7 +104,7 @@ internal val PAGE_SIDE_PADDING = 24.dp
 private val PAGE_TOP_PADDING = 16.dp
 
 /** §14.3: the 40 dp band under the page area; it reduces the paginated height once and is never part of a page. */
-private val BAND_HEIGHT = PagerOverlayLayout.BAND_DP.dp
+internal val BAND_HEIGHT = PagerOverlayLayout.BAND_DP.dp
 
 /** Page 1's compact chapter header ("Chapter n of m", the title, a rule); passed to the paginator as its reserve. */
 private val HEADER_RESERVE = 88.dp
@@ -140,12 +140,8 @@ internal fun ReaderPager(
     val goToOpen = rememberSaveable { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
-        val pageWidthPx = with(density) { minOf(maxWidth, PAGE_MAX_WIDTH).roundToPx() }
-        val bandPx = with(density) { BAND_HEIGHT.roundToPx() }
-        val pagerHeightPx = constraints.maxHeight - bandPx
-        val textHeightPx = pagerHeightPx - with(density) { PAGE_TOP_PADDING.roundToPx() }
-        val reservePx = with(density) { HEADER_RESERVE.roundToPx() }
-        val slices = rememberPagination(chapter, bookStyle, pageWidthPx, textHeightPx, reservePx)
+        val pagerHeightPx = constraints.maxHeight - with(density) { BAND_HEIGHT.roundToPx() }
+        val slices = rememberReaderPages(chapter, bookStyle, maxWidth, constraints.maxHeight)
         if (slices == null) {
             // Never a stale page: until this chapter is paginated for this box and style, only a spinner.
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(32.dp), strokeWidth = 3.dp)
@@ -164,6 +160,21 @@ internal fun ReaderPager(
             )
         }
     }
+}
+
+/**
+ * The chapter's Pages-mode page map for a reader area [areaWidth] wide and [areaHeightPx] tall: the page box, band,
+ * top air and page-1 header reserve of [ReaderPager]. v1.5.1 §1.2: Scroll mode calls it for the same area, so both
+ * modes count the same pages and a switch at one place keeps `x / y`. Null while computing.
+ */
+@Composable
+internal fun rememberReaderPages(chapter: ChapterText, bookStyle: TextStyle, areaWidth: Dp, areaHeightPx: Int): List<PageSlice>? {
+    val density = LocalDensity.current
+    val pageWidthPx = with(density) { minOf(areaWidth, PAGE_MAX_WIDTH).roundToPx() }
+    val pagerHeightPx = areaHeightPx - with(density) { BAND_HEIGHT.roundToPx() }
+    val textHeightPx = pagerHeightPx - with(density) { PAGE_TOP_PADDING.roundToPx() }
+    val reservePx = with(density) { HEADER_RESERVE.roundToPx() }
+    return rememberPagination(chapter, bookStyle, pageWidthPx, textHeightPx, reservePx)
 }
 
 /** What one pagination was computed for; a result for another key is never shown. */
@@ -271,10 +282,19 @@ private fun ChapterPages(
         onDispose { probe.pageReader = null }
     }
 
-    // A restore (jump, chapter load, Contents pick) lands on the anchor the load set, then is done.
+    // §14.2 the quiet way back: the page the last explicit jump left. No timer. Keyed on the slices, so a
+    // re-pagination (new page numbers) and a chapter change (new slices) drop it.
+    var pageReturn by remember(slices) { mutableStateOf<PageReturn?>(null) }
+
+    // A restore (jump, chapter load, Contents pick) lands on the anchor the load set, then is done. v1.5.1 §1.1: a
+    // Contents, search or bookmark jump within this chapter leaves the same `‹ X` way back as the scrubber. A chapter
+    // load or a re-pagination creates its pager on the anchor's page, so it lands where it is and records nothing.
     LaunchedEffect(state.restore, pagerState) {
         if (state.restore == null) return@LaunchedEffect
-        pagerState.scrollToPage(pages.pagerPageOf(slices.pageIndexFor(vm.anchorOffset)))
+        val from = pages.sliceIndexOf(pagerState.currentPage)
+        val to = slices.pageIndexFor(vm.anchorOffset)
+        pagerState.scrollToPage(pages.pagerPageOf(to))
+        if (from != null && from != to) pageReturn = PageReturn.after(from, to)
         vm.restoreDone()
     }
 
@@ -365,10 +385,6 @@ private fun ChapterPages(
         vm.onUserDrag()
         scope.launch { pagerState.animateScrollToPage(target) }
     }
-
-    // §14.2 the quiet way back: the page the last scrubber or dialog jump left. No timer. Keyed on the slices, so a
-    // re-pagination (new page numbers) and a chapter change (new slices) drop it.
-    var pageReturn by remember(slices) { mutableStateOf<PageReturn?>(null) }
 
     // A scrubber, dialog or way-back jump is the user's: like a swipe it breaks follow while listening and is saved
     // after 800 ms idle (the settled-page collector). It goes straight to the page: animating through 80 pages helps
