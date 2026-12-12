@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/order-afk/dinle/releases"><img alt="Sürüm 1.5.1" src="https://img.shields.io/badge/s%C3%BCr%C3%BCm-1.5.1-9A3F24?style=flat&labelColor=383029"></a>
+  <a href="https://github.com/order-afk/Dinle/releases/latest"><img alt="Son sürüm" src="https://img.shields.io/github/v/release/order-afk/Dinle?style=flat&labelColor=383029&color=9A3F24&label=s%C3%BCr%C3%BCm"></a>
   <img alt="Android 8.0 ve üstü" src="https://img.shields.io/badge/Android-8.0%2B-4A6636?style=flat&labelColor=383029">
   <a href="LICENSE"><img alt="Lisans: GPL-3.0-or-later" src="https://img.shields.io/badge/lisans-GPL--3.0--or--later-6B5B4B?style=flat&labelColor=383029"></a>
   <img alt="INTERNET izni: yok" src="https://img.shields.io/badge/INTERNET%20izni-yok-4A6636?style=flat&labelColor=383029">
